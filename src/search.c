@@ -1,0 +1,326 @@
+#include "search.h"
+#include "usage.h"
+#include <wchar.h>
+#include <wctype.h>
+#include <string.h>
+#include <stdlib.h>
+
+#define SCORE_EXACT_FULL       2000
+#define SCORE_EXACT_PREFIX     1500
+#define SCORE_WORD_BOUNDARY     800
+#define SCORE_INITIALS_BONUS    400
+#define SCORE_SUBSTRING         400
+#define SCORE_METADATA_PREFIX   350
+#define SCORE_METADATA_SUBSTR   250
+#define SCORE_SUBSEQUENCE       100
+#define SCORE_TYPO_PREFIX        80
+#define SCORE_TYPO_SUBSTRING     60
+#define SCORE_MIN_THRESHOLD      55
+
+static const IndexEntry *g_sort_entries;
+
+static int is_word_boundary(const wchar_t *str, int pos)
+{
+    if (pos == 0) return 1;
+    wchar_t prev = str[pos - 1];
+    wchar_t cur = str[pos];
+    if (prev == L' ' || prev == L'-' || prev == L'_' || prev == L'.')
+        return 1;
+    if (iswlower(prev) && iswupper(cur))
+        return 1;
+    return 0;
+}
+
+int path_depth_penalty(const wchar_t *path)
+{
+    int depth = 0;
+    const wchar_t *p;
+    if (path == NULL) return 0;
+    for (p = path; *p; p++)
+        if (*p == L'\\') depth++;
+    if (depth <= 3) return 0;
+    return (depth - 3) * 15;
+}
+
+int edit_distance(const wchar_t *a, int alen, const wchar_t *b, int blen, int max_dist)
+{
+    int d[64][64];
+    int i, j;
+
+    if (alen > 63) alen = 63;
+    if (blen > 63) blen = 63;
+
+    for (i = 0; i <= alen; i++) d[i][0] = i;
+    for (j = 0; j <= blen; j++) d[0][j] = j;
+
+    for (i = 1; i <= alen; i++) {
+        int row_min = alen + blen; /* large sentinel */
+        for (j = 1; j <= blen; j++) {
+            int cost = (towlower(a[i - 1]) == towlower(b[j - 1])) ? 0 : 1;
+            d[i][j] = d[i - 1][j] + 1;             /* deletion */
+            if (d[i][j - 1] + 1 < d[i][j])
+                d[i][j] = d[i][j - 1] + 1;          /* insertion */
+            if (d[i - 1][j - 1] + cost < d[i][j])
+                d[i][j] = d[i - 1][j - 1] + cost;   /* substitution */
+
+            /* transposition (Damerau) */
+            if (i > 1 && j > 1 &&
+                towlower(a[i - 1]) == towlower(b[j - 2]) &&
+                towlower(a[i - 2]) == towlower(b[j - 1])) {
+                if (d[i - 2][j - 2] + cost < d[i][j])
+                    d[i][j] = d[i - 2][j - 2] + cost;
+            }
+
+            if (d[i][j] < row_min) row_min = d[i][j];
+        }
+        /* Early exit: if the best in this row already exceeds max_dist,
+           we can't improve (remaining rows only add cost). But this is
+           just a heuristic — skip for correctness and keep it simple. */
+    }
+
+    return d[alen][blen] <= max_dist ? d[alen][blen] : max_dist + 1;
+}
+
+int search_score(const wchar_t *query, const wchar_t *name)
+{
+    int qlen = (int)wcslen(query);
+    int nlen = (int)wcslen(name);
+    if (qlen == 0 || nlen == 0) return 0;
+
+    wchar_t qlower[260], nlower[260];
+    int i;
+    for (i = 0; i <= qlen && i < 259; i++)
+        qlower[i] = towlower(query[i]);
+    for (i = 0; i <= nlen && i < 259; i++)
+        nlower[i] = towlower(name[i]);
+
+    /* Exact full match */
+    if (qlen == nlen && wcsncmp(qlower, nlower, qlen) == 0) {
+        return SCORE_EXACT_FULL;
+    }
+
+    /* Exact prefix */
+    if (wcsncmp(qlower, nlower, qlen) == 0) {
+        int leftover = nlen - qlen;
+        int bonus = 100 - (100 * leftover / nlen);
+        if (bonus < 0) bonus = 0;
+        if (bonus > 99) bonus = 99;
+        return SCORE_EXACT_PREFIX + bonus;
+    }
+
+    /* Word boundary (with consecutive-initials bonus) */
+    {
+        int qi = 0;
+        int boundary_matches = 0;
+        int word_idx = 0;
+        int expected_word = 0;
+        int all_consecutive = 1;
+        int ni;
+        for (ni = 0; ni < nlen && qi < qlen; ni++) {
+            int at_boundary = is_word_boundary(name, ni);
+            if (at_boundary && ni > 0) word_idx++;
+
+            if (at_boundary && towlower(name[ni]) == qlower[qi]) {
+                if (word_idx != expected_word) all_consecutive = 0;
+                qi++;
+                boundary_matches++;
+                expected_word = word_idx + 1;
+            }
+        }
+        if (qi == qlen) {
+            int score = SCORE_WORD_BOUNDARY + boundary_matches * 10;
+            if (all_consecutive && qlen >= 2)
+                score += SCORE_INITIALS_BONUS;
+            return score;
+        }
+    }
+
+    /* Substring */
+    {
+        const wchar_t *pos = wcsstr(nlower, qlower);
+        if (pos != NULL) {
+            int offset = (int)(pos - nlower);
+            int bonus = 100 - offset;
+            if (bonus < 0) bonus = 0;
+            return SCORE_SUBSTRING + bonus;
+        }
+    }
+
+    /* Subsequence */
+    {
+        int qi = 0;
+        int ni;
+        for (ni = 0; ni < nlen && qi < qlen; ni++) {
+            if (nlower[ni] == qlower[qi]) qi++;
+        }
+        if (qi == qlen) return SCORE_SUBSEQUENCE;
+    }
+
+    return 0;
+}
+
+static int search_score_metadata(const wchar_t *query, const wchar_t *company, const wchar_t *description)
+{
+    int qlen = (int)wcslen(query);
+    int best = 0;
+    const wchar_t *fields[2];
+    int f;
+
+    if (qlen == 0) return 0;
+
+    fields[0] = company;
+    fields[1] = description;
+
+    wchar_t qlower[260];
+    {
+        int i;
+        for (i = 0; i <= qlen && i < 259; i++)
+            qlower[i] = towlower(query[i]);
+    }
+
+    for (f = 0; f < 2; f++) {
+        int flen;
+        wchar_t flower[512];
+        const wchar_t *pos;
+        int score;
+        int i;
+
+        if (fields[f] == NULL || fields[f][0] == L'\0') continue;
+
+        flen = (int)wcslen(fields[f]);
+        if (flen > 511) flen = 511;
+        for (i = 0; i <= flen && i < 511; i++)
+            flower[i] = towlower(fields[f][i]);
+
+        /* Prefix match */
+        if (wcsncmp(qlower, flower, qlen) == 0) {
+            if (SCORE_METADATA_PREFIX > best) best = SCORE_METADATA_PREFIX;
+            continue;
+        }
+
+        /* Substring match */
+        pos = wcsstr(flower, qlower);
+        if (pos != NULL) {
+            int offset = (int)(pos - flower);
+            score = SCORE_METADATA_SUBSTR + (100 - offset);
+            if (score < SCORE_METADATA_SUBSTR) score = SCORE_METADATA_SUBSTR;
+            if (score > best) best = score;
+        }
+    }
+
+    return best;
+}
+
+int search_score_full(const wchar_t *query, const IndexEntry *entry)
+{
+    int score;
+    int qlen = (int)wcslen(query);
+    int nlen = (int)wcslen(entry->name);
+
+    /* Try name match first */
+    score = search_score(query, entry->name);
+    if (score > 0) return score;
+
+    /* Try metadata */
+    score = search_score_metadata(query, entry->company, entry->description);
+    if (score > 0) return score;
+
+    /* Typo matching (only if query length >= 3) */
+    if (qlen >= 3) {
+        wchar_t nlower[260];
+        int i;
+        int check_len;
+        int dist;
+
+        for (i = 0; i <= nlen && i < 259; i++)
+            nlower[i] = towlower(entry->name[i]);
+
+        /* Typo prefix: compare query against first min(qlen+2, nlen) chars of name */
+        check_len = qlen + 2;
+        if (check_len > nlen) check_len = nlen;
+
+        dist = edit_distance(query, qlen, entry->name, check_len, 2);
+        if (dist <= 1) return SCORE_TYPO_PREFIX;
+        if (dist <= 2) return SCORE_TYPO_PREFIX - 15;
+
+        /* Typo substring: check each word in name */
+        {
+            const wchar_t *name_ptr = entry->name;
+            while (*name_ptr) {
+                const wchar_t *word_start = name_ptr;
+                int wlen;
+
+                /* Skip separators */
+                while (*name_ptr && *name_ptr != L' ' && *name_ptr != L'-' && *name_ptr != L'_')
+                    name_ptr++;
+
+                wlen = (int)(name_ptr - word_start);
+                if (wlen > 0) {
+                    dist = edit_distance(query, qlen, word_start, wlen, 1);
+                    if (dist <= 1) return SCORE_TYPO_SUBSTRING;
+                }
+
+                /* Skip separator chars */
+                while (*name_ptr == L' ' || *name_ptr == L'-' || *name_ptr == L'_')
+                    name_ptr++;
+            }
+        }
+    }
+
+    return 0;
+}
+
+static int result_compare(const void *a, const void *b)
+{
+    const SearchResult *ra = (const SearchResult *)a;
+    const SearchResult *rb = (const SearchResult *)b;
+
+    /* Descending by score */
+    if (rb->score != ra->score) return rb->score - ra->score;
+
+    /* Tie-break: shorter name first */
+    {
+        int la = (int)wcslen(g_sort_entries[ra->index].name);
+        int lb = (int)wcslen(g_sort_entries[rb->index].name);
+        if (la != lb) return la - lb;
+    }
+
+    /* Tie-break: alphabetical */
+    return _wcsicmp(g_sort_entries[ra->index].name, g_sort_entries[rb->index].name);
+}
+
+int search_query(const wchar_t *query,
+                 const IndexEntry *entries, int entry_count,
+                 const UsageData *usage,
+                 SearchResult *results)
+{
+    SearchResult all[4096];
+    int match_count = 0;
+    int i, count;
+
+    if (wcslen(query) == 0) return 0;
+
+    for (i = 0; i < entry_count && match_count < 4096; i++) {
+        int score = search_score_full(query, &entries[i]);
+        if (score >= SCORE_MIN_THRESHOLD) {
+            score -= path_depth_penalty(entries[i].path);
+            if (score < 0) score = 0;
+
+            all[match_count].index = i;
+            all[match_count].base_score = score;
+            if (usage != NULL) {
+                all[match_count].score = (int)(score * usage_get_boost(usage, entries[i].path));
+            } else {
+                all[match_count].score = score;
+            }
+            match_count++;
+        }
+    }
+
+    g_sort_entries = entries;
+    qsort(all, match_count, sizeof(SearchResult), result_compare);
+
+    count = match_count < MAX_RESULTS ? match_count : MAX_RESULTS;
+    memcpy(results, all, count * sizeof(SearchResult));
+    return count;
+}

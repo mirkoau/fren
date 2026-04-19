@@ -290,6 +290,113 @@ static int test_initials_two_char_consecutive(void)
     return fails;
 }
 
+static int test_path_depth_penalty_curve(void)
+{
+    int fails = 0;
+    printf("  test_path_depth_penalty_curve...\n");
+
+    /* Depth 1: "C:\a.exe" has one '\'. Below the 3-threshold → 0. */
+    ASSERT(path_depth_penalty(L"C:\\a.exe") == 0, "depth 1 → 0");
+
+    /* Depth 3: three backslashes, still at threshold → 0. */
+    ASSERT(path_depth_penalty(L"C:\\a\\b\\c.exe") == 0, "depth 3 → 0");
+
+    /* Depth 4: -15 per extra level beyond 3 → 15. */
+    ASSERT(path_depth_penalty(L"C:\\a\\b\\c\\d.exe") == 15, "depth 4 → 15");
+
+    /* Depth 5 → 30, Depth 6 → 45, Depth 10 → 105. */
+    ASSERT(path_depth_penalty(L"C:\\a\\b\\c\\d\\e.exe") == 30, "depth 5 → 30");
+    ASSERT(path_depth_penalty(L"C:\\a\\b\\c\\d\\e\\f.exe") == 45, "depth 6 → 45");
+    ASSERT(path_depth_penalty(L"C:\\a\\b\\c\\d\\e\\f\\g\\h\\i\\j.exe") == 105, "depth 10 → 105");
+
+    return fails;
+}
+
+static int test_path_depth_tiebreak_ordering(void)
+{
+    int fails = 0;
+    printf("  test_path_depth_tiebreak_ordering...\n");
+
+    /* Two identical-name entries scoring in the same tier; only path depth differs.
+       Shallow one must rank first. */
+    IndexEntry entries[2];
+    memset(entries, 0, sizeof(entries));
+
+    wcscpy(entries[0].name, L"Firefox");
+    wcscpy(entries[0].path, L"C:\\a\\b\\c\\d\\e\\f\\g\\deep.exe");  /* depth 7 → -60 */
+    entries[0].type = INDEX_TYPE_APP;
+
+    wcscpy(entries[1].name, L"Firefox");
+    wcscpy(entries[1].path, L"C:\\Program Files\\Firefox\\firefox.exe"); /* depth 3 → 0 */
+    entries[1].type = INDEX_TYPE_APP;
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"Firefox", entries, 2, NULL, results);
+
+    ASSERT(count == 2, "both Firefox entries should match");
+    ASSERT(results[0].index == 1, "shallow (index 1) must rank before deep (index 0)");
+
+    return fails;
+}
+
+static int test_path_depth_preserves_tier_gap(void)
+{
+    int fails = 0;
+    printf("  test_path_depth_preserves_tier_gap...\n");
+
+    /* A prefix match (>=1500) on a deep path must still beat a substring match (~400)
+       on a shallow path. Tier gap is ~1100; max realistic penalty at depth 15 is
+       (15 - 3) * 15 = 180, which cannot close a ~1100-point tier gap. */
+    IndexEntry entries[2];
+    memset(entries, 0, sizeof(entries));
+
+    /* Prefix match at depth 15 → should still win. */
+    wcscpy(entries[0].name, L"Firefox");
+    wcscpy(entries[0].path,
+           L"C:\\a\\b\\c\\d\\e\\f\\g\\h\\i\\j\\k\\l\\m\\n\\deep.exe");
+    entries[0].type = INDEX_TYPE_APP;
+
+    /* Substring match ("fire" appears mid-name) at depth 3. */
+    wcscpy(entries[1].name, L"Campfire Manager");
+    wcscpy(entries[1].path, L"C:\\Apps\\Campfire\\cm.exe");
+    entries[1].type = INDEX_TYPE_APP;
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"fire", entries, 2, NULL, results);
+
+    ASSERT(count == 2, "both entries should match 'fire'");
+    ASSERT(results[0].index == 0,
+           "deep prefix match must still beat shallow substring (tier gap preserved)");
+
+    return fails;
+}
+
+static int test_path_depth_clamps_to_zero(void)
+{
+    int fails = 0;
+    printf("  test_path_depth_clamps_to_zero...\n");
+
+    /* Subsequence match on "Firefox" via query "frf" scores SCORE_SUBSEQUENCE = 100,
+       which passes the SCORE_MIN_THRESHOLD (55) gate. A depth-11 path yields a
+       penalty of (11 - 3) * 15 = 120. Raw post-penalty score = -20, which must
+       be clamped to 0 — the entry stays in the result set but its base_score is 0. */
+    IndexEntry entries[1];
+    memset(entries, 0, sizeof(entries));
+    wcscpy(entries[0].name, L"Firefox");
+    wcscpy(entries[0].path,
+           L"C:\\a\\b\\c\\d\\e\\f\\g\\h\\i\\j\\deep.exe"); /* depth 11 */
+    entries[0].type = INDEX_TYPE_APP;
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"frf", entries, 1, NULL, results);
+
+    ASSERT(count == 1, "entry should still be included (threshold checks pre-penalty score)");
+    ASSERT(results[0].base_score == 0, "post-penalty negative score must clamp to 0");
+    ASSERT(results[0].score == 0, "final score with no usage (NULL) also 0");
+
+    return fails;
+}
+
 int test_search_run(void)
 {
     int fails = 0;
@@ -312,6 +419,10 @@ int test_search_run(void)
     fails += test_initials_skip_no_bonus();
     fails += test_initials_two_char_consecutive();
     fails += test_initials_single_char_no_bonus();
+    fails += test_path_depth_penalty_curve();
+    fails += test_path_depth_tiebreak_ordering();
+    fails += test_path_depth_preserves_tier_gap();
+    fails += test_path_depth_clamps_to_zero();
 
     printf("[search] %d failures\n\n", fails);
     return fails;
