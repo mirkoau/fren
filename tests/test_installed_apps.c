@@ -1,0 +1,110 @@
+#include <stdio.h>
+#include <string.h>
+#include <windows.h>
+#include "installed_apps.h"
+
+#define ASSERT(cond, msg) do { \
+    if (!(cond)) { \
+        printf("  FAIL: %s (line %d)\n", msg, __LINE__); \
+        fails++; \
+    } \
+} while(0)
+
+static int test_should_include(void)
+{
+    int fails = 0;
+    printf("  test_should_include...\n");
+
+    UninstallEntry ok = {
+        .display_name = L"Visual Studio Code",
+        .system_component = 0,
+    };
+    ASSERT(installed_apps_should_include(&ok) == true, "normal app included");
+
+    UninstallEntry no_name = { .display_name = NULL };
+    ASSERT(installed_apps_should_include(&no_name) == false, "missing name excluded");
+    UninstallEntry empty_name = { .display_name = L"" };
+    ASSERT(installed_apps_should_include(&empty_name) == false, "empty name excluded");
+
+    UninstallEntry syscomp = {
+        .display_name = L"Some System Thing",
+        .system_component = 1,
+    };
+    ASSERT(installed_apps_should_include(&syscomp) == false, "SystemComponent=1 excluded");
+
+    UninstallEntry child = {
+        .display_name = L"Some Sub Feature",
+        .parent_key_name = L"{GUID}",
+    };
+    ASSERT(installed_apps_should_include(&child) == false, "ParentKeyName excluded");
+
+    UninstallEntry child2 = {
+        .display_name = L"Some Sub Feature",
+        .parent_display_name = L"Parent App",
+    };
+    ASSERT(installed_apps_should_include(&child2) == false, "ParentDisplayName excluded");
+
+    const wchar_t *updates[] = {
+        L"Update", L"UPDATE", L"Hotfix", L"Security Update", L"ServicePack"
+    };
+    for (int i = 0; i < 5; i++) {
+        UninstallEntry u = { .display_name = L"x", .release_type = updates[i] };
+        if (installed_apps_should_include(&u) != false) {
+            printf("  FAIL: release_type %ls should be excluded\n", updates[i]);
+            fails++;
+        }
+    }
+
+    UninstallEntry steam = {
+        .display_name = L"Half-Life 2",
+        .uninstall_string = L"\"C:\\Program Files (x86)\\Steam\\Steam.exe\" steam://uninstall/220",
+    };
+    ASSERT(installed_apps_should_include(&steam) == false, "Steam-uninstall excluded");
+
+    return fails;
+}
+
+static int test_parse_display_icon(void)
+{
+    int fails = 0;
+    printf("  test_parse_display_icon...\n");
+
+    wchar_t out[MAX_PATH];
+
+    ASSERT(installed_apps_parse_display_icon(L"C:\\Foo\\bar.exe", out, MAX_PATH) == true,
+           "plain .exe accepted");
+    ASSERT(_wcsicmp(out, L"C:\\Foo\\bar.exe") == 0, "plain .exe preserved");
+
+    ASSERT(installed_apps_parse_display_icon(L"C:\\Foo\\bar.exe,0", out, MAX_PATH) == true,
+           ",0 accepted");
+    ASSERT(_wcsicmp(out, L"C:\\Foo\\bar.exe") == 0, ",0 stripped");
+
+    ASSERT(installed_apps_parse_display_icon(L"C:\\Foo\\bar.exe,-15", out, MAX_PATH) == true,
+           ",-15 accepted");
+    ASSERT(_wcsicmp(out, L"C:\\Foo\\bar.exe") == 0, ",-15 stripped");
+
+    ASSERT(installed_apps_parse_display_icon(L"C:\\Foo\\bar.ico", out, MAX_PATH) == false,
+           ".ico rejected");
+
+    ASSERT(installed_apps_parse_display_icon(L"C:\\Foo\\bar.dll,0", out, MAX_PATH) == false,
+           ".dll rejected");
+
+    ASSERT(installed_apps_parse_display_icon(NULL, out, MAX_PATH) == false, "NULL rejected");
+    ASSERT(installed_apps_parse_display_icon(L"", out, MAX_PATH) == false, "empty rejected");
+
+    ASSERT(installed_apps_parse_display_icon(L"\"C:\\Foo\\bar.exe\"", out, MAX_PATH) == true,
+           "quoted .exe accepted");
+    ASSERT(_wcsicmp(out, L"C:\\Foo\\bar.exe") == 0, "quotes stripped");
+
+    return fails;
+}
+
+int test_installed_apps_run(void)
+{
+    int fails = 0;
+    printf("[installed_apps]\n");
+    fails += test_should_include();
+    fails += test_parse_display_icon();
+    printf("[installed_apps] %d failures\n\n", fails);
+    return fails;
+}

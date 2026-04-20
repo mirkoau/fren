@@ -17,6 +17,7 @@ add_executable(fren WIN32
     src/icon_util.c
     src/dir_scan.c
     src/dedup.c
+    src/installed_apps.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -39,17 +40,19 @@ add_executable(fren_tests
     tests/test_config.c
     tests/test_usage.c
     tests/test_dedup.c
+    tests/test_installed_apps.c
     src/search.c
     src/config.c
     src/usage.c
     src/dedup.c
+    src/installed_apps.c
     vendor/cJSON.c
 )
 
 target_include_directories(fren_tests PRIVATE src vendor)
 
 target_link_libraries(fren_tests PRIVATE
-    shell32 shlwapi ole32
+    shell32 shlwapi ole32 advapi32
 )
 
 target_compile_definitions(fren_tests PRIVATE
