@@ -46,6 +46,8 @@ add_executable(fren_tests
     src/usage.c
     src/dedup.c
     src/installed_apps.c
+    src/icon_util.c
+    src/dir_scan.c
     vendor/cJSON.c
 )
 

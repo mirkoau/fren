@@ -3,6 +3,7 @@
 #include "icon_util.h"
 #include "dir_scan.h"
 #include "dedup.h"
+#include "installed_apps.h"
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
@@ -203,6 +204,8 @@ static void build_index(Indexer *idx)
         if (steam_detect(steam_install_path, MAX_PATH))
             steam_scan_games(new_index, steam_install_path, dedup);
     }
+
+    installed_apps_scan(new_index, dedup);
 
     dedup_destroy(dedup);
 
