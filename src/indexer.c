@@ -4,6 +4,7 @@
 #include "dir_scan.h"
 #include "dedup.h"
 #include "installed_apps.h"
+#include "uwp_apps.h"
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
@@ -206,6 +207,7 @@ static void build_index(Indexer *idx)
     }
 
     installed_apps_scan(new_index, dedup);
+    uwp_apps_scan(new_index, dedup);
 
     dedup_destroy(dedup);
 
