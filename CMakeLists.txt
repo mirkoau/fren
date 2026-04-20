@@ -1,0 +1,61 @@
+cmake_minimum_required(VERSION 3.20)
+project(fren C)
+
+set(CMAKE_C_STANDARD 17)
+
+add_executable(fren WIN32
+    src/main.c
+    src/window.c
+    src/search.c
+    src/indexer.c
+    src/config.c
+    src/tray.c
+    src/settings.c
+    src/usage.c
+    src/fullscreen.c
+    src/steam.c
+    src/icon_util.c
+    src/dir_scan.c
+    src/dedup.c
+    vendor/cJSON.c
+    res/fren.rc
+)
+
+target_include_directories(fren PRIVATE src vendor)
+
+target_link_libraries(fren PRIVATE
+    user32 gdi32 shell32 ole32 uuid
+    dwmapi comctl32 shlwapi gdiplus version msimg32
+)
+
+target_compile_definitions(fren PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN
+    _CRT_SECURE_NO_WARNINGS
+)
+
+add_executable(fren_tests
+    tests/test_main.c
+    tests/test_search.c
+    tests/test_config.c
+    tests/test_usage.c
+    tests/test_dedup.c
+    src/search.c
+    src/config.c
+    src/usage.c
+    src/dedup.c
+    vendor/cJSON.c
+)
+
+target_include_directories(fren_tests PRIVATE src vendor)
+
+target_link_libraries(fren_tests PRIVATE
+    shell32 shlwapi ole32
+)
+
+target_compile_definitions(fren_tests PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN
+    _CRT_SECURE_NO_WARNINGS
+)
+
+enable_testing()
+add_test(NAME unit_tests COMMAND fren_tests)
