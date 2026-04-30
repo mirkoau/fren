@@ -22,6 +22,7 @@ add_executable(fren WIN32
     src/pe_metadata.c
     src/program_files.c
     src/query_memory.c
+    src/lnk_parse.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -48,6 +49,7 @@ add_executable(fren_tests
     tests/test_uwp_apps.c
     tests/test_program_files.c
     tests/test_query_memory.c
+    tests/test_lnk_parse.c
     src/search.c
     src/config.c
     src/usage.c
@@ -59,6 +61,7 @@ add_executable(fren_tests
     src/pe_metadata.c
     src/program_files.c
     src/query_memory.c
+    src/lnk_parse.c
     vendor/cJSON.c
 )
 

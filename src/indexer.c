@@ -7,6 +7,7 @@
 #include "uwp_apps.h"
 #include "pe_metadata.h"
 #include "program_files.h"
+#include "lnk_parse.h"
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
@@ -69,6 +70,15 @@ static void scan_lnk_file(const wchar_t *lnk_path, Index *idx, DedupSet *dedup)
     hr = psl->lpVtbl->GetPath(psl, target, MAX_PATH, NULL, SLGP_UNCPRIORITY);
     if (FAILED(hr) || target[0] == L'\0') goto cleanup;
 
+    /* Squirrel apps point GetPath at Update.exe; the real exe lives at
+       <workdir>\<exe-from-args>. Capture both so we can pull richer PE
+       metadata from the real binary below. INFOTIPSIZE (1024) matches the
+       max length the shell uses for shortcut argument strings. */
+    wchar_t args[1024]      = L"";
+    wchar_t workdir[MAX_PATH] = L"";
+    psl->lpVtbl->GetArguments(psl, args, 1024);
+    psl->lpVtbl->GetWorkingDirectory(psl, workdir, MAX_PATH);
+
     const wchar_t *filename = wcsrchr(lnk_path, L'\\');
     filename = filename ? filename + 1 : lnk_path;
 
@@ -91,11 +101,20 @@ static void scan_lnk_file(const wchar_t *lnk_path, Index *idx, DedupSet *dedup)
 
     index_add_entry(idx, display_name, lnk_path, INDEX_TYPE_APP, icon, dedup);
 
-    /* PE metadata still comes from the resolved target — useful for
-       company/description matching even though we launch via the .lnk. */
+    /* For PE metadata, prefer the real exe over the launch target: Squirrel
+       stubs (Update.exe) carry "Squirrel"/"Update" branding instead of the
+       app's own CompanyName/FileDescription, which would otherwise pollute
+       metadata-string matching. Falls back to the .lnk target if we can't
+       resolve a real exe via workdir + args. */
     if (idx->count > count_before) {
         IndexEntry *e = &idx->entries[idx->count - 1];
-        extract_pe_metadata(target, e->company, 128, e->description, 256);
+        wchar_t real_exe[MAX_PATH];
+        const wchar_t *meta_path = target;
+        if (lnk_parse_arg_exe(args, workdir, real_exe, MAX_PATH)
+            && PathFileExistsW(real_exe)) {
+            meta_path = real_exe;
+        }
+        extract_pe_metadata(meta_path, e->company, 128, e->description, 256);
     }
 
 cleanup:
