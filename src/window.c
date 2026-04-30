@@ -1,0 +1,1292 @@
+/*
+ * window.c — fren main launcher window
+ *
+ * GDI + GDI+ (antialiased rounded rects), acrylic blur via undocumented
+ * SetWindowCompositionAttribute, double-buffered WM_PAINT.
+ */
+
+#include "window.h"
+#include "resource.h"
+
+#include <objbase.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <wchar.h>
+#include <string.h>
+#include <stdio.h>
+
+/* AlphaBlend — pull in wingdi.h declaration via pragma */
+#pragma comment(lib, "msimg32.lib")
+
+/* -----------------------------------------------------------------------
+ * GDI+ flat API declarations (C-compatible, no C++ headers needed)
+ * --------------------------------------------------------------------- */
+
+typedef int GpStatus;
+typedef void GpGraphics;
+typedef void GpPath;
+typedef void GpBrush;
+typedef void GpPen;
+
+typedef struct {
+    UINT32 GdiplusVersion;
+    void  *DebugEventCallback;
+    BOOL   SuppressBackgroundThread;
+    BOOL   SuppressExternalCodecs;
+} GdiplusStartupInput;
+
+#define SmoothingModeAntiAlias 4
+#define FillModeAlternate      0
+#define UnitPixel              2
+
+GpStatus __stdcall GdiplusStartup(ULONG_PTR*, const GdiplusStartupInput*, void*);
+void     __stdcall GdiplusShutdown(ULONG_PTR);
+GpStatus __stdcall GdipCreateFromHDC(HDC, GpGraphics**);
+GpStatus __stdcall GdipDeleteGraphics(GpGraphics*);
+GpStatus __stdcall GdipSetSmoothingMode(GpGraphics*, int);
+GpStatus __stdcall GdipCreateSolidFill(DWORD, GpBrush**);
+GpStatus __stdcall GdipDeleteBrush(GpBrush*);
+GpStatus __stdcall GdipCreatePen1(DWORD, float, int, GpPen**);
+GpStatus __stdcall GdipDeletePen(GpPen*);
+GpStatus __stdcall GdipCreatePath(int, GpPath**);
+GpStatus __stdcall GdipDeletePath(GpPath*);
+GpStatus __stdcall GdipAddPathArc(GpPath*, float, float, float, float, float, float);
+GpStatus __stdcall GdipClosePathFigure(GpPath*);
+GpStatus __stdcall GdipFillPath(GpGraphics*, GpBrush*, GpPath*);
+GpStatus __stdcall GdipDrawPath(GpGraphics*, GpPen*, GpPath*);
+GpStatus __stdcall GdipDrawEllipse(GpGraphics*, GpPen*, float, float, float, float);
+GpStatus __stdcall GdipDrawLine(GpGraphics*, GpPen*, float, float, float, float);
+
+typedef void GpImage;
+typedef void GpBitmap;
+typedef int   InterpolationMode;
+#define InterpolationModeHighQualityBicubic 7
+
+GpStatus __stdcall GdipCreateBitmapFromStream(IStream*, GpBitmap**);
+GpStatus __stdcall GdipDrawImageRectI(GpGraphics*, GpImage*, int, int, int, int);
+GpStatus __stdcall GdipDisposeImage(GpImage*);
+GpStatus __stdcall GdipSetInterpolationMode(GpGraphics*, InterpolationMode);
+
+static ULONG_PTR gdip_token = 0;
+static GpBitmap *search_icon_bmp = NULL;
+
+/* -----------------------------------------------------------------------
+ * Acrylic blur (undocumented Win10/11 API)
+ * --------------------------------------------------------------------- */
+
+typedef enum {
+    ACCENT_DISABLED                  = 0,
+    ACCENT_ENABLE_GRADIENT           = 1,
+    ACCENT_ENABLE_TRANSPARENTGRADIENT = 2,
+    ACCENT_ENABLE_BLURBEHIND         = 3,
+    ACCENT_ENABLE_ACRYLICBLURBEHIND  = 4
+} ACCENT_STATE;
+
+typedef struct {
+    ACCENT_STATE AccentState;
+    DWORD        AccentFlags;
+    DWORD        GradientColor; /* AABBGGRR */
+    DWORD        AnimationId;
+} ACCENT_POLICY;
+
+typedef struct {
+    DWORD   Attrib;   /* 19 = WCA_ACCENT_POLICY */
+    PVOID   pvData;
+    SIZE_T  cbData;
+} WINDOWCOMPOSITIONATTRIBDATA;
+
+typedef BOOL (WINAPI *pfnSWCA)(HWND, WINDOWCOMPOSITIONATTRIBDATA *);
+static pfnSWCA pSetWindowCompositionAttribute = NULL;
+
+static void enable_acrylic(HWND hwnd)
+{
+    if (!pSetWindowCompositionAttribute) {
+        HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+        if (hUser32)
+            pSetWindowCompositionAttribute =
+                (pfnSWCA)GetProcAddress(hUser32, "SetWindowCompositionAttribute");
+    }
+    if (!pSetWindowCompositionAttribute) return;
+
+    ACCENT_POLICY accent;
+    accent.AccentState   = ACCENT_ENABLE_ACRYLICBLURBEHIND;
+    accent.AccentFlags   = 0;
+    accent.GradientColor = 0x33000000; /* black, ~20 % opacity */
+    accent.AnimationId   = 0;
+
+    WINDOWCOMPOSITIONATTRIBDATA data;
+    data.Attrib  = 19; /* WCA_ACCENT_POLICY */
+    data.pvData  = &accent;
+    data.cbData  = sizeof(accent);
+
+    pSetWindowCompositionAttribute(hwnd, &data);
+}
+
+/* -----------------------------------------------------------------------
+ * Helpers
+ * --------------------------------------------------------------------- */
+
+static const wchar_t WINDOW_CLASS[] = L"FrenLauncher";
+
+static int calc_window_height(int result_count)
+{
+    if (result_count <= 0) return WINDOW_HEIGHT_BASE;
+    return WINDOW_HEIGHT_BASE + 9 + result_count * RESULT_HEIGHT + 9;
+}
+
+/* Measure the pixel width of a string using a given font on a scratch DC. */
+static int measure_text_width(HDC ref_dc, HFONT hFont,
+                               const wchar_t *text, int len)
+{
+    HDC mdc = CreateCompatibleDC(ref_dc);
+    if (!mdc) return 0;
+    HFONT old = (HFONT)SelectObject(mdc, hFont);
+    SIZE sz = {0, 0};
+    GetTextExtentPoint32W(mdc, text, len, &sz);
+    SelectObject(mdc, old);
+    DeleteDC(mdc);
+    return sz.cx;
+}
+
+static void set_window_rounded(HWND hwnd)
+{
+    /* DWM-composited rounded corners — antialiased by the compositor */
+    INT pref = 2; /* DWMWCP_ROUND */
+    DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
+                          &pref, sizeof(pref));
+}
+
+/* -----------------------------------------------------------------------
+ * GDI+ antialiased drawing helpers
+ * --------------------------------------------------------------------- */
+
+static GpPath *make_round_rect_path(float x, float y, float w, float h, float r)
+{
+    GpPath *path = NULL;
+    GdipCreatePath(FillModeAlternate, &path);
+    if (!path) return NULL;
+    float d = r * 2;
+    GdipAddPathArc(path, x, y, d, d, 180, 90);              /* top-left     */
+    GdipAddPathArc(path, x + w - d, y, d, d, 270, 90);      /* top-right    */
+    GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0, 90);/* bottom-right */
+    GdipAddPathArc(path, x, y + h - d, d, d, 90, 90);       /* bottom-left  */
+    GdipClosePathFigure(path);
+    return path;
+}
+
+static void gdip_fill_round_rect(GpGraphics *g,
+                                  float x, float y, float w, float h,
+                                  float r, DWORD argb)
+{
+    GpPath *path = make_round_rect_path(x, y, w, h, r);
+    if (!path) return;
+    GpBrush *brush = NULL;
+    GdipCreateSolidFill(argb, &brush);
+    if (brush) {
+        GdipFillPath(g, brush, path);
+        GdipDeleteBrush(brush);
+    }
+    GdipDeletePath(path);
+}
+
+static void gdip_draw_round_rect(GpGraphics *g,
+                                  float x, float y, float w, float h,
+                                  float r, DWORD argb, float pen_width)
+{
+    GpPath *path = make_round_rect_path(x, y, w, h, r);
+    if (!path) return;
+    GpPen *pen = NULL;
+    GdipCreatePen1(argb, pen_width, UnitPixel, &pen);
+    if (pen) {
+        GdipDrawPath(g, pen, path);
+        GdipDeletePen(pen);
+    }
+    GdipDeletePath(path);
+}
+
+/* -----------------------------------------------------------------------
+ * Results / search
+ * --------------------------------------------------------------------- */
+
+static void set_dropdown_visible(LauncherWindow *win, bool visible)
+{
+    win->dropdown_visible = visible;
+    int height = visible ? calc_window_height(win->result_count)
+                         : WINDOW_HEIGHT_BASE;
+    SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    set_window_rounded(win->hwnd);
+    InvalidateRect(win->hwnd, NULL, TRUE);
+}
+
+#define DROPDOWN_TIMER_ID   2
+#define DROPDOWN_DELAY_MS   1000
+#define DROPDOWN_GRACE_MS   1000
+
+static void start_icon_anim(LauncherWindow *win, int target);
+
+static void compute_preview(LauncherWindow *win, const wchar_t *name)
+{
+    int nlen = (int)wcslen(name);
+    int qlen = win->query_len;
+
+    if (qlen < 2 || qlen >= nlen) return;
+
+    /* Check case-insensitive prefix match */
+    bool is_prefix = true;
+    for (int i = 0; i < qlen; i++) {
+        if (towlower(win->query[i]) != towlower(name[i])) {
+            is_prefix = false;
+            break;
+        }
+    }
+
+    if (!is_prefix) {
+        /* Check typo prefix: edit distance of query vs name[0..qlen+2] */
+        int check_len = qlen + 2;
+        if (check_len > nlen) check_len = nlen;
+        int dist = edit_distance(win->query, qlen, name, check_len, 2);
+        if (dist > 2) return;
+    }
+
+    /* Store the ghost text (everything after query_len) */
+    const wchar_t *tail = name + qlen;
+    int tail_len = nlen - qlen;
+    wcsncpy(win->preview, tail, MAX_QUERY_LEN - 1);
+    win->preview[MAX_QUERY_LEN - 1] = L'\0';
+    win->preview_len = tail_len;
+    win->has_preview = true;
+}
+
+static void update_results(LauncherWindow *win)
+{
+    /* Clear preview */
+    win->has_preview      = false;
+    win->preview[0]       = L'\0';
+    win->preview_len      = 0;
+    win->preview_entry_idx = -1;
+
+    if (win->query_len == 0) {
+        win->result_count = 0;
+        win->selected     = 0;
+    } else {
+        const Index *idx = indexer_lock_read(win->indexer);
+        win->result_count = search_query(win->query,
+                                         idx->entries, idx->count,
+                                         win->usage,
+                                         win->query_memory,
+                                         win->results);
+
+        /* Compute autocomplete preview from top result */
+        if (win->result_count > 0 && win->query_len >= 2 &&
+            win->results[0].score >= 80) {
+            int top_idx = win->results[0].index;
+            if (top_idx >= 0 && top_idx < idx->count) {
+                win->preview_entry_idx = top_idx;
+                compute_preview(win, idx->entries[top_idx].name);
+            }
+        }
+
+        indexer_unlock_read(win->indexer);
+        win->selected = 0;
+
+        /* Inject built-in "fren Settings" result */
+        int settings_score = search_score(win->query, L"fren Settings");
+        if (settings_score > 0 && win->result_count < MAX_RESULTS) {
+            win->results[win->result_count].index = -1; /* sentinel */
+            win->results[win->result_count].score = settings_score;
+            win->result_count++;
+        }
+
+        /* If no preview yet, check "fren Settings" as preview source */
+        if (!win->has_preview && settings_score >= 80) {
+            compute_preview(win, L"fren Settings");
+            if (win->has_preview)
+                win->preview_entry_idx = -1;
+        }
+    }
+
+    /* Trigger icon animation if the confident match changed */
+    {
+        int target = win->preview_entry_idx; /* -1 = fren logo */
+        if (target != win->icon_shown &&
+            !(win->icon_anim_start_tick && target == win->icon_anim_target)) {
+            start_icon_anim(win, target);
+        }
+    }
+
+    /* Decide dropdown visibility */
+    KillTimer(win->hwnd, DROPDOWN_TIMER_ID);
+    win->dropdown_timer = 0;
+
+    if (win->result_count == 0) {
+        set_dropdown_visible(win, false);
+    } else if (win->dropdown_visible) {
+        /* Already open — keep it open, just resize + repaint */
+        int height = calc_window_height(win->result_count);
+        SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        set_window_rounded(win->hwnd);
+        InvalidateRect(win->hwnd, NULL, TRUE);
+    } else {
+        /* Dropdown hidden — decide whether/when to show */
+        bool past_grace = (win->typing_start_tick == 0) ||
+                          (GetTickCount() - win->typing_start_tick >= DROPDOWN_GRACE_MS);
+
+        if (!win->has_preview && past_grace) {
+            /* Not confident and past grace — show now */
+            set_dropdown_visible(win, true);
+        } else {
+            /* Confident or within grace — start idle timer */
+            win->dropdown_timer = SetTimer(win->hwnd, DROPDOWN_TIMER_ID,
+                                           DROPDOWN_DELAY_MS, NULL);
+            InvalidateRect(win->hwnd, NULL, TRUE);
+        }
+    }
+}
+
+/* -----------------------------------------------------------------------
+ * Execute
+ * --------------------------------------------------------------------- */
+
+static void execute_selected(LauncherWindow *win)
+{
+    if (win->result_count == 0) return;
+
+    int entry_idx = win->results[win->selected].index;
+
+    /* Built-in "fren Settings" result */
+    if (entry_idx == -1) {
+        /* Find the hidden message window and send IDM_SETTINGS */
+        HWND hMsg = FindWindowW(L"FrenMsg", NULL);
+        if (hMsg)
+            PostMessageW(hMsg, WM_COMMAND, IDM_SETTINGS, 0);
+        return;
+    }
+
+    const Index *idx = indexer_lock_read(win->indexer);
+    if (entry_idx < 0 || entry_idx >= idx->count) {
+        indexer_unlock_read(win->indexer);
+        return;
+    }
+    const IndexEntry *entry = &idx->entries[entry_idx];
+
+    wchar_t path_copy[MAX_PATH];
+    wcsncpy(path_copy, entry->path, MAX_PATH);
+    path_copy[MAX_PATH - 1] = L'\0';
+    int type = entry->type;
+    indexer_unlock_read(win->indexer);
+
+    if (type == INDEX_TYPE_APP) {
+        ShellExecuteW(NULL, L"open", path_copy, NULL, NULL, SW_SHOWNORMAL);
+    } else {
+        wchar_t cmd[MAX_PATH + 20];
+        _snwprintf(cmd, sizeof(cmd) / sizeof(wchar_t),
+                   L"/select,\"%s\"", path_copy);
+        ShellExecuteW(NULL, L"open", L"explorer.exe", cmd, NULL, SW_SHOWNORMAL);
+    }
+
+    if (win->usage)
+        usage_record_launch(win->usage, path_copy);
+
+    /* Record (query, path) for absolute-pin memory. Skip built-in "fren Settings"
+     * — that branch already returned above when entry_idx == -1. */
+    if (win->query_memory && win->query[0] != L'\0')
+        query_memory_record(win->query_memory, win->query, path_copy);
+}
+
+/* -----------------------------------------------------------------------
+ * Painting (pure GDI, double-buffered)
+ * --------------------------------------------------------------------- */
+
+/*
+ * Load search icon PNG from embedded resource into GDI+ bitmap.
+ * Called once after GdiplusStartup.
+ */
+static void load_search_icon(HINSTANCE hInst)
+{
+    if (search_icon_bmp) return;
+
+    HRSRC hRes = FindResourceW(hInst, MAKEINTRESOURCEW(IDR_SEARCH_PNG), RT_RCDATA);
+    if (!hRes) return;
+    HGLOBAL hMem = LoadResource(hInst, hRes);
+    if (!hMem) return;
+    void *data = LockResource(hMem);
+    DWORD size = SizeofResource(hInst, hRes);
+    if (!data || !size) return;
+
+    HGLOBAL hBuf = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (!hBuf) return;
+    void *buf = GlobalLock(hBuf);
+    memcpy(buf, data, size);
+    GlobalUnlock(hBuf);
+
+    IStream *stream = NULL;
+    if (SUCCEEDED(CreateStreamOnHGlobal(hBuf, TRUE, &stream))) {
+        GdipCreateBitmapFromStream(stream, &search_icon_bmp);
+        stream->lpVtbl->Release(stream);
+    } else {
+        GlobalFree(hBuf);
+    }
+}
+
+static void draw_search_icon(GpGraphics *g, int x, int y, int size)
+{
+    if (!search_icon_bmp) return;
+    GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+    GdipDrawImageRectI(g, (GpImage *)search_icon_bmp, x, y, size, size);
+}
+
+/* -----------------------------------------------------------------------
+ * Icon swap animation helpers
+ * --------------------------------------------------------------------- */
+
+#define ICON_ANIM_TIMER_ID  3
+#define ICON_ANIM_INTERVAL  8     /* ms — target ~120 fps, halves vsync beat */
+#define ICON_ANIM_DURATION  200   /* ms — total animation length */
+
+#define FADE_TIMER_ID       4
+#define FADE_INTERVAL       15    /* ms per frame */
+#define FADE_DURATION       150   /* ms total */
+#define FADE_STEP           ((255 * FADE_INTERVAL + FADE_DURATION/2) / FADE_DURATION)
+#define ICON_X              15
+#define ICON_Y              11
+#define ICON_SIZE           48
+#define ICON_SLIDE          48    /* pixels to slide up/down */
+
+/* Layout — used by paint_window() */
+#define TEXT_LEFT_MARGIN    73
+#define TEXT_RIGHT_MARGIN   10
+#define CURSOR_HEIGHT       28
+#define SEPARATOR_INSET     20
+#define RESULT_ROW_TOP_PAD   9
+#define RESULT_ROW_VOFFSET   3    /* row_top offset used throughout results */
+#define RESULT_ICON_X       15
+#define RESULT_ICON_SIZE    48
+#define TYPE_LABEL_GAP      10    /* px between name end and type label */
+#define PILL_WIDTH_PAD      10    /* horizontal padding around Enter text */
+#define PILL_HEIGHT         21
+#define PILL_RIGHT_MARGIN   15
+#define PILL_RADIUS         4.0f
+#define SELECTION_RADIUS    10.0f
+#define SELECTION_INSET     7.0f  /* left inset of selection pill */
+#define SELECTION_HMARGIN   14    /* total horizontal margin (2 * inset) */
+
+/* Palette — used by paint_window() */
+#define COLOR_PLACEHOLDER   RGB(120, 120, 120)
+#define COLOR_QUERY         RGB(220, 220, 220)
+#define COLOR_GHOST         RGB(100, 100, 100)
+#define COLOR_CURSOR        RGB(255, 255, 255)
+#define COLOR_SEPARATOR     RGB(55, 55, 55)
+#define COLOR_NAME_ACTIVE   RGB(255, 255, 255)
+#define COLOR_NAME_INACTIVE RGB(204, 204, 204)
+#define COLOR_TYPE_LABEL    RGB(110, 110, 110)
+#define COLOR_PILL_TEXT     RGB(77, 77, 77)
+#define ARGB_WHITE_30       0x4DFFFFFF
+#define ARGB_BLACK_OPAQUE   0xFF000000
+
+/* Draw an HICON with global alpha onto a DC via AlphaBlend. */
+static void draw_hicon_alpha(HDC hdc, int x, int y, int size,
+                             HICON icon, BYTE alpha)
+{
+    if (!icon || alpha == 0) return;
+    if (alpha == 255) {
+        DrawIconEx(hdc, x, y, icon, size, size, 0, NULL, DI_NORMAL);
+        return;
+    }
+
+    HDC tmpDC = CreateCompatibleDC(hdc);
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = size;
+    bmi.bmiHeader.biHeight      = -size; /* top-down */
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = NULL;
+    HBITMAP tmpBmp = CreateDIBSection(tmpDC, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    HBITMAP oldBmp = (HBITMAP)SelectObject(tmpDC, tmpBmp);
+    memset(bits, 0, size * size * 4);
+    DrawIconEx(tmpDC, 0, 0, icon, size, size, 0, NULL, DI_NORMAL);
+
+    BLENDFUNCTION bf;
+    bf.BlendOp             = AC_SRC_OVER;
+    bf.BlendFlags          = 0;
+    bf.SourceConstantAlpha = alpha;
+    bf.AlphaFormat         = AC_SRC_ALPHA;
+    AlphaBlend(hdc, x, y, size, size, tmpDC, 0, 0, size, size, bf);
+
+    SelectObject(tmpDC, oldBmp);
+    DeleteObject(tmpBmp);
+    DeleteDC(tmpDC);
+}
+
+/* Draw the fren search-icon PNG with global alpha via a temp GDI+ surface. */
+static void draw_search_icon_alpha(HDC hdc, int x, int y, int size, BYTE alpha)
+{
+    if (!search_icon_bmp || alpha == 0) return;
+
+    HDC tmpDC = CreateCompatibleDC(hdc);
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = size;
+    bmi.bmiHeader.biHeight      = -size;
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = NULL;
+    HBITMAP tmpBmp = CreateDIBSection(tmpDC, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    HBITMAP oldBmp = (HBITMAP)SelectObject(tmpDC, tmpBmp);
+    memset(bits, 0, size * size * 4);
+
+    GpGraphics *tmpG = NULL;
+    GdipCreateFromHDC(tmpDC, &tmpG);
+    if (tmpG) {
+        GdipSetInterpolationMode(tmpG, InterpolationModeHighQualityBicubic);
+        GdipDrawImageRectI(tmpG, (GpImage *)search_icon_bmp, 0, 0, size, size);
+        GdipDeleteGraphics(tmpG);
+    }
+
+    BLENDFUNCTION bf;
+    bf.BlendOp             = AC_SRC_OVER;
+    bf.BlendFlags          = 0;
+    bf.SourceConstantAlpha = alpha;
+    bf.AlphaFormat         = AC_SRC_ALPHA;
+    AlphaBlend(hdc, x, y, size, size, tmpDC, 0, 0, size, size, bf);
+
+    SelectObject(tmpDC, oldBmp);
+    DeleteObject(tmpBmp);
+    DeleteDC(tmpDC);
+}
+
+static void start_icon_anim(LauncherWindow *win, int target)
+{
+    if (win->icon_anim_timer) {
+        KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
+        /* If mid-animation, snap current to wherever we were heading */
+        win->icon_shown = win->icon_anim_target;
+    }
+    win->icon_anim_target = target;
+    DWORD tick = GetTickCount();
+    win->icon_anim_start_tick = tick ? tick : 1; /* 0 reserved for "not animating" */
+    win->icon_anim_timer  = SetCoalescableTimer(win->hwnd, ICON_ANIM_TIMER_ID,
+                                                ICON_ANIM_INTERVAL, NULL,
+                                                TIMERV_NO_COALESCING);
+    InvalidateRect(win->hwnd, NULL, FALSE);
+}
+
+static void paint_window(LauncherWindow *win, HDC hdc_screen)
+{
+    RECT rc;
+    GetClientRect(win->hwnd, &rc);
+    int w = rc.right;
+    int h = rc.bottom;
+
+    /* --- double buffer ------------------------------------------------ */
+    HDC     memDC  = CreateCompatibleDC(hdc_screen);
+    HBITMAP memBmp = CreateCompatibleBitmap(hdc_screen, w, h);
+    HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, memBmp);
+
+    /* Clear to black (acrylic blur shows through the black pixels) */
+    HBRUSH blackBrush = CreateSolidBrush(RGB(0, 0, 0));
+    RECT   allRc      = {0, 0, w, h};
+    FillRect(memDC, &allRc, blackBrush);
+    DeleteObject(blackBrush);
+
+    /* --- GDI+ graphics for antialiased drawing ----------------------- */
+    GpGraphics *g = NULL;
+    GdipCreateFromHDC(memDC, &g);
+    if (g) GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+
+    /* --- search icon / app icon with slide animation ------------------- */
+    {
+        /* Clip to icon area so sliding icons don't overflow */
+        int savedDC = SaveDC(memDC);
+        IntersectClipRect(memDC, ICON_X, ICON_Y,
+                          ICON_X + ICON_SIZE, ICON_Y + ICON_SIZE);
+
+        if (win->icon_anim_start_tick) {
+            /* Animating: interpolate position + alpha for both icons.
+             * Time-based t so dropped frames blur through instead of hitching. */
+            float t = (float)(GetTickCount() - win->icon_anim_start_tick)
+                      / (float)ICON_ANIM_DURATION;
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+            /* ease-out: t = 1 - (1-t)^2 */
+            t = 1.0f - (1.0f - t) * (1.0f - t);
+
+            int from_y  = ICON_Y - (int)(t * ICON_SLIDE);
+            BYTE from_a = (BYTE)(255 * (1.0f - t));
+            int to_y    = ICON_Y + ICON_SLIDE - (int)(t * ICON_SLIDE);
+            BYTE to_a   = (BYTE)(255 * t);
+
+            /* Draw "from" icon (sliding out upward) */
+            if (win->icon_shown == -1) {
+                draw_search_icon_alpha(memDC, ICON_X, from_y, ICON_SIZE, from_a);
+            } else {
+                const Index *idx2 = indexer_lock_read(win->indexer);
+                if (win->icon_shown >= 0 && win->icon_shown < idx2->count)
+                    draw_hicon_alpha(memDC, ICON_X, from_y, ICON_SIZE,
+                                    idx2->entries[win->icon_shown].icon, from_a);
+                indexer_unlock_read(win->indexer);
+            }
+
+            /* Draw "to" icon (sliding in from below) */
+            if (win->icon_anim_target == -1) {
+                draw_search_icon_alpha(memDC, ICON_X, to_y, ICON_SIZE, to_a);
+            } else {
+                const Index *idx2 = indexer_lock_read(win->indexer);
+                if (win->icon_anim_target >= 0 && win->icon_anim_target < idx2->count)
+                    draw_hicon_alpha(memDC, ICON_X, to_y, ICON_SIZE,
+                                    idx2->entries[win->icon_anim_target].icon, to_a);
+                indexer_unlock_read(win->indexer);
+            }
+        } else {
+            /* Static: draw current icon */
+            if (win->icon_shown == -1) {
+                if (g) draw_search_icon(g, ICON_X, ICON_Y, ICON_SIZE);
+            } else {
+                const Index *idx2 = indexer_lock_read(win->indexer);
+                if (win->icon_shown >= 0 && win->icon_shown < idx2->count) {
+                    HICON ic = idx2->entries[win->icon_shown].icon;
+                    if (ic)
+                        DrawIconEx(memDC, ICON_X, ICON_Y, ic,
+                                   ICON_SIZE, ICON_SIZE, 0, NULL, DI_NORMAL);
+                    else if (g)
+                        draw_search_icon(g, ICON_X, ICON_Y, ICON_SIZE);
+                }
+                indexer_unlock_read(win->indexer);
+            }
+        }
+
+        RestoreDC(memDC, savedDC);
+    }
+
+    /* --- query / placeholder text ------------------------------------ */
+    SetBkMode(memDC, TRANSPARENT);
+
+    RECT textRect;
+    textRect.left   = TEXT_LEFT_MARGIN;
+    textRect.top    = 0;
+    textRect.right  = w - TEXT_RIGHT_MARGIN;
+    textRect.bottom = WINDOW_HEIGHT_BASE;
+
+    if (win->query_len == 0) {
+        /* placeholder */
+        SelectObject(memDC, win->hFontPlaceholder);
+        SetTextColor(memDC, COLOR_PLACEHOLDER);
+        DrawTextW(memDC, L"Search anything...", -1, &textRect,
+                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    } else {
+        SelectObject(memDC, win->hFontName);
+        SetTextColor(memDC, COLOR_QUERY);
+        DrawTextW(memDC, win->query, win->query_len, &textRect,
+                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+
+        /* ghost autocomplete preview */
+        if (win->has_preview && win->preview_len > 0) {
+            int query_px = measure_text_width(hdc_screen, win->hFontName,
+                                              win->query, win->query_len);
+            RECT ghostRect;
+            ghostRect.left   = TEXT_LEFT_MARGIN + query_px;
+            ghostRect.top    = 0;
+            ghostRect.right  = w - TEXT_RIGHT_MARGIN;
+            ghostRect.bottom = WINDOW_HEIGHT_BASE;
+            SetTextColor(memDC, COLOR_GHOST);
+            DrawTextW(memDC, win->preview, win->preview_len, &ghostRect,
+                      DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        }
+    }
+
+    /* --- blinking cursor --------------------------------------------- */
+    if (win->cursor_visible) {
+        int cursor_x = TEXT_LEFT_MARGIN;
+        if (win->query_len > 0)
+            cursor_x += measure_text_width(hdc_screen, win->hFontName,
+                                           win->query, win->query_len);
+
+        HPEN cursorPen = CreatePen(PS_SOLID, 1, COLOR_CURSOR);
+        HPEN op        = (HPEN)SelectObject(memDC, cursorPen);
+        int  cy0 = (WINDOW_HEIGHT_BASE - CURSOR_HEIGHT) / 2;
+        int  cy1 = cy0 + CURSOR_HEIGHT;
+        MoveToEx(memDC, cursor_x, cy0, NULL);
+        LineTo(memDC, cursor_x, cy1);
+        SelectObject(memDC, op);
+        DeleteObject(cursorPen);
+    }
+
+    /* --- separator line ---------------------------------------------- */
+    if (win->result_count > 0 && win->dropdown_visible) {
+        HPEN sepPen = CreatePen(PS_SOLID, 1, COLOR_SEPARATOR);
+        HPEN op     = (HPEN)SelectObject(memDC, sepPen);
+        MoveToEx(memDC, SEPARATOR_INSET, WINDOW_HEIGHT_BASE, NULL);
+        LineTo(memDC,    w - SEPARATOR_INSET, WINDOW_HEIGHT_BASE);
+        SelectObject(memDC, op);
+        DeleteObject(sepPen);
+    }
+
+    /* --- results ------------------------------------------------------- */
+    if (win->dropdown_visible) {
+    const Index *idx = indexer_lock_read(win->indexer);
+
+    for (int i = 0; i < win->result_count; i++) {
+        int entry_idx = win->results[i].index;
+        const IndexEntry *entry = NULL;
+        const wchar_t *display_name = NULL;
+        const wchar_t *type_label = NULL;
+        HICON display_icon = NULL;
+
+        if (entry_idx == -1) {
+            /* Built-in result */
+            display_name = L"fren Settings";
+            type_label = L"Built-in";
+        } else if (entry_idx >= 0 && entry_idx < idx->count) {
+            entry = &idx->entries[entry_idx];
+            display_name = entry->name;
+            display_icon = entry->icon;
+            type_label = (entry->type == INDEX_TYPE_APP) ? L"Application" : L"File";
+        } else {
+            continue;
+        }
+
+        int row_top = WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD + i * RESULT_HEIGHT;
+
+        /* selection pill (GDI+ antialiased) */
+        if (i == win->selected && g) {
+            gdip_fill_round_rect(g, SELECTION_INSET,
+                                 (float)(row_top - RESULT_ROW_VOFFSET),
+                                 (float)(w - SELECTION_HMARGIN),
+                                 (float)(RESULT_HEIGHT),
+                                 SELECTION_RADIUS, ARGB_WHITE_30);
+        }
+
+        /* icon — vertically centered in row */
+        if (display_icon) {
+            int icon_y = row_top + (RESULT_HEIGHT - RESULT_ICON_SIZE) / 2
+                         - RESULT_ROW_VOFFSET;
+            DrawIconEx(memDC, RESULT_ICON_X, icon_y, display_icon,
+                       RESULT_ICON_SIZE, RESULT_ICON_SIZE, 0, NULL, DI_NORMAL);
+        }
+
+        /* name — vertically centered in row. Selection only changes opacity
+         * (80% → 100%); weight stays constant to avoid layout shift. */
+        HFONT nameFont = win->hFontName;
+        COLORREF nameColor = (i == win->selected)
+                             ? COLOR_NAME_ACTIVE
+                             : COLOR_NAME_INACTIVE;
+
+        SelectObject(memDC, nameFont);
+        SetTextColor(memDC, nameColor);
+
+        /* Compute baseline-aligned vertical position for name & type */
+        TEXTMETRICW tmName;
+        GetTextMetricsW(memDC, &tmName);
+        int row_mid = row_top - RESULT_ROW_VOFFSET + (RESULT_HEIGHT) / 2;
+        int name_top = row_mid - tmName.tmAscent / 2 - tmName.tmDescent / 2;
+        int name_baseline = name_top + tmName.tmAscent;
+
+        RECT nameRect;
+        nameRect.left   = TEXT_LEFT_MARGIN;
+        nameRect.top    = name_top;
+        nameRect.right  = w - TEXT_RIGHT_MARGIN;
+        nameRect.bottom = name_top + tmName.tmHeight;
+        DrawTextW(memDC, display_name, -1, &nameRect,
+                  DT_LEFT | DT_SINGLELINE);
+
+        /* type label — baseline-aligned with name */
+        int name_px = measure_text_width(hdc_screen, nameFont,
+                                         display_name,
+                                         (int)wcslen(display_name));
+
+        SelectObject(memDC, win->hFontType);
+        SetTextColor(memDC, COLOR_TYPE_LABEL);
+
+        TEXTMETRICW tmType;
+        GetTextMetricsW(memDC, &tmType);
+        int type_top = name_baseline - tmType.tmAscent;
+
+        RECT typeRect;
+        typeRect.left   = TEXT_LEFT_MARGIN + name_px + TYPE_LABEL_GAP;
+        typeRect.top    = type_top;
+        typeRect.right  = w - TEXT_RIGHT_MARGIN;
+        typeRect.bottom = type_top + tmType.tmHeight;
+        DrawTextW(memDC, type_label, -1, &typeRect,
+                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    }
+
+    indexer_unlock_read(win->indexer);
+    } /* dropdown_visible */
+
+    /* --- Enter-key hint pill -----------------------------------------
+     * When dropdown is hidden: anchor to the search-bar vertical center.
+     * When dropdown is visible: anchor to the selected result row so the
+     * hint follows the current selection.
+     */
+    if (win->result_count > 0) {
+        const wchar_t *enter_text = L"Enter";
+        int enter_len = 5;
+        int text_w = measure_text_width(hdc_screen, win->hFontEnter,
+                                        enter_text, enter_len);
+        int pill_w = text_w + PILL_WIDTH_PAD;
+        int pill_h = PILL_HEIGHT;
+
+        int pill_center_y;
+        if (win->dropdown_visible) {
+            int row_top = WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD
+                          + win->selected * RESULT_HEIGHT;
+            pill_center_y = row_top - RESULT_ROW_VOFFSET + RESULT_HEIGHT / 2;
+        } else {
+            pill_center_y = WINDOW_HEIGHT_BASE / 2;
+        }
+        int pill_x = w - PILL_RIGHT_MARGIN - pill_w;
+        int pill_y = pill_center_y - pill_h / 2;
+
+        /* Over a GDI+ fill (selection pill) the memDC alpha channel is
+         * non-opaque, which makes ClearType render garbled. Prime the pill
+         * interior with opaque black (rounded, matching the border) so
+         * ClearType has a valid surface — this also gives the pill a
+         * consistent look regardless of whether it sits on plain acrylic
+         * or on the selection highlight. GDI+ fill with alpha=255 forces
+         * the destination alpha to 255. */
+        if (g && win->dropdown_visible) {
+            gdip_fill_round_rect(g, (float)pill_x, (float)pill_y,
+                                 (float)pill_w, (float)pill_h,
+                                 PILL_RADIUS, ARGB_BLACK_OPAQUE);
+        }
+
+        if (g) {
+            gdip_draw_round_rect(g, (float)pill_x + 0.5f, (float)pill_y + 0.5f,
+                                 (float)(pill_w - 1), (float)(pill_h - 1),
+                                 PILL_RADIUS, ARGB_WHITE_30, 1.0f);
+        }
+
+        SelectObject(memDC, win->hFontEnter);
+        SetTextColor(memDC, COLOR_PILL_TEXT);
+
+        RECT er;
+        er.left   = pill_x;
+        er.top    = pill_y;
+        er.right  = pill_x + pill_w;
+        er.bottom = pill_y + pill_h;
+        DrawTextW(memDC, enter_text, enter_len, &er,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    /* --- cleanup GDI+ ------------------------------------------------ */
+    if (g) GdipDeleteGraphics(g);
+
+    /* --- blit to screen ---------------------------------------------- */
+    BitBlt(hdc_screen, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
+
+    SelectObject(memDC, oldBmp);
+    DeleteObject(memBmp);
+    DeleteDC(memDC);
+}
+
+/* -----------------------------------------------------------------------
+ * Window procedure
+ * --------------------------------------------------------------------- */
+
+static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
+                                     WPARAM wParam, LPARAM lParam)
+{
+    LauncherWindow *win =
+        (LauncherWindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
+    switch (msg) {
+
+    case WM_CREATE: {
+        CREATESTRUCTW *cs = (CREATESTRUCTW *)lParam;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+        return 0;
+    }
+
+    case WM_PAINT: {
+        if (!win) break;
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        paint_window(win, hdc);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+
+    case WM_ERASEBKGND:
+        return 1; /* suppress default erase — we paint everything ourselves */
+
+    case WM_CHAR: {
+        if (!win) break;
+        wchar_t ch = (wchar_t)wParam;
+        /* ignore control characters handled via WM_KEYDOWN */
+        if (ch == L'\r' || ch == L'\n' || ch == L'\t' || ch == 27) break;
+        /* Track when typing started (first printable char or backspace) */
+        if (win->typing_start_tick == 0)
+            win->typing_start_tick = GetTickCount();
+        if (ch == L'\b') {
+            if (win->query_len > 0) {
+                win->query[--win->query_len] = L'\0';
+                update_results(win);
+            }
+            return 0;
+        }
+        if (ch >= 32 && win->query_len < MAX_QUERY_LEN - 1) {
+            win->query[win->query_len++] = ch;
+            win->query[win->query_len]   = L'\0';
+            update_results(win);
+        }
+        return 0;
+    }
+
+    case WM_KEYDOWN: {
+        if (!win) break;
+        switch (wParam) {
+        case VK_ESCAPE:
+            window_hide(win);
+            return 0;
+        case VK_RETURN:
+            execute_selected(win);
+            window_hide(win);
+            return 0;
+        case VK_TAB:
+            if (win->has_preview && win->preview_len > 0) {
+                /* Accept autocomplete: append preview to query */
+                int space = MAX_QUERY_LEN - 1 - win->query_len;
+                int copy = (win->preview_len < space) ? win->preview_len : space;
+                wcsncpy(win->query + win->query_len, win->preview, copy);
+                win->query_len += copy;
+                win->query[win->query_len] = L'\0';
+                update_results(win);
+                return 0;
+            }
+            /* fall through to cycle selection */
+        case VK_DOWN:
+            if (win->result_count > 0) {
+                win->selected = (win->selected + 1) % win->result_count;
+                InvalidateRect(hwnd, NULL, TRUE);
+            }
+            return 0;
+        case VK_UP:
+            if (win->result_count > 0) {
+                win->selected =
+                    (win->selected - 1 + win->result_count) % win->result_count;
+                InvalidateRect(hwnd, NULL, TRUE);
+            }
+            return 0;
+        }
+        break;
+    }
+
+    case WM_MOUSEMOVE: {
+        if (!win || win->result_count == 0) break;
+        if (!win->dropdown_visible) {
+            KillTimer(hwnd, DROPDOWN_TIMER_ID);
+            win->dropdown_timer = 0;
+            set_dropdown_visible(win, true);
+        }
+        int y = (int)(short)HIWORD(lParam);
+        if (y > WINDOW_HEIGHT_BASE + 9) {
+            int i = (y - WINDOW_HEIGHT_BASE - 9) / RESULT_HEIGHT;
+            if (i >= 0 && i < win->result_count && i != win->selected) {
+                win->selected = i;
+                InvalidateRect(hwnd, NULL, TRUE);
+            }
+        }
+        return 0;
+    }
+
+    case WM_LBUTTONDOWN: {
+        if (!win || win->result_count == 0 || !win->dropdown_visible) break;
+        int y = (int)(short)HIWORD(lParam);
+        if (y > WINDOW_HEIGHT_BASE + 9) {
+            int i = (y - WINDOW_HEIGHT_BASE - 9) / RESULT_HEIGHT;
+            if (i >= 0 && i < win->result_count) {
+                win->selected = i;
+                execute_selected(win);
+                window_hide(win);
+            }
+        }
+        return 0;
+    }
+
+    case WM_ACTIVATE:
+        if (!win) break;
+        if (LOWORD(wParam) == WA_INACTIVE)
+            window_hide(win);
+        return 0;
+
+    case WM_TIMER:
+        if (!win) break;
+        if (wParam == 1) {
+            win->cursor_visible = !win->cursor_visible;
+            InvalidateRect(hwnd, NULL, TRUE);
+        } else if (wParam == ICON_ANIM_TIMER_ID) {
+            if (GetTickCount() - win->icon_anim_start_tick >= ICON_ANIM_DURATION) {
+                /* Animation complete */
+                KillTimer(hwnd, ICON_ANIM_TIMER_ID);
+                win->icon_anim_timer = 0;
+                win->icon_anim_start_tick = 0;
+                win->icon_shown = win->icon_anim_target;
+            }
+            /* Invalidate + paint synchronously so frame timing is driven by
+             * this timer tick rather than whenever the queue drains WM_PAINT. */
+            InvalidateRect(hwnd, NULL, FALSE);
+            UpdateWindow(hwnd);
+        } else if (wParam == DROPDOWN_TIMER_ID) {
+            KillTimer(hwnd, DROPDOWN_TIMER_ID);
+            win->dropdown_timer = 0;
+            if (win->result_count > 0 && !win->dropdown_visible)
+                set_dropdown_visible(win, true);
+        } else if (wParam == FADE_TIMER_ID) {
+            if (win->fading_out) {
+                win->fade_alpha -= FADE_STEP;
+                if (win->fade_alpha <= 0) {
+                    win->fade_alpha = 0;
+                    SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+                    KillTimer(hwnd, FADE_TIMER_ID);
+                    win->fade_timer = 0;
+                    ShowWindow(hwnd, SW_HIDE);
+                    win->fading_out = false;
+                } else {
+                    SetLayeredWindowAttributes(hwnd, 0, (BYTE)win->fade_alpha, LWA_ALPHA);
+                }
+            } else {
+                win->fade_alpha += FADE_STEP;
+                if (win->fade_alpha >= 255) {
+                    win->fade_alpha = 255;
+                    SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                    KillTimer(hwnd, FADE_TIMER_ID);
+                    win->fade_timer = 0;
+                    /* Drop WS_EX_LAYERED so ClearType subpixel AA works —
+                     * layered windows force grayscale/color-fringed text. */
+                    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    if (ex & WS_EX_LAYERED)
+                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+                    InvalidateRect(hwnd, NULL, TRUE);
+                } else {
+                    SetLayeredWindowAttributes(hwnd, 0, (BYTE)win->fade_alpha, LWA_ALPHA);
+                }
+            }
+        }
+        return 0;
+
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+/* -----------------------------------------------------------------------
+ * Public API
+ * --------------------------------------------------------------------- */
+
+bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
+{
+    memset(win, 0, sizeof(LauncherWindow));
+    win->hInstance    = hInstance;
+    win->indexer      = indexer;
+    win->cursor_visible = true;
+
+    /* GDI+ */
+    if (!gdip_token) {
+        GdiplusStartupInput input = { 1, NULL, FALSE, FALSE };
+        GdiplusStartup(&gdip_token, &input, NULL);
+    }
+    load_search_icon(hInstance);
+
+    /* fonts */
+    win->hFontName = CreateFontW(
+        -24, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+
+    win->hFontNameBold = CreateFontW(
+        -24, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+
+    win->hFontType = CreateFontW(
+        -12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+
+    win->hFontPlaceholder = CreateFontW(
+        -24, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+
+    win->hFontEnter = CreateFontW(
+        -10, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+
+    /* register window class */
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.cbSize        = sizeof(WNDCLASSEXW);
+    wc.style         = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc   = window_proc;
+    wc.hInstance     = hInstance;
+    wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
+    wc.lpszClassName = WINDOW_CLASS;
+    RegisterClassExW(&wc);
+
+    /*
+     * WS_EX_TOOLWINDOW  — no taskbar button
+     * WS_EX_TOPMOST     — always on top
+     * WS_EX_LAYERED is used only with SetLayeredWindowAttributes(LWA_ALPHA)
+     * for fade-in/out — LWA_ALPHA is DWM-composited and preserves acrylic.
+     */
+    win->hwnd = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
+        WINDOW_CLASS, L"fren",
+        WS_POPUP,
+        0, 0, WINDOW_WIDTH, WINDOW_HEIGHT_BASE,
+        NULL, NULL, hInstance, win);
+
+    if (!win->hwnd) return false;
+
+    enable_acrylic(win->hwnd);
+    set_window_rounded(win->hwnd);
+
+    /* DWM drop shadow — extend frame by 1px so the compositor adds shadow */
+    MARGINS margins = { 1, 1, 1, 1 };
+    DwmExtendFrameIntoClientArea(win->hwnd, &margins);
+
+    return true;
+}
+
+void window_show(LauncherWindow *win)
+{
+    /* reset state */
+    win->query[0]         = L'\0';
+    win->query_len        = 0;
+    win->result_count     = 0;
+    win->selected         = 0;
+    win->cursor_visible   = true;
+    win->preview[0]       = L'\0';
+    win->preview_len      = 0;
+    win->has_preview      = false;
+    win->preview_entry_idx = -1;
+    win->dropdown_visible  = false;
+    win->typing_start_tick = 0;
+    win->icon_shown        = -1;
+    win->icon_anim_target  = -1;
+    win->icon_anim_start_tick = 0;
+    if (win->dropdown_timer) {
+        KillTimer(win->hwnd, DROPDOWN_TIMER_ID);
+        win->dropdown_timer = 0;
+    }
+    if (win->icon_anim_timer) {
+        KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
+        win->icon_anim_timer = 0;
+    }
+
+    /* reset size */
+    SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, WINDOW_HEIGHT_BASE,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    set_window_rounded(win->hwnd);
+
+    /* center horizontally, 26 % from top of primary monitor */
+    int screen_w = GetSystemMetrics(SM_CXSCREEN);
+    int screen_h = GetSystemMetrics(SM_CYSCREEN);
+    int x        = (screen_w - WINDOW_WIDTH) / 2;
+    int y        = (int)(screen_h * 0.36);
+
+    /* Fade-in: start transparent if currently hidden, else continue from
+     * the current alpha (reverses an in-progress fade-out). WS_EX_LAYERED
+     * is dropped at the end of fade-in — re-enable it here if so. */
+    if (win->fade_timer) {
+        KillTimer(win->hwnd, FADE_TIMER_ID);
+        win->fade_timer = 0;
+    }
+    LONG_PTR ex = GetWindowLongPtrW(win->hwnd, GWL_EXSTYLE);
+    if (!(ex & WS_EX_LAYERED))
+        SetWindowLongPtrW(win->hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+    if (!IsWindowVisible(win->hwnd)) {
+        win->fade_alpha = 0;
+        SetLayeredWindowAttributes(win->hwnd, 0, 0, LWA_ALPHA);
+    }
+    win->fading_out = false;
+
+    SetWindowPos(win->hwnd, HWND_TOPMOST, x, y, 0, 0,
+                 SWP_NOSIZE | SWP_SHOWWINDOW);
+    SetForegroundWindow(win->hwnd);
+    SetFocus(win->hwnd);
+
+    win->fade_timer = SetTimer(win->hwnd, FADE_TIMER_ID, FADE_INTERVAL, NULL);
+    win->cursor_timer = SetTimer(win->hwnd, 1, 500, NULL);
+    InvalidateRect(win->hwnd, NULL, TRUE);
+}
+
+void window_hide(LauncherWindow *win)
+{
+    if (!IsWindowVisible(win->hwnd)) return;
+
+    if (win->cursor_timer) {
+        KillTimer(win->hwnd, win->cursor_timer);
+        win->cursor_timer = 0;
+    }
+    if (win->dropdown_timer) {
+        KillTimer(win->hwnd, DROPDOWN_TIMER_ID);
+        win->dropdown_timer = 0;
+    }
+    if (win->icon_anim_timer) {
+        KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
+        win->icon_anim_timer = 0;
+        win->icon_anim_start_tick = 0;
+    }
+
+    if (win->fading_out) return;
+
+    /* Re-enable WS_EX_LAYERED (dropped at end of fade-in for ClearType) so
+     * SetLayeredWindowAttributes works during the fade-out. */
+    LONG_PTR ex = GetWindowLongPtrW(win->hwnd, GWL_EXSTYLE);
+    if (!(ex & WS_EX_LAYERED)) {
+        SetWindowLongPtrW(win->hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        win->fade_alpha = 255;
+        SetLayeredWindowAttributes(win->hwnd, 0, 255, LWA_ALPHA);
+    }
+
+    win->fading_out = true;
+    if (!win->fade_timer)
+        win->fade_timer = SetTimer(win->hwnd, FADE_TIMER_ID, FADE_INTERVAL, NULL);
+}
+
+void window_toggle(LauncherWindow *win)
+{
+    if (window_is_visible(win))
+        window_hide(win);
+    else
+        window_show(win);
+}
+
+bool window_is_visible(LauncherWindow *win)
+{
+    return IsWindowVisible(win->hwnd) ? true : false;
+}
+
+void window_destroy(LauncherWindow *win)
+{
+    window_hide(win);
+
+    if (win->hFontName)        { DeleteObject(win->hFontName);        win->hFontName        = NULL; }
+    if (win->hFontNameBold)    { DeleteObject(win->hFontNameBold);    win->hFontNameBold    = NULL; }
+    if (win->hFontType)        { DeleteObject(win->hFontType);        win->hFontType        = NULL; }
+    if (win->hFontPlaceholder) { DeleteObject(win->hFontPlaceholder); win->hFontPlaceholder = NULL; }
+    if (win->hFontEnter)       { DeleteObject(win->hFontEnter);       win->hFontEnter       = NULL; }
+
+    if (win->hwnd) {
+        DestroyWindow(win->hwnd);
+        win->hwnd = NULL;
+    }
+
+    if (gdip_token) {
+        GdiplusShutdown(gdip_token);
+        gdip_token = 0;
+    }
+}

@@ -1,6 +1,11 @@
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <time.h>
+#include <shlobj.h>
 #include "search.h"
+#include "usage.h"
+#include "query_memory.h"
 
 #define ASSERT(cond, msg) do { \
     if (!(cond)) { \
@@ -106,7 +111,7 @@ static int test_query_results_ordering(void)
     wcscpy(entries[3].name, L"Music Player");   entries[3].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"cal", entries, 4, NULL, results);
+    int count = search_query(L"cal", entries, 4, NULL, NULL, results);
 
     ASSERT(count >= 2, "should find at least 2 matches for 'cal'");
     ASSERT(count <= 3, "Music Player should not match 'cal'");
@@ -127,7 +132,7 @@ static int test_max_six_results(void)
     }
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"App", entries, 10, NULL, results);
+    int count = search_query(L"App", entries, 10, NULL, NULL, results);
     ASSERT(count == MAX_RESULTS, "should cap at 6 results");
 
     return fails;
@@ -331,7 +336,7 @@ static int test_path_depth_tiebreak_ordering(void)
     entries[1].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"Firefox", entries, 2, NULL, results);
+    int count = search_query(L"Firefox", entries, 2, NULL, NULL, results);
 
     ASSERT(count == 2, "both Firefox entries should match");
     ASSERT(results[0].index == 1, "shallow (index 1) must rank before deep (index 0)");
@@ -362,7 +367,7 @@ static int test_path_depth_preserves_tier_gap(void)
     entries[1].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"fire", entries, 2, NULL, results);
+    int count = search_query(L"fire", entries, 2, NULL, NULL, results);
 
     ASSERT(count == 2, "both entries should match 'fire'");
     ASSERT(results[0].index == 0,
@@ -388,12 +393,331 @@ static int test_path_depth_clamps_to_zero(void)
     entries[0].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"frf", entries, 1, NULL, results);
+    int count = search_query(L"frf", entries, 1, NULL, NULL, results);
 
     ASSERT(count == 1, "entry should still be included (threshold checks pre-penalty score)");
     ASSERT(results[0].base_score == 0, "post-penalty negative score must clamp to 0");
     ASSERT(results[0].score == 0, "final score with no usage (NULL) also 0");
 
+    return fails;
+}
+
+/* Save target for QueryMemory is %APPDATA%\fren\query_memory.json. Back up around
+ * tests that record so we don't stomp real user data. */
+static void backup_qm_file(wchar_t *out_backup, size_t cch)
+{
+    out_backup[0] = L'\0';
+    wchar_t appdata[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, appdata))) return;
+    wchar_t real[MAX_PATH], backup[MAX_PATH];
+    wcscpy_s(real, MAX_PATH, appdata);
+    wcsncat_s(real, MAX_PATH, L"\\fren\\query_memory.json", _TRUNCATE);
+    wcscpy_s(backup, MAX_PATH, appdata);
+    wcsncat_s(backup, MAX_PATH, L"\\fren\\query_memory.json.searchbak", _TRUNCATE);
+    if (MoveFileExW(real, backup, MOVEFILE_REPLACE_EXISTING)) {
+        wcscpy_s(out_backup, cch, backup);
+    }
+}
+
+static void restore_qm_file(const wchar_t *backup)
+{
+    if (!backup || !backup[0]) return;
+    wchar_t appdata[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, appdata))) return;
+    wchar_t real[MAX_PATH];
+    wcscpy_s(real, MAX_PATH, appdata);
+    wcsncat_s(real, MAX_PATH, L"\\fren\\query_memory.json", _TRUNCATE);
+    DeleteFileW(real);
+    MoveFileW(backup, real);
+}
+
+/* Build two entries mimicking the Firefox / Mozilla Maintenance Service situation. */
+static void build_mozilla_fixture(IndexEntry *entries)
+{
+    memset(&entries[0], 0, sizeof(IndexEntry));
+    wcscpy(entries[0].name, L"Firefox");
+    wcscpy(entries[0].company, L"Mozilla");
+    wcscpy(entries[0].path, L"C:\\Program Files\\Mozilla Firefox\\firefox.exe");
+    entries[0].type = INDEX_TYPE_APP;
+
+    memset(&entries[1], 0, sizeof(IndexEntry));
+    wcscpy(entries[1].name, L"Mozilla Maintenance Service");
+    wcscpy(entries[1].path, L"C:\\Program Files (x86)\\Mozilla Maintenance Service\\maintenanceservice.exe");
+    entries[1].type = INDEX_TYPE_APP;
+}
+
+static int test_pin_overrides_base_score(void)
+{
+    int fails = 0;
+    printf("  test_pin_overrides_base_score...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_qm_file(backup, MAX_PATH);
+
+    IndexEntry entries[2];
+    build_mozilla_fixture(entries);
+
+    /* Without pin: Mozilla Maintenance Service wins (name prefix beats metadata). */
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"mozilla", entries, 2, NULL, NULL, results);
+    ASSERT(count >= 2, "both entries match 'mozilla'");
+    ASSERT(wcscmp(entries[results[0].index].name, L"Mozilla Maintenance Service") == 0,
+           "without pin, MMS ranks first");
+
+    /* With pin: Firefox is pinned and should rank first. */
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    ASSERT(qm != NULL, "alloc QueryMemory");
+    if (!qm) { restore_qm_file(backup); return fails; }
+    query_memory_init(qm);
+    query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)1700000000ULL);
+
+    count = search_query(L"mozilla", entries, 2, NULL, qm, results);
+    ASSERT(count >= 2, "both entries still appear");
+    ASSERT(wcscmp(entries[results[0].index].name, L"Firefox") == 0,
+           "with pin, Firefox ranks first");
+
+    free(qm);
+    restore_qm_file(backup);
+    return fails;
+}
+
+static int test_pin_prefix_trigger(void)
+{
+    int fails = 0;
+    printf("  test_pin_prefix_trigger...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_qm_file(backup, MAX_PATH);
+
+    IndexEntry entries[2];
+    build_mozilla_fixture(entries);
+
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    ASSERT(qm != NULL, "alloc QueryMemory");
+    if (!qm) { restore_qm_file(backup); return fails; }
+    query_memory_init(qm);
+    query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)1700000000ULL);
+
+    /* Typing 'moz' (prefix of 'mozilla') should still pin Firefox first. */
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"moz", entries, 2, NULL, qm, results);
+    ASSERT(count >= 1, "at least one match for 'moz'");
+    ASSERT(wcscmp(entries[results[0].index].name, L"Firefox") == 0,
+           "'moz' prefix triggers pin -> Firefox first");
+
+    free(qm);
+    restore_qm_file(backup);
+    return fails;
+}
+
+static int test_pin_does_not_trigger_for_longer_query(void)
+{
+    int fails = 0;
+    printf("  test_pin_does_not_trigger_for_longer_query...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_qm_file(backup, MAX_PATH);
+
+    IndexEntry entries[2];
+    build_mozilla_fixture(entries);
+
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    ASSERT(qm != NULL, "alloc QueryMemory");
+    if (!qm) { restore_qm_file(backup); return fails; }
+    query_memory_init(qm);
+    query_memory_record_at(qm, L"moz", entries[0].path, (ULONGLONG)1700000000ULL);
+
+    /* Typing 'mozilla' is LONGER than recorded 'moz' — no pin. */
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"mozilla", entries, 2, NULL, qm, results);
+    ASSERT(count >= 2, "still matches");
+    ASSERT(wcscmp(entries[results[0].index].name, L"Mozilla Maintenance Service") == 0,
+           "longer-than-recorded query -> normal ranking (MMS first)");
+
+    free(qm);
+    restore_qm_file(backup);
+    return fails;
+}
+
+static int test_pin_resurrects_below_threshold(void)
+{
+    int fails = 0;
+    printf("  test_pin_resurrects_below_threshold...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_qm_file(backup, MAX_PATH);
+
+    /* Entry has no name/metadata match for "xyzpin" — base score = 0. */
+    IndexEntry entries[1];
+    memset(&entries[0], 0, sizeof(IndexEntry));
+    wcscpy(entries[0].name, L"Some Unrelated App");
+    wcscpy(entries[0].path, L"C:\\fake\\unrelated.exe");
+    entries[0].type = INDEX_TYPE_APP;
+
+    /* Baseline: no pin -> no results. */
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"xyzpin", entries, 1, NULL, NULL, results);
+    ASSERT(count == 0, "no baseline match for 'xyzpin'");
+
+    /* Pin the entry for 'xyzpin' and re-search — should resurrect. */
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    ASSERT(qm != NULL, "alloc QueryMemory");
+    if (!qm) { restore_qm_file(backup); return fails; }
+    query_memory_init(qm);
+    query_memory_record_at(qm, L"xyzpin", entries[0].path, (ULONGLONG)1700000000ULL);
+
+    count = search_query(L"xyzpin", entries, 1, NULL, qm, results);
+    ASSERT(count == 1, "pin resurrects entry that scored 0");
+    if (count == 1) {
+        ASSERT(results[0].index == 0, "resurrected index points at the right entry");
+    }
+
+    free(qm);
+    restore_qm_file(backup);
+    return fails;
+}
+
+static int test_pin_missing_path_is_ignored(void)
+{
+    int fails = 0;
+    printf("  test_pin_missing_path_is_ignored...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_qm_file(backup, MAX_PATH);
+
+    IndexEntry entries[2];
+    build_mozilla_fixture(entries);
+
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    ASSERT(qm != NULL, "alloc QueryMemory");
+    if (!qm) { restore_qm_file(backup); return fails; }
+    query_memory_init(qm);
+    /* Pin path that is NOT in the index (simulating an uninstalled app). */
+    query_memory_record_at(qm, L"mozilla", L"C:\\gone\\gone.exe", (ULONGLONG)1700000000ULL);
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"mozilla", entries, 2, NULL, qm, results);
+    ASSERT(count == 2, "stale pin ignored, normal results returned");
+    ASSERT(wcscmp(entries[results[0].index].name, L"Mozilla Maintenance Service") == 0,
+           "no resurrection of missing path -> normal ranking");
+
+    free(qm);
+    restore_qm_file(backup);
+    return fails;
+}
+
+/* UsageData is ~2.8 MB — allocate on the heap. Populate one warm entry
+ * manually so we don't invoke usage_record_launch (which would write to
+ * %APPDATA%\fren\usage.json). */
+static UsageData *make_usage_with_warm(const wchar_t *warm_path)
+{
+    UsageData *ud = (UsageData *)calloc(1, sizeof(UsageData));
+    if (!ud) return NULL;
+    usage_init(ud);
+    wcsncpy_s(ud->entries[0].path, MAX_PATH, warm_path, _TRUNCATE);
+    ud->entries[0].timestamps[0] = (ULONGLONG)time(NULL) - 86400ULL; /* 1 day ago */
+    ud->entries[0].count = 1;
+    ud->count = 1;
+    return ud;
+}
+
+static int test_cold_exact_match_bypasses_penalty(void)
+{
+    int fails = 0;
+    printf("  test_cold_exact_match_bypasses_penalty...\n");
+
+    /* A = "Chrome" (cold, exact match → raw 2000). Without bypass its score
+     * is 2000*0.25 = 500, which loses to B's warm substring score
+     * (499 * ~1.14 ≈ 571). With bypass the cold 0.25× is clamped to 1.0, so
+     * A stays at 2000 and wins. */
+    IndexEntry entries[2];
+    memset(entries, 0, sizeof(entries));
+    wcscpy(entries[0].name, L"Chrome");
+    wcscpy(entries[0].path, L"C:\\apps\\chrome.exe");
+    entries[0].type = INDEX_TYPE_APP;
+
+    wcscpy(entries[1].name, L"xchrome");
+    wcscpy(entries[1].path, L"C:\\apps\\xchrome.exe");
+    entries[1].type = INDEX_TYPE_APP;
+
+    UsageData *ud = make_usage_with_warm(entries[1].path);
+    ASSERT(ud != NULL, "alloc UsageData");
+    if (!ud) return fails;
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"chrome", entries, 2, ud, NULL, results);
+
+    ASSERT(count >= 2, "both entries match 'chrome'");
+    ASSERT(results[0].index == 0,
+           "cold exact match 'Chrome' must beat warm substring 'xchrome'");
+
+    free(ud);
+    return fails;
+}
+
+static int test_cold_prefix_match_bypasses_penalty(void)
+{
+    int fails = 0;
+    printf("  test_cold_prefix_match_bypasses_penalty...\n");
+
+    /* A = "Chrome" (cold, prefix tier → raw 1584 for query "chrom").
+     * Without bypass: 1584*0.25 = 396, loses to B's warm substring ~571.
+     * With bypass: 1584 unclamped wins easily. */
+    IndexEntry entries[2];
+    memset(entries, 0, sizeof(entries));
+    wcscpy(entries[0].name, L"Chrome");
+    wcscpy(entries[0].path, L"C:\\apps\\chrome.exe");
+    entries[0].type = INDEX_TYPE_APP;
+
+    wcscpy(entries[1].name, L"xchrom");
+    wcscpy(entries[1].path, L"C:\\apps\\xchrom.exe");
+    entries[1].type = INDEX_TYPE_APP;
+
+    UsageData *ud = make_usage_with_warm(entries[1].path);
+    ASSERT(ud != NULL, "alloc UsageData");
+    if (!ud) return fails;
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"chrom", entries, 2, ud, NULL, results);
+
+    ASSERT(count >= 2, "both entries match 'chrom'");
+    ASSERT(results[0].index == 0,
+           "cold prefix match 'Chrome' must beat warm substring 'xchrom'");
+
+    free(ud);
+    return fails;
+}
+
+static int test_cold_word_boundary_still_penalized(void)
+{
+    int fails = 0;
+    printf("  test_cold_word_boundary_still_penalized...\n");
+
+    /* Both entries score the same at word-boundary+initials tier (1220) for
+     * query "cs". The bypass only applies to exact/prefix (raw >= 1500);
+     * word-boundary stays penalized. So the warm one must win. */
+    IndexEntry entries[2];
+    memset(entries, 0, sizeof(entries));
+    wcscpy(entries[0].name, L"Chromebook Sync");
+    wcscpy(entries[0].path, L"C:\\apps\\chromebook.exe");
+    entries[0].type = INDEX_TYPE_APP;
+
+    wcscpy(entries[1].name, L"Crypto Store");
+    wcscpy(entries[1].path, L"C:\\apps\\crypto.exe");
+    entries[1].type = INDEX_TYPE_APP;
+
+    UsageData *ud = make_usage_with_warm(entries[1].path);
+    ASSERT(ud != NULL, "alloc UsageData");
+    if (!ud) return fails;
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"cs", entries, 2, ud, NULL, results);
+
+    ASSERT(count == 2, "both entries match 'cs'");
+    ASSERT(results[0].index == 1,
+           "warm word-boundary beats cold word-boundary (no bypass at this tier)");
+
+    free(ud);
     return fails;
 }
 
@@ -423,6 +747,14 @@ int test_search_run(void)
     fails += test_path_depth_tiebreak_ordering();
     fails += test_path_depth_preserves_tier_gap();
     fails += test_path_depth_clamps_to_zero();
+    fails += test_pin_overrides_base_score();
+    fails += test_pin_prefix_trigger();
+    fails += test_pin_does_not_trigger_for_longer_query();
+    fails += test_pin_resurrects_below_threshold();
+    fails += test_pin_missing_path_is_ignored();
+    fails += test_cold_exact_match_bypasses_penalty();
+    fails += test_cold_prefix_match_bypasses_penalty();
+    fails += test_cold_word_boundary_still_penalized();
 
     printf("[search] %d failures\n\n", fails);
     return fails;

@@ -1,0 +1,25 @@
+#include "resource.h"
+#include <windows.h>
+
+IDI_FREN ICON "fren.ico"
+IDR_SEARCH_PNG RCDATA "fren.png"
+
+IDD_SETTINGS DIALOGEX 0, 0, 230, 306
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "fren Settings"
+FONT 9, "Segoe UI"
+BEGIN
+    AUTOCHECKBOX "Open on startup",               IDC_CHK_STARTUP,     10,  10, 210, 12
+    AUTOCHECKBOX "Block on fullscreen",           IDC_CHK_FULLSCREEN,  10,  28, 210, 12
+    AUTOCHECKBOX "Show tray icon",                IDC_CHK_TRAYICON,    10,  46, 210, 12
+    AUTOCHECKBOX "Index Steam",                   IDC_CHK_INDEX_STEAM, 10,  64, 210, 12
+    AUTOCHECKBOX "Scan Program Files for apps",   IDC_CHK_INDEX_PF,    10,  82, 210, 12
+
+    LTEXT        "Index frequency:",              -1,                  10, 104, 70,  10
+    COMBOBOX                                      IDC_CMB_FREQUENCY,   85, 101, 135, 120, CBS_DROPDOWNLIST | WS_VSCROLL
+
+    LTEXT        "Indexed directories:",          -1,                  10, 126, 210, 10
+    LISTBOX                                       IDC_LST_DIRECTORIES, 10, 138, 210, 120, LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER
+    PUSHBUTTON   "+",                             IDC_BTN_ADD_DIR,     10, 264, 20,  14
+    PUSHBUTTON   "-",                             IDC_BTN_REM_DIR,     34, 264, 20,  14
+END

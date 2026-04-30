@@ -1,0 +1,98 @@
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include "config.h"
+
+#define ASSERT(cond, msg) do { \
+    if (!(cond)) { \
+        printf("  FAIL: %s (line %d)\n", msg, __LINE__); \
+        fails++; \
+    } \
+} while(0)
+
+static int test_defaults(void)
+{
+    int fails = 0;
+    printf("  test_defaults...\n");
+
+    FrenConfig cfg;
+    config_defaults(&cfg);
+
+    ASSERT(cfg.open_on_startup == false,       "open_on_startup should be false");
+    ASSERT(cfg.show_tray_icon == true,         "show_tray_icon should be true");
+    ASSERT(cfg.block_on_fullscreen == true,    "block_on_fullscreen should be true");
+    ASSERT(cfg.index_frequency == FREQ_ON_STARTUP, "frequency should be on_startup");
+    ASSERT(cfg.indexed_dir_count == 0,         "indexed_dir_count should be 0");
+
+    return fails;
+}
+
+static int test_frequency_to_ms(void)
+{
+    int fails = 0;
+    printf("  test_frequency_to_ms...\n");
+
+    ASSERT(config_frequency_to_ms(FREQ_EVERY_5_MIN)  == 300000,    "5 min = 300000ms");
+    ASSERT(config_frequency_to_ms(FREQ_EVERY_15_MIN) == 900000,    "15 min = 900000ms");
+    ASSERT(config_frequency_to_ms(FREQ_EVERY_30_MIN) == 1800000,   "30 min = 1800000ms");
+    ASSERT(config_frequency_to_ms(FREQ_EVERY_HOUR)   == 3600000,   "1 hr = 3600000ms");
+    ASSERT(config_frequency_to_ms(FREQ_EVERY_4_HOURS) == 14400000, "4 hr = 14400000ms");
+    ASSERT(config_frequency_to_ms(FREQ_ON_STARTUP)   == 0,         "on_startup = 0");
+
+    return fails;
+}
+
+static int test_frequency_keys(void)
+{
+    int fails = 0;
+    printf("  test_frequency_keys...\n");
+
+    ASSERT(strcmp(config_frequency_key(FREQ_EVERY_5_MIN), "every_5_minutes") == 0, "key 5min");
+    ASSERT(strcmp(config_frequency_key(FREQ_ON_STARTUP), "on_startup") == 0,       "key startup");
+    ASSERT(config_frequency_from_key("every_hour") == FREQ_EVERY_HOUR,             "parse hour");
+    ASSERT(config_frequency_from_key("garbage") == FREQ_EVERY_5_MIN,               "parse unknown");
+
+    return fails;
+}
+
+static int test_save_load_roundtrip(void)
+{
+    int fails = 0;
+    printf("  test_save_load_roundtrip...\n");
+
+    FrenConfig cfg;
+    config_defaults(&cfg);
+    cfg.open_on_startup = true;
+    cfg.index_frequency = FREQ_EVERY_HOUR;
+    cfg.block_on_fullscreen = false;
+    wcscpy(cfg.indexed_directories[0], L"C:\\TestDir");
+    cfg.indexed_dir_count = 1;
+
+    ASSERT(config_save(&cfg), "save should succeed");
+
+    FrenConfig loaded;
+    ASSERT(config_load(&loaded), "load should succeed");
+
+    ASSERT(loaded.open_on_startup == true,              "roundtrip open_on_startup");
+    ASSERT(loaded.show_tray_icon == true,               "roundtrip show_tray_icon");
+    ASSERT(loaded.block_on_fullscreen == false,          "roundtrip block_on_fullscreen");
+    ASSERT(loaded.index_frequency == FREQ_EVERY_HOUR,   "roundtrip frequency");
+    ASSERT(loaded.indexed_dir_count == 1,               "roundtrip dir count");
+    ASSERT(wcscmp(loaded.indexed_directories[0], L"C:\\TestDir") == 0, "roundtrip dir path");
+
+    return fails;
+}
+
+int test_config_run(void)
+{
+    int fails = 0;
+    printf("[config]\n");
+
+    fails += test_defaults();
+    fails += test_frequency_to_ms();
+    fails += test_frequency_keys();
+    fails += test_save_load_roundtrip();
+
+    printf("[config] %d failures\n\n", fails);
+    return fails;
+}

@@ -1,0 +1,65 @@
+#ifndef WINDOW_H
+#define WINDOW_H
+
+#include <windows.h>
+#include <stdbool.h>
+#include "search.h"
+#include "indexer.h"
+#include "usage.h"
+#include "query_memory.h"
+
+#define WINDOW_WIDTH        600
+#define WINDOW_HEIGHT_BASE   70
+#define RESULT_HEIGHT        62
+#define MAX_QUERY_LEN       256
+
+typedef struct {
+    HWND       hwnd;
+    HINSTANCE  hInstance;
+
+    wchar_t    query[MAX_QUERY_LEN];
+    int        query_len;
+    SearchResult results[MAX_RESULTS];
+    int        result_count;
+    int        selected;
+
+    wchar_t    preview[MAX_QUERY_LEN];
+    int        preview_len;
+    bool       has_preview;
+    int        preview_entry_idx;
+
+    bool       dropdown_visible;
+    UINT_PTR   dropdown_timer;
+    DWORD      typing_start_tick;
+
+    int        icon_shown;         /* entry idx currently displayed (-1 = fren logo) */
+    int        icon_anim_target;   /* entry idx animating toward (-1 = fren logo) */
+    DWORD      icon_anim_start_tick; /* GetTickCount() at animation start, 0 = not animating */
+    UINT_PTR   icon_anim_timer;
+
+    bool       cursor_visible;
+    UINT_PTR   cursor_timer;
+
+    int        fade_alpha;
+    UINT_PTR   fade_timer;
+    bool       fading_out;
+
+    Indexer     *indexer;
+    UsageData   *usage;
+    QueryMemory *query_memory;
+
+    HFONT      hFontName;
+    HFONT      hFontNameBold;
+    HFONT      hFontType;
+    HFONT      hFontPlaceholder;
+    HFONT      hFontEnter;
+} LauncherWindow;
+
+bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer);
+void window_show(LauncherWindow *win);
+void window_hide(LauncherWindow *win);
+void window_toggle(LauncherWindow *win);
+bool window_is_visible(LauncherWindow *win);
+void window_destroy(LauncherWindow *win);
+
+#endif /* WINDOW_H */

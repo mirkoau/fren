@@ -19,6 +19,9 @@ add_executable(fren WIN32
     src/dedup.c
     src/installed_apps.c
     src/uwp_apps.c
+    src/pe_metadata.c
+    src/program_files.c
+    src/query_memory.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -43,6 +46,8 @@ add_executable(fren_tests
     tests/test_dedup.c
     tests/test_installed_apps.c
     tests/test_uwp_apps.c
+    tests/test_program_files.c
+    tests/test_query_memory.c
     src/search.c
     src/config.c
     src/usage.c
@@ -51,6 +56,9 @@ add_executable(fren_tests
     src/uwp_apps.c
     src/icon_util.c
     src/dir_scan.c
+    src/pe_metadata.c
+    src/program_files.c
+    src/query_memory.c
     vendor/cJSON.c
 )
 

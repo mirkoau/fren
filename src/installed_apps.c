@@ -86,7 +86,7 @@ static void append_entry(Index *idx, const wchar_t *name,
                          DedupSet *dedup)
 {
     if (idx->count >= MAX_INDEX_ENTRIES) return;
-    if (!dedup_try_insert(dedup, target)) return;
+    if (!dedup_try_insert_named(dedup, target, name)) return;
 
     HICON icon = icon_get_for_path(target);
 

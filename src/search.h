@@ -27,6 +27,9 @@ typedef struct {
 /* Forward declare usage data (defined in usage.h) */
 typedef struct UsageData UsageData;
 
+/* Forward declare query memory (defined in query_memory.h) */
+typedef struct QueryMemory QueryMemory;
+
 /* Damerau-Levenshtein edit distance (case-insensitive), capped at max_dist */
 int edit_distance(const wchar_t *a, int alen, const wchar_t *b, int blen, int max_dist);
 
@@ -36,10 +39,12 @@ int search_score(const wchar_t *query, const wchar_t *name);
 /* Score a query against a full index entry (name + metadata) */
 int search_score_full(const wchar_t *query, const IndexEntry *entry);
 
-/* Search with usage boost. usage can be NULL. */
+/* Search with usage boost and optional query-conditioned pin memory.
+ * Both `usage` and `query_memory` may be NULL. */
 int search_query(const wchar_t *query,
                  const IndexEntry *entries, int entry_count,
                  const UsageData *usage,
+                 const QueryMemory *query_memory,
                  SearchResult *results);
 
 /* Depth penalty applied inside search_query before the usage multiplier.

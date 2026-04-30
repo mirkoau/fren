@@ -1,9 +1,11 @@
 #include "search.h"
 #include "usage.h"
+#include "query_memory.h"
 #include <wchar.h>
 #include <wctype.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 
 #define SCORE_EXACT_FULL       2000
 #define SCORE_EXACT_PREFIX     1500
@@ -289,9 +291,13 @@ static int result_compare(const void *a, const void *b)
     return _wcsicmp(g_sort_entries[ra->index].name, g_sort_entries[rb->index].name);
 }
 
+/* Parallel buffer to `all[]` in search_query: pin_strength > 0 means pinned. */
+static double g_pin_strength[4096];
+
 int search_query(const wchar_t *query,
                  const IndexEntry *entries, int entry_count,
                  const UsageData *usage,
+                 const QueryMemory *query_memory,
                  SearchResult *results)
 {
     SearchResult all[4096];
@@ -301,24 +307,110 @@ int search_query(const wchar_t *query,
     if (wcslen(query) == 0) return 0;
 
     for (i = 0; i < entry_count && match_count < 4096; i++) {
-        int score = search_score_full(query, &entries[i]);
-        if (score >= SCORE_MIN_THRESHOLD) {
-            score -= path_depth_penalty(entries[i].path);
+        int raw_score = search_score_full(query, &entries[i]);
+        if (raw_score >= SCORE_MIN_THRESHOLD) {
+            int score = raw_score - path_depth_penalty(entries[i].path);
             if (score < 0) score = 0;
+
+            /* Tier-aware clamp: exact and full-word prefix matches are strong
+             * intent signals — never let a cold-penalty boost (<1.0) bury
+             * them behind warm word-boundary / subsequence matches. Tiers
+             * are inferred from the pre-penalty score so depth penalty
+             * doesn't smear them into neighbouring tiers. */
+            bool high_intent = (raw_score >= SCORE_EXACT_PREFIX);
 
             all[match_count].index = i;
             all[match_count].base_score = score;
             if (usage != NULL) {
-                all[match_count].score = (int)(score * usage_get_boost(usage, entries[i].path));
+                double boost = usage_get_boost(usage, entries[i].path);
+                if (high_intent && boost < 1.0) boost = 1.0;
+                all[match_count].score = (int)(score * boost);
             } else {
                 all[match_count].score = score;
             }
+            g_pin_strength[match_count] = 0.0;
             match_count++;
         }
     }
 
     g_sort_entries = entries;
     qsort(all, match_count, sizeof(SearchResult), result_compare);
+    /* After qsort, g_pin_strength[] is out of sync with all[] — clear it.
+     * We then overlay pin info using a per-index lookup below. */
+    for (i = 0; i < match_count; i++) g_pin_strength[i] = 0.0;
+
+    /* ---- Pin step (absolute top placement) -------------------------- */
+    if (query_memory != NULL) {
+        QueryPin pins[MAX_QUERY_PINS];
+        ULONGLONG now = (ULONGLONG)time(NULL);
+        int n_pins = query_memory_lookup(query_memory, query, now, pins, MAX_QUERY_PINS);
+
+        for (int p = 0; p < n_pins; p++) {
+            /* Find this pin's path in all[] first. */
+            int found = -1;
+            for (int j = 0; j < match_count; j++) {
+                if (_wcsicmp(entries[all[j].index].path, pins[p].path) == 0) {
+                    found = j;
+                    break;
+                }
+            }
+            if (found >= 0) {
+                g_pin_strength[found] = pins[p].strength;
+                continue;
+            }
+            /* Not scored — resurrect if the path is in the index. */
+            for (int j = 0; j < entry_count; j++) {
+                if (_wcsicmp(entries[j].path, pins[p].path) == 0) {
+                    if (match_count < 4096) {
+                        all[match_count].index = j;
+                        all[match_count].base_score = 1;
+                        all[match_count].score = 1;
+                        g_pin_strength[match_count] = pins[p].strength;
+                        match_count++;
+                    }
+                    break;
+                }
+            }
+        }
+
+        /* Stable partition: pinned first (ordered by strength desc, then score desc),
+         * non-pinned after in their existing order. Simple O(n^2) selection-ish pass
+         * is fine — match_count is small (pre-trim, a few dozen at most). */
+        SearchResult pinned_buf[4096];
+        double pinned_strengths[4096];
+        int n_pinned = 0, n_rest = 0;
+        SearchResult rest_buf[4096];
+
+        for (int j = 0; j < match_count; j++) {
+            if (g_pin_strength[j] > 0.0) {
+                pinned_buf[n_pinned] = all[j];
+                pinned_strengths[n_pinned] = g_pin_strength[j];
+                n_pinned++;
+            } else {
+                rest_buf[n_rest++] = all[j];
+            }
+        }
+
+        /* Sort pinned by strength desc, then score desc (simple insertion sort — tiny N). */
+        for (int a = 1; a < n_pinned; a++) {
+            SearchResult sr = pinned_buf[a];
+            double st = pinned_strengths[a];
+            int b = a - 1;
+            while (b >= 0 &&
+                   (pinned_strengths[b] < st ||
+                    (pinned_strengths[b] == st && pinned_buf[b].score < sr.score))) {
+                pinned_buf[b + 1] = pinned_buf[b];
+                pinned_strengths[b + 1] = pinned_strengths[b];
+                b--;
+            }
+            pinned_buf[b + 1] = sr;
+            pinned_strengths[b + 1] = st;
+        }
+
+        match_count = 0;
+        for (int j = 0; j < n_pinned; j++) all[match_count++] = pinned_buf[j];
+        for (int j = 0; j < n_rest;   j++) all[match_count++] = rest_buf[j];
+    }
 
     count = match_count < MAX_RESULTS ? match_count : MAX_RESULTS;
     memcpy(results, all, count * sizeof(SearchResult));

@@ -58,7 +58,7 @@ static void add_uwp_entry(Index *idx, const wchar_t *display_name,
     wchar_t uri[MAX_PATH];
     uwp_build_launch_uri(parsing_name, uri, MAX_PATH);
 
-    if (!dedup_try_insert(dedup, uri)) {
+    if (!dedup_try_insert_named(dedup, uri, display_name)) {
         if (icon) DestroyIcon(icon);
         return;
     }

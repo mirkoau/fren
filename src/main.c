@@ -1,0 +1,208 @@
+#include <windows.h>
+#include <objbase.h>
+#include <mmsystem.h>
+#include "resource.h"
+
+#pragma comment(lib, "winmm.lib")
+
+typedef struct {
+    UINT32 GdiplusVersion;
+    void  *DebugEventCallback;
+    BOOL   SuppressBackgroundThread;
+    BOOL   SuppressExternalCodecs;
+} GdiplusStartupInput;
+int  __stdcall GdiplusStartup(ULONG_PTR*, const GdiplusStartupInput*, void*);
+void __stdcall GdiplusShutdown(ULONG_PTR);
+static ULONG_PTR g_gdip_token = 0;
+#include "config.h"
+#include "window.h"
+#include "indexer.h"
+#include "usage.h"
+#include "query_memory.h"
+#include "tray.h"
+#include "settings.h"
+#include "fullscreen.h"
+
+static const wchar_t *MUTEX_NAME = L"FrenSingleInstance";
+static const int HOTKEY_ID = 1;
+
+static const wchar_t *RUN_KEY =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const wchar_t *RUN_VALUE = L"fren";
+
+static LauncherWindow g_launcher = {0};
+static Indexer g_indexer = {0};
+static UsageData g_usage = {0};
+static QueryMemory g_query_memory = {0};
+static FrenConfig g_config = {0};
+
+static void set_startup_registry(bool enable)
+{
+    HKEY hKey;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, 0, KEY_SET_VALUE, &hKey)
+        != ERROR_SUCCESS)
+        return;
+
+    if (enable) {
+        wchar_t exe_path[MAX_PATH];
+        GetModuleFileNameW(NULL, exe_path, MAX_PATH);
+        RegSetValueExW(hKey, RUN_VALUE, 0, REG_SZ,
+                       (BYTE *)exe_path,
+                       (DWORD)((wcslen(exe_path) + 1) * sizeof(wchar_t)));
+    } else {
+        RegDeleteValueW(hKey, RUN_VALUE);
+    }
+    RegCloseKey(hKey);
+}
+
+static const wchar_t *MSG_CLASS = L"FrenMsg";
+
+static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
+                                      WPARAM wParam, LPARAM lParam)
+{
+    switch (msg) {
+    case WM_HOTKEY:
+        if (wParam == HOTKEY_ID) {
+            if (window_is_visible(&g_launcher)) {
+                window_hide(&g_launcher);
+            } else {
+                if (g_config.block_on_fullscreen && is_fullscreen_app_running())
+                    return 0;
+                window_show(&g_launcher);
+            }
+        }
+        return 0;
+
+    case WM_TRAYICON:
+        if (lParam == WM_RBUTTONUP) {
+            tray_show_menu(hwnd);
+        }
+        return 0;
+
+    case WM_COMMAND:
+        switch (LOWORD(wParam)) {
+        case IDM_SETTINGS: {
+            bool old_startup = g_config.open_on_startup;
+            bool old_tray = g_config.show_tray_icon;
+            bool old_steam = g_config.index_steam;
+            bool old_pf = g_config.index_program_files;
+            IndexFrequency old_freq = g_config.index_frequency;
+            int old_dir_count = g_config.indexed_dir_count;
+            wchar_t old_dirs[MAX_INDEXED_DIRS][MAX_PATH];
+            memcpy(old_dirs, g_config.indexed_directories, sizeof(old_dirs));
+
+            settings_show(hwnd, g_launcher.hInstance, &g_config);
+
+            if (g_config.open_on_startup != old_startup)
+                set_startup_registry(g_config.open_on_startup);
+            if (g_config.show_tray_icon != old_tray)
+                tray_set_visible(g_config.show_tray_icon);
+            if (g_config.index_frequency != old_freq)
+                indexer_update_config(&g_indexer, &g_config);
+
+            bool dirs_changed = (g_config.indexed_dir_count != old_dir_count) ||
+                memcmp(old_dirs, g_config.indexed_directories,
+                       sizeof(old_dirs)) != 0;
+            if (dirs_changed ||
+                g_config.index_steam != old_steam ||
+                g_config.index_program_files != old_pf)
+                indexer_reindex(&g_indexer);
+            return 0;
+        }
+        case IDM_REINDEX:
+            indexer_reindex(&g_indexer);
+            return 0;
+        case IDM_QUIT:
+            PostQuitMessage(0);
+            return 0;
+        }
+        break;
+
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
+                    LPWSTR lpCmdLine, int nCmdShow)
+{
+    (void)hPrev;
+    (void)lpCmdLine;
+    (void)nCmdShow;
+
+    HANDLE hMutex = CreateMutexW(NULL, TRUE, MUTEX_NAME);
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(hMutex);
+        return 0;
+    }
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    /* 1 ms system timer resolution so WM_TIMER fires smoothly for animations. */
+    timeBeginPeriod(1);
+
+    /* GDI+ is used by both the indexer (steam icon loading) and window painting.
+     * Start it before any thread that might call GDI+ is spawned. */
+    GdiplusStartupInput gdip_input = { 1, NULL, FALSE, FALSE };
+    GdiplusStartup(&g_gdip_token, &gdip_input, NULL);
+
+    config_load(&g_config);
+
+    usage_init(&g_usage);
+    usage_load(&g_usage);
+
+    query_memory_init(&g_query_memory);
+    query_memory_load(&g_query_memory);
+
+    indexer_init(&g_indexer);
+    indexer_start(&g_indexer, &g_config);
+
+    if (!window_create(&g_launcher, hInstance, &g_indexer)) {
+        indexer_stop(&g_indexer);
+        CoUninitialize();
+        CloseHandle(hMutex);
+        return 1;
+    }
+    g_launcher.usage = &g_usage;
+    g_launcher.query_memory = &g_query_memory;
+
+    // Create hidden message window for tray and hotkey
+    WNDCLASSEXW mc = {
+        .cbSize = sizeof(WNDCLASSEXW),
+        .lpfnWndProc = msg_wnd_proc,
+        .hInstance = hInstance,
+        .lpszClassName = MSG_CLASS,
+    };
+    RegisterClassExW(&mc);
+    HWND hMsg = CreateWindowExW(0, MSG_CLASS, L"", 0,
+                                0, 0, 0, 0, HWND_MESSAGE,
+                                NULL, hInstance, NULL);
+
+    RegisterHotKey(hMsg, HOTKEY_ID, MOD_ALT, VK_SPACE);
+
+    if (g_config.show_tray_icon) {
+        tray_create(hMsg, hInstance);
+    }
+
+    set_startup_registry(g_config.open_on_startup);
+
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    UnregisterHotKey(hMsg, HOTKEY_ID);
+    tray_destroy();
+    window_destroy(&g_launcher);
+    indexer_stop(&g_indexer);
+    if (g_gdip_token) { GdiplusShutdown(g_gdip_token); g_gdip_token = 0; }
+    timeEndPeriod(1);
+    CoUninitialize();
+    CloseHandle(hMutex);
+
+    return (int)msg.wParam;
+}

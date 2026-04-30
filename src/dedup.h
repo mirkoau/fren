@@ -18,4 +18,15 @@ void      dedup_destroy(DedupSet *set);
    storing — callers can still add their entry, dedup is best-effort. */
 bool      dedup_try_insert(DedupSet *set, const wchar_t *path);
 
+/* Like dedup_try_insert, but also consults a separate display-name
+   table. Rejects if either the path or the (lowercased, whitespace-
+   trimmed) display name has been seen. Pass NULL or L"" for
+   `display_name` to behave identically to dedup_try_insert. Used by
+   app scanners so that e.g. Overwolf (which registers several
+   Uninstall-registry rows, all named "Overwolf", each pointing at a
+   different exe) collapses to a single entry. Scanner ordering in
+   build_index decides which source's name wins. */
+bool      dedup_try_insert_named(DedupSet *set, const wchar_t *path,
+                                 const wchar_t *display_name);
+
 #endif

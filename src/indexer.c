@@ -5,6 +5,8 @@
 #include "dedup.h"
 #include "installed_apps.h"
 #include "uwp_apps.h"
+#include "pe_metadata.h"
+#include "program_files.h"
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
@@ -12,75 +14,6 @@
 #include <objbase.h>
 #include <stdio.h>
 #include <string.h>
-
-#pragma comment(lib, "version.lib")
-
-static void extract_pe_metadata(const wchar_t *exe_path,
-                                wchar_t *company, int company_len,
-                                wchar_t *desc, int desc_len)
-{
-    company[0] = L'\0';
-    desc[0] = L'\0';
-
-    const wchar_t *ext = PathFindExtensionW(exe_path);
-    if (_wcsicmp(ext, L".exe") != 0 && _wcsicmp(ext, L".dll") != 0 &&
-        _wcsicmp(ext, L".msi") != 0)
-        return;
-
-    DWORD dummy;
-    DWORD size = GetFileVersionInfoSizeW(exe_path, &dummy);
-    if (size == 0) return;
-
-    void *buf = malloc(size);
-    if (!buf) return;
-
-    if (!GetFileVersionInfoW(exe_path, 0, size, buf)) {
-        free(buf);
-        return;
-    }
-
-    /* Get translation table */
-    struct { WORD lang; WORD codepage; } *trans = NULL;
-    UINT trans_len = 0;
-    VerQueryValueW(buf, L"\\VarFileInfo\\Translation", (void **)&trans, &trans_len);
-
-    /* Try translations, then common fallbacks */
-    WORD langs[][2] = { {0, 0}, {0x0409, 0x04B0}, {0x0409, 0x04E4} };
-    int nlang = 1;
-    if (trans && trans_len >= sizeof(*trans)) {
-        langs[0][0] = trans[0].lang;
-        langs[0][1] = trans[0].codepage;
-    } else {
-        nlang = 3;
-        langs[0][0] = 0x0409; langs[0][1] = 0x04B0;
-    }
-
-    for (int i = 0; i < nlang; i++) {
-        wchar_t sub[128];
-        void *val = NULL;
-        UINT vlen = 0;
-
-        if (company[0] == L'\0') {
-            _snwprintf(sub, 128, L"\\StringFileInfo\\%04x%04x\\CompanyName",
-                       langs[i][0], langs[i][1]);
-            if (VerQueryValueW(buf, sub, &val, &vlen) && vlen > 0)
-                wcsncpy(company, (wchar_t *)val, company_len - 1);
-        }
-
-        if (desc[0] == L'\0') {
-            _snwprintf(sub, 128, L"\\StringFileInfo\\%04x%04x\\FileDescription",
-                       langs[i][0], langs[i][1]);
-            if (VerQueryValueW(buf, sub, &val, &vlen) && vlen > 0)
-                wcsncpy(desc, (wchar_t *)val, desc_len - 1);
-        }
-
-        if (company[0] != L'\0' && desc[0] != L'\0') break;
-    }
-
-    company[company_len - 1] = L'\0';
-    desc[desc_len - 1] = L'\0';
-    free(buf);
-}
 
 typedef struct {
     Index    *idx;
@@ -95,7 +28,13 @@ static void index_add_entry(Index *idx, const wchar_t *name,
         if (icon) DestroyIcon(icon);
         return;
     }
-    if (!dedup_try_insert(dedup, path)) {
+    /* Apps collapse on display name across sources (Start Menu wins by
+       running first); files keep path-only dedup so same-named files in
+       different dirs remain distinct. */
+    bool ok = (type == INDEX_TYPE_APP)
+        ? dedup_try_insert_named(dedup, path, name)
+        : dedup_try_insert(dedup, path);
+    if (!ok) {
         if (icon) DestroyIcon(icon);
         return;
     }
@@ -140,12 +79,20 @@ static void scan_lnk_file(const wchar_t *lnk_path, Index *idx, DedupSet *dedup)
     wchar_t *dot = wcsrchr(display_name, L'.');
     if (dot && _wcsicmp(dot, L".lnk") == 0) *dot = L'\0';
 
-    HICON icon = icon_get_for_path(target);
+    /* Store the .lnk itself as the launch unit (matching how Windows Start
+       Menu / Search activates shortcuts): ShellExecuteW on a .lnk lets the
+       shell resolve target + args + working dir + runas. Squirrel-installed
+       apps (Discord, GitHub Desktop, classic Slack/Teams, Atom) require this
+       — their .lnks invoke Update.exe with --processStart args that get
+       dropped if we resolve to the target. Icon comes from the .lnk so
+       IconLocation overrides (e.g. Discord's app.ico) are honored too. */
+    HICON icon = icon_get_for_path(lnk_path);
     int count_before = idx->count;
 
-    index_add_entry(idx, display_name, target, INDEX_TYPE_APP, icon, dedup);
+    index_add_entry(idx, display_name, lnk_path, INDEX_TYPE_APP, icon, dedup);
 
-    /* Extract PE metadata into the entry we just added (only if one was added). */
+    /* PE metadata still comes from the resolved target — useful for
+       company/description matching even though we launch via the .lnk. */
     if (idx->count > count_before) {
         IndexEntry *e = &idx->entries[idx->count - 1];
         extract_pe_metadata(target, e->company, 128, e->description, 256);
@@ -188,6 +135,14 @@ static void build_index(Indexer *idx)
 
     wchar_t start_menu[MAX_PATH];
 
+    /* Scanner order is source priority — first to claim a display name wins.
+       1. Start Menu     — curated by installers/users, canonical names
+       2. Indexed dirs   — user-configured files (file namespace, path-only dedup)
+       3. Steam          — steam://rungameid/<id>, own namespace
+       4. UWP AppsFolder — modern Store/system apps, clean display names
+       5. Uninstall reg  — authoritative but noisy (per-package helper rows)
+       6. Program Files  — catch-all for orphaned installs */
+
     if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, start_menu)))
         dir_scan_recursive(start_menu, -1, lnk_scan_cb, &ctx);
 
@@ -199,15 +154,17 @@ static void build_index(Indexer *idx)
                            file_scan_cb, &ctx);
     }
 
-    /* Steam games — auto-indexed when Steam is installed. */
     if (idx->config.index_steam) {
         wchar_t steam_install_path[MAX_PATH];
         if (steam_detect(steam_install_path, MAX_PATH))
             steam_scan_games(new_index, steam_install_path, dedup);
     }
 
-    installed_apps_scan(new_index, dedup);
     uwp_apps_scan(new_index, dedup);
+    installed_apps_scan(new_index, dedup);
+
+    if (idx->config.index_program_files)
+        program_files_scan(new_index, dedup);
 
     dedup_destroy(dedup);
 

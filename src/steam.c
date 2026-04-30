@@ -429,7 +429,7 @@ static void add_game_entry(Index *idx, const wchar_t *name, unsigned appid,
     _snwprintf(uri, MAX_PATH, L"steam://rungameid/%u", appid);
     uri[MAX_PATH - 1] = L'\0';
 
-    if (!dedup_try_insert(dedup, uri)) {
+    if (!dedup_try_insert_named(dedup, uri, name)) {
         if (icon) DestroyIcon(icon);
         return;
     }
