@@ -9,6 +9,7 @@ int test_uwp_apps_run(void);
 int test_program_files_run(void);
 int test_query_memory_run(void);
 int test_lnk_parse_run(void);
+int test_aliases_run(void);
 
 int main(void)
 {
@@ -24,6 +25,7 @@ int main(void)
     failures += test_program_files_run();
     failures += test_query_memory_run();
     failures += test_lnk_parse_run();
+    failures += test_aliases_run();
 
     printf("\n=== %s ===\n", failures ? "FAILURES" : "ALL PASSED");
     return failures ? 1 : 0;
