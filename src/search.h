@@ -9,7 +9,7 @@
 
 #define MAX_RESULTS 6
 
-typedef struct {
+typedef struct IndexEntry {
     wchar_t name[260];
     wchar_t path[MAX_PATH];
     wchar_t company[128];
