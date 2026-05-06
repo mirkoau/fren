@@ -20,9 +20,60 @@ void aliases_load(AliasData *ad, HINSTANCE hInstance)
     /* Filled in by Tasks 3-5. */
 }
 
+static void utf8_to_wide_buf(const char *s, wchar_t *dst, int dst_max)
+{
+    if (dst_max <= 0) return;
+    if (s == NULL) { dst[0] = L'\0'; return; }
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, dst, dst_max);
+    if (n <= 0) dst[0] = L'\0';
+    dst[dst_max - 1] = L'\0';
+}
+
+static void normalise_key_lower(wchar_t *key)
+{
+    for (int i = 0; key[i]; i++) key[i] = (wchar_t)towlower(key[i]);
+}
+
+static bool ad_has_key(const AliasData *ad, const wchar_t *key_lower)
+{
+    for (int i = 0; i < ad->count; i++)
+        if (wcscmp(ad->entries[i].key, key_lower) == 0) return true;
+    return false;
+}
+
+static void parse_defaults_json(AliasData *ad, const char *json_text)
+{
+    if (json_text == NULL || ad->count >= MAX_ALIASES) return;
+    cJSON *root = cJSON_Parse(json_text);
+    if (root == NULL || !cJSON_IsArray(root)) { cJSON_Delete(root); return; }
+
+    int n = cJSON_GetArraySize(root);
+    for (int i = 0; i < n && ad->count < MAX_ALIASES; i++) {
+        cJSON *item = cJSON_GetArrayItem(root, i);
+        if (!cJSON_IsObject(item)) continue;
+        cJSON *k = cJSON_GetObjectItem(item, "key");
+        cJSON *t = cJSON_GetObjectItem(item, "target");
+        if (!cJSON_IsString(k) || !cJSON_IsString(t)) continue;
+
+        Alias *a = &ad->entries[ad->count];
+        memset(a, 0, sizeof(*a));
+        utf8_to_wide_buf(k->valuestring, a->key, ALIAS_KEY_MAX);
+        utf8_to_wide_buf(t->valuestring, a->target, ALIAS_TARGET_MAX);
+        normalise_key_lower(a->key);
+        if (a->key[0] == L'\0' || a->target[0] == L'\0') continue;
+        if (ad_has_key(ad, a->key)) continue;
+        a->user_added = false;
+        a->tombstoned = false;
+        ad->count++;
+    }
+    cJSON_Delete(root);
+}
+
 void aliases_load_from(AliasData *ad, const char *defaults_json, const wchar_t *user_json_path)
 {
-    (void)ad; (void)defaults_json; (void)user_json_path;
+    parse_defaults_json(ad, defaults_json);
+    /* User overlay implemented in Task 4. */
+    (void)user_json_path;
 }
 
 bool aliases_save(const AliasData *ad)        { (void)ad; return false; }

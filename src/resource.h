@@ -4,6 +4,7 @@
 // Icons
 #define IDI_FREN      101
 #define IDR_SEARCH_PNG      102
+#define IDR_ALIASES_JSON   103
 
 // Settings dialog
 #define IDD_SETTINGS         200

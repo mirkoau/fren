@@ -1,0 +1,16 @@
+[
+  { "key": "ff",  "target": "Firefox" },
+  { "key": "vsc", "target": "Visual Studio Code" },
+  { "key": "chr", "target": "Chrome" },
+  { "key": "ot",  "target": "Outlook" },
+  { "key": "te",  "target": "Teams" },
+  { "key": "sl",  "target": "Slack" },
+  { "key": "ds",  "target": "Discord" },
+  { "key": "vlc", "target": "VLC" },
+  { "key": "obs", "target": "OBS Studio" },
+  { "key": "ae",  "target": "After Effects" },
+  { "key": "pr",  "target": "Premiere Pro" },
+  { "key": "id",  "target": "InDesign" },
+  { "key": "ai",  "target": "Illustrator" },
+  { "key": "pp",  "target": "PowerPoint" }
+]

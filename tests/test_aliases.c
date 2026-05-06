@@ -54,6 +54,30 @@ static int test_match_name_then_path(void)
     return fails;
 }
 
+static int test_load_defaults_from_text(void)
+{
+    int fails = 0;
+    printf("  test_load_defaults_from_text...\n");
+
+    const char *json =
+        "[ { \"key\": \"ff\", \"target\": \"Firefox\" },"
+        "  { \"key\": \"vsc\", \"target\": \"Visual Studio Code\" } ]";
+
+    AliasData ad;
+    aliases_init(&ad);
+    aliases_load_from(&ad, json, NULL);
+
+    ASSERT(ad.count == 2, "two defaults loaded");
+    const Alias *a = alias_lookup(&ad, L"ff");
+    ASSERT(a != NULL, "ff present");
+    if (a) {
+        ASSERT(wcscmp(a->target, L"Firefox") == 0, "ff target = Firefox");
+        ASSERT(a->user_added == false, "default is not user-added");
+        ASSERT(a->tombstoned == false, "default is not tombstoned");
+    }
+    return fails;
+}
+
 int test_aliases_run(void)
 {
     int fails = 0;
@@ -61,6 +85,7 @@ int test_aliases_run(void)
 
     fails += test_init_zero_count();
     fails += test_match_name_then_path();
+    fails += test_load_defaults_from_text();
 
     printf("[aliases] %d failures\n\n", fails);
     return fails;
