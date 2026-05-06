@@ -20,6 +20,23 @@ void aliases_load(AliasData *ad, HINSTANCE hInstance)
     /* Filled in by Tasks 3-5. */
 }
 
+static void wcs_to_lower_buf(const wchar_t *src, wchar_t *dst, int dst_max)
+{
+    int i = 0;
+    if (src == NULL || dst_max <= 0) { if (dst_max > 0) dst[0] = L'\0'; return; }
+    for (; i < dst_max - 1 && src[i]; i++) dst[i] = (wchar_t)towlower(src[i]);
+    dst[i] = L'\0';
+}
+
+static bool contains_ci(const wchar_t *haystack, const wchar_t *needle_lower)
+{
+    if (haystack == NULL || needle_lower == NULL) return false;
+    if (haystack[0] == L'\0' || needle_lower[0] == L'\0') return false;
+    wchar_t hbuf[1024];
+    wcs_to_lower_buf(haystack, hbuf, 1024);
+    return wcsstr(hbuf, needle_lower) != NULL;
+}
+
 static void utf8_to_wide_buf(const char *s, wchar_t *dst, int dst_max)
 {
     if (dst_max <= 0) return;
@@ -88,23 +105,6 @@ const Alias *alias_lookup(const AliasData *ad, const wchar_t *query_lower)
             return &ad->entries[i];
     }
     return NULL;
-}
-
-static void wcs_to_lower_buf(const wchar_t *src, wchar_t *dst, int dst_max)
-{
-    int i = 0;
-    if (src == NULL || dst_max <= 0) { if (dst_max > 0) dst[0] = L'\0'; return; }
-    for (; i < dst_max - 1 && src[i]; i++) dst[i] = (wchar_t)towlower(src[i]);
-    dst[i] = L'\0';
-}
-
-static bool contains_ci(const wchar_t *haystack, const wchar_t *needle_lower)
-{
-    if (haystack == NULL || needle_lower == NULL) return false;
-    if (haystack[0] == L'\0' || needle_lower[0] == L'\0') return false;
-    wchar_t hbuf[1024];
-    wcs_to_lower_buf(haystack, hbuf, 1024);
-    return wcsstr(hbuf, needle_lower) != NULL;
 }
 
 bool alias_matches_entry(const Alias *alias, const struct IndexEntry *entry)
