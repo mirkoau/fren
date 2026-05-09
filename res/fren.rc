@@ -5,9 +5,16 @@ IDI_FREN ICON "fren.ico"
 IDR_SEARCH_PNG RCDATA "fren.png"
 IDR_ALIASES_JSON RCDATA "aliases_defaults.json"
 
-IDD_SETTINGS DIALOGEX 0, 0, 230, 306
+IDD_SETTINGS DIALOGEX 0, 0, 250, 320
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "fren Settings"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL  "", IDC_TAB_MAIN, "SysTabControl32", WS_TABSTOP, 6, 6, 238, 308
+END
+
+IDD_SETTINGS_GENERAL DIALOGEX 0, 0, 230, 290
+STYLE DS_CONTROL | WS_CHILD
 FONT 9, "Segoe UI"
 BEGIN
     AUTOCHECKBOX "Open on startup",               IDC_CHK_STARTUP,     10,  10, 210, 12
@@ -23,4 +30,29 @@ BEGIN
     LISTBOX                                       IDC_LST_DIRECTORIES, 10, 138, 210, 120, LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER
     PUSHBUTTON   "+",                             IDC_BTN_ADD_DIR,     10, 264, 20,  14
     PUSHBUTTON   "-",                             IDC_BTN_REM_DIR,     34, 264, 20,  14
+END
+
+IDD_SETTINGS_ALIASES DIALOGEX 0, 0, 230, 290
+STYLE DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT        "Aliases (key -> target):",      -1,                  10,  10, 210, 10
+    LISTBOX                                       IDC_LST_ALIASES,     10,  22, 210, 220, LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER
+    PUSHBUTTON   "Add...",                        IDC_BTN_ALIAS_ADD,    10, 250, 50, 14
+    PUSHBUTTON   "Edit...",                       IDC_BTN_ALIAS_EDIT,   64, 250, 50, 14
+    PUSHBUTTON   "Remove",                        IDC_BTN_ALIAS_REMOVE,118, 250, 50, 14
+    PUSHBUTTON   "Restore defaults",              IDC_BTN_ALIAS_RESTORE,10, 268, 90, 14
+END
+
+IDD_ALIAS_EDIT DIALOGEX 0, 0, 200, 80
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Alias"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT      "Key:",     -1,                       10, 12, 30, 10
+    EDITTEXT                IDC_EDIT_ALIAS_KEY,      45, 10, 145, 12, ES_AUTOHSCROLL
+    LTEXT      "Target:",  -1,                       10, 32, 30, 10
+    EDITTEXT                IDC_EDIT_ALIAS_TARGET,   45, 30, 145, 12, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "OK",     IDOK,                    80, 56, 50, 14
+    PUSHBUTTON    "Cancel", IDCANCEL,               140, 56, 50, 14
 END

@@ -91,7 +91,7 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             wchar_t old_dirs[MAX_INDEXED_DIRS][MAX_PATH];
             memcpy(old_dirs, g_config.indexed_directories, sizeof(old_dirs));
 
-            settings_show(hwnd, g_launcher.hInstance, &g_config);
+            settings_show(hwnd, g_launcher.hInstance, &g_config, NULL);
 
             if (g_config.open_on_startup != old_startup)
                 set_startup_registry(g_config.open_on_startup);

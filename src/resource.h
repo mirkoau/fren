@@ -27,4 +27,21 @@
 #define WM_TRAYICON         (WM_USER + 1)
 #define WM_REINDEX          (WM_USER + 2)
 
+// Settings dialog tabs
+#define IDC_TAB_MAIN            220
+#define IDD_SETTINGS_GENERAL    221
+#define IDD_SETTINGS_ALIASES    222
+
+// Aliases tab controls
+#define IDC_LST_ALIASES         230
+#define IDC_BTN_ALIAS_ADD       231
+#define IDC_BTN_ALIAS_EDIT      232
+#define IDC_BTN_ALIAS_REMOVE    233
+#define IDC_BTN_ALIAS_RESTORE   234
+
+// Alias add/edit modal
+#define IDD_ALIAS_EDIT          240
+#define IDC_EDIT_ALIAS_KEY      241
+#define IDC_EDIT_ALIAS_TARGET   242
+
 #endif // RESOURCE_H
