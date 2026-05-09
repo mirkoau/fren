@@ -8,6 +8,8 @@
 #include "usage.h"
 #include "query_memory.h"
 
+typedef struct AliasData AliasData;
+
 #define WINDOW_WIDTH        600
 #define WINDOW_HEIGHT_BASE   70
 #define RESULT_HEIGHT        62
@@ -47,6 +49,7 @@ typedef struct {
     Indexer     *indexer;
     UsageData   *usage;
     QueryMemory *query_memory;
+    const AliasData *aliases;
 
     HFONT      hFontName;
     HFONT      hFontNameBold;

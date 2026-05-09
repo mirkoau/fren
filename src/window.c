@@ -275,6 +275,7 @@ static void update_results(LauncherWindow *win)
                                          idx->entries, idx->count,
                                          win->usage,
                                          win->query_memory,
+                                         win->aliases,
                                          win->results);
 
         /* Compute autocomplete preview from top result */

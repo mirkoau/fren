@@ -1,10 +1,12 @@
 #include "search.h"
 #include "usage.h"
 #include "query_memory.h"
+#include "aliases.h"
 #include <wchar.h>
 #include <wctype.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <time.h>
 
 #define SCORE_EXACT_FULL       2000
@@ -18,6 +20,7 @@
 #define SCORE_TYPO_PREFIX        80
 #define SCORE_TYPO_SUBSTRING     60
 #define SCORE_MIN_THRESHOLD      55
+#define SCORE_ALIAS_BONUS       500
 
 static const IndexEntry *g_sort_entries;
 
@@ -298,6 +301,7 @@ int search_query(const wchar_t *query,
                  const IndexEntry *entries, int entry_count,
                  const UsageData *usage,
                  const QueryMemory *query_memory,
+                 const AliasData *aliases,
                  SearchResult *results)
 {
     SearchResult all[4096];
@@ -306,31 +310,46 @@ int search_query(const wchar_t *query,
 
     if (wcslen(query) == 0) return 0;
 
+    /* Once-per-query alias lookup (case-folded query). */
+    const Alias *active_alias = NULL;
+    if (aliases != NULL) {
+        wchar_t qlow[ALIAS_KEY_MAX];
+        int qn = (int)wcslen(query);
+        if (qn < ALIAS_KEY_MAX) {
+            for (int k = 0; k < qn; k++) qlow[k] = (wchar_t)towlower(query[k]);
+            qlow[qn] = L'\0';
+            active_alias = alias_lookup(aliases, qlow);
+        }
+    }
+
     for (i = 0; i < entry_count && match_count < 4096; i++) {
         int raw_score = search_score_full(query, &entries[i]);
-        if (raw_score >= SCORE_MIN_THRESHOLD) {
-            int score = raw_score - path_depth_penalty(entries[i].path);
-            if (score < 0) score = 0;
+        bool alias_hit = (active_alias != NULL &&
+                          alias_matches_entry(active_alias, &entries[i]));
 
-            /* Tier-aware clamp: exact and full-word prefix matches are strong
-             * intent signals — never let a cold-penalty boost (<1.0) bury
-             * them behind warm word-boundary / subsequence matches. Tiers
-             * are inferred from the pre-penalty score so depth penalty
-             * doesn't smear them into neighbouring tiers. */
-            bool high_intent = (raw_score >= SCORE_EXACT_PREFIX);
+        /* Drop entries below threshold UNLESS an alias points at them — alias
+         * matches are a strong intent signal and should surface even when the
+         * fuzzy match against the entry name is weak. */
+        if (raw_score < SCORE_MIN_THRESHOLD && !alias_hit) continue;
+        if (match_count >= 4096) break;
 
-            all[match_count].index = i;
-            all[match_count].base_score = score;
-            if (usage != NULL) {
-                double boost = usage_get_boost(usage, entries[i].path);
-                if (high_intent && boost < 1.0) boost = 1.0;
-                all[match_count].score = (int)(score * boost);
-            } else {
-                all[match_count].score = score;
-            }
-            g_pin_strength[match_count] = 0.0;
-            match_count++;
+        int score = raw_score - path_depth_penalty(entries[i].path);
+        if (score < 0) score = 0;
+        if (alias_hit) score += SCORE_ALIAS_BONUS;
+
+        bool high_intent = (raw_score >= SCORE_EXACT_PREFIX) || alias_hit;
+
+        all[match_count].index = i;
+        all[match_count].base_score = score;
+        if (usage != NULL) {
+            double boost = usage_get_boost(usage, entries[i].path);
+            if (high_intent && boost < 1.0) boost = 1.0;
+            all[match_count].score = (int)(score * boost);
+        } else {
+            all[match_count].score = score;
         }
+        g_pin_strength[match_count] = 0.0;
+        match_count++;
     }
 
     g_sort_entries = entries;

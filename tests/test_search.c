@@ -6,6 +6,9 @@
 #include "search.h"
 #include "usage.h"
 #include "query_memory.h"
+#include "aliases.h"
+
+void parse_defaults_json(AliasData *ad, const char *json_text);
 
 #define ASSERT(cond, msg) do { \
     if (!(cond)) { \
@@ -111,7 +114,7 @@ static int test_query_results_ordering(void)
     wcscpy(entries[3].name, L"Music Player");   entries[3].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"cal", entries, 4, NULL, NULL, results);
+    int count = search_query(L"cal", entries, 4, NULL, NULL, NULL, results);
 
     ASSERT(count >= 2, "should find at least 2 matches for 'cal'");
     ASSERT(count <= 3, "Music Player should not match 'cal'");
@@ -132,7 +135,7 @@ static int test_max_six_results(void)
     }
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"App", entries, 10, NULL, NULL, results);
+    int count = search_query(L"App", entries, 10, NULL, NULL, NULL, results);
     ASSERT(count == MAX_RESULTS, "should cap at 6 results");
 
     return fails;
@@ -336,7 +339,7 @@ static int test_path_depth_tiebreak_ordering(void)
     entries[1].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"Firefox", entries, 2, NULL, NULL, results);
+    int count = search_query(L"Firefox", entries, 2, NULL, NULL, NULL, results);
 
     ASSERT(count == 2, "both Firefox entries should match");
     ASSERT(results[0].index == 1, "shallow (index 1) must rank before deep (index 0)");
@@ -367,7 +370,7 @@ static int test_path_depth_preserves_tier_gap(void)
     entries[1].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"fire", entries, 2, NULL, NULL, results);
+    int count = search_query(L"fire", entries, 2, NULL, NULL, NULL, results);
 
     ASSERT(count == 2, "both entries should match 'fire'");
     ASSERT(results[0].index == 0,
@@ -393,7 +396,7 @@ static int test_path_depth_clamps_to_zero(void)
     entries[0].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"frf", entries, 1, NULL, NULL, results);
+    int count = search_query(L"frf", entries, 1, NULL, NULL, NULL, results);
 
     ASSERT(count == 1, "entry should still be included (threshold checks pre-penalty score)");
     ASSERT(results[0].base_score == 0, "post-penalty negative score must clamp to 0");
@@ -459,7 +462,7 @@ static int test_pin_overrides_base_score(void)
 
     /* Without pin: Mozilla Maintenance Service wins (name prefix beats metadata). */
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"mozilla", entries, 2, NULL, NULL, results);
+    int count = search_query(L"mozilla", entries, 2, NULL, NULL, NULL, results);
     ASSERT(count >= 2, "both entries match 'mozilla'");
     ASSERT(wcscmp(entries[results[0].index].name, L"Mozilla Maintenance Service") == 0,
            "without pin, MMS ranks first");
@@ -471,7 +474,7 @@ static int test_pin_overrides_base_score(void)
     query_memory_init(qm);
     query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)1700000000ULL);
 
-    count = search_query(L"mozilla", entries, 2, NULL, qm, results);
+    count = search_query(L"mozilla", entries, 2, NULL, qm, NULL, results);
     ASSERT(count >= 2, "both entries still appear");
     ASSERT(wcscmp(entries[results[0].index].name, L"Firefox") == 0,
            "with pin, Firefox ranks first");
@@ -500,7 +503,7 @@ static int test_pin_prefix_trigger(void)
 
     /* Typing 'moz' (prefix of 'mozilla') should still pin Firefox first. */
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"moz", entries, 2, NULL, qm, results);
+    int count = search_query(L"moz", entries, 2, NULL, qm, NULL, results);
     ASSERT(count >= 1, "at least one match for 'moz'");
     ASSERT(wcscmp(entries[results[0].index].name, L"Firefox") == 0,
            "'moz' prefix triggers pin -> Firefox first");
@@ -529,7 +532,7 @@ static int test_pin_does_not_trigger_for_longer_query(void)
 
     /* Typing 'mozilla' is LONGER than recorded 'moz' — no pin. */
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"mozilla", entries, 2, NULL, qm, results);
+    int count = search_query(L"mozilla", entries, 2, NULL, qm, NULL, results);
     ASSERT(count >= 2, "still matches");
     ASSERT(wcscmp(entries[results[0].index].name, L"Mozilla Maintenance Service") == 0,
            "longer-than-recorded query -> normal ranking (MMS first)");
@@ -556,7 +559,7 @@ static int test_pin_resurrects_below_threshold(void)
 
     /* Baseline: no pin -> no results. */
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"xyzpin", entries, 1, NULL, NULL, results);
+    int count = search_query(L"xyzpin", entries, 1, NULL, NULL, NULL, results);
     ASSERT(count == 0, "no baseline match for 'xyzpin'");
 
     /* Pin the entry for 'xyzpin' and re-search — should resurrect. */
@@ -566,7 +569,7 @@ static int test_pin_resurrects_below_threshold(void)
     query_memory_init(qm);
     query_memory_record_at(qm, L"xyzpin", entries[0].path, (ULONGLONG)1700000000ULL);
 
-    count = search_query(L"xyzpin", entries, 1, NULL, qm, results);
+    count = search_query(L"xyzpin", entries, 1, NULL, qm, NULL, results);
     ASSERT(count == 1, "pin resurrects entry that scored 0");
     if (count == 1) {
         ASSERT(results[0].index == 0, "resurrected index points at the right entry");
@@ -596,7 +599,7 @@ static int test_pin_missing_path_is_ignored(void)
     query_memory_record_at(qm, L"mozilla", L"C:\\gone\\gone.exe", (ULONGLONG)1700000000ULL);
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"mozilla", entries, 2, NULL, qm, results);
+    int count = search_query(L"mozilla", entries, 2, NULL, qm, NULL, results);
     ASSERT(count == 2, "stale pin ignored, normal results returned");
     ASSERT(wcscmp(entries[results[0].index].name, L"Mozilla Maintenance Service") == 0,
            "no resurrection of missing path -> normal ranking");
@@ -645,7 +648,7 @@ static int test_cold_exact_match_bypasses_penalty(void)
     if (!ud) return fails;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"chrome", entries, 2, ud, NULL, results);
+    int count = search_query(L"chrome", entries, 2, ud, NULL, NULL, results);
 
     ASSERT(count >= 2, "both entries match 'chrome'");
     ASSERT(results[0].index == 0,
@@ -678,7 +681,7 @@ static int test_cold_prefix_match_bypasses_penalty(void)
     if (!ud) return fails;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"chrom", entries, 2, ud, NULL, results);
+    int count = search_query(L"chrom", entries, 2, ud, NULL, NULL, results);
 
     ASSERT(count >= 2, "both entries match 'chrom'");
     ASSERT(results[0].index == 0,
@@ -711,13 +714,95 @@ static int test_cold_word_boundary_still_penalized(void)
     if (!ud) return fails;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"cs", entries, 2, ud, NULL, results);
+    int count = search_query(L"cs", entries, 2, ud, NULL, NULL, results);
 
     ASSERT(count == 2, "both entries match 'cs'");
     ASSERT(results[0].index == 1,
            "warm word-boundary beats cold word-boundary (no bypass at this tier)");
 
     free(ud);
+    return fails;
+}
+
+static int test_alias_bonus_adds_500(void)
+{
+    int fails = 0;
+    printf("  test_alias_bonus_adds_500...\n");
+
+    /* "ff" subsequence-matches "Mozilla Firefox" for raw_score=100. With the
+     * alias active and target "Firefox" present in the entry name, the bonus
+     * adds exactly 500. No usage / no pin / depth penalty 0 (depth <= 3). */
+    IndexEntry entries[1];
+    memset(entries, 0, sizeof(entries));
+    wcscpy(entries[0].name, L"Mozilla Firefox");
+    wcscpy(entries[0].path, L"C:\\Apps\\firefox.exe");
+
+    AliasData ad;
+    aliases_init(&ad);
+    parse_defaults_json(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]");
+
+    SearchResult with_alias[MAX_RESULTS], without_alias[MAX_RESULTS];
+    int n_with    = search_query(L"ff", entries, 1, NULL, NULL, &ad,  with_alias);
+    int n_without = search_query(L"ff", entries, 1, NULL, NULL, NULL, without_alias);
+
+    ASSERT(n_with == 1,    "with alias -> 1 match");
+    ASSERT(n_without == 1, "without alias -> still 1 match (subsequence)");
+    if (n_with == 1 && n_without == 1) {
+        ASSERT(with_alias[0].score - without_alias[0].score == 500,
+               "alias bonus is exactly +500");
+    }
+    return fails;
+}
+
+static int test_alias_bonus_does_not_apply_when_target_absent(void)
+{
+    int fails = 0;
+    printf("  test_alias_bonus_does_not_apply_when_target_absent...\n");
+
+    IndexEntry entries[1];
+    memset(entries, 0, sizeof(entries));
+    wcscpy(entries[0].name, L"Final Fantasy");
+    wcscpy(entries[0].path, L"C:\\Games\\ff.exe");
+
+    AliasData ad;
+    aliases_init(&ad);
+    parse_defaults_json(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]");
+
+    SearchResult with_alias[MAX_RESULTS], without_alias[MAX_RESULTS];
+    int n_with = search_query(L"ff", entries, 1, NULL, NULL, &ad, with_alias);
+    int n_without = search_query(L"ff", entries, 1, NULL, NULL, NULL, without_alias);
+
+    ASSERT(n_with == n_without, "same match count whether alias active or not");
+    if (n_with >= 1 && n_without >= 1) {
+        ASSERT(with_alias[0].score == without_alias[0].score,
+               "no bonus when alias target absent from entry");
+    }
+    return fails;
+}
+
+static int test_alias_with_no_key_match_is_zero_overhead(void)
+{
+    int fails = 0;
+    printf("  test_alias_with_no_key_match_is_zero_overhead...\n");
+
+    IndexEntry entries[1];
+    memset(entries, 0, sizeof(entries));
+    wcscpy(entries[0].name, L"Mozilla Firefox");
+    wcscpy(entries[0].path, L"C:\\Apps\\firefox.exe");
+
+    AliasData ad;
+    aliases_init(&ad);
+    parse_defaults_json(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]");
+
+    SearchResult with_alias[MAX_RESULTS], without_alias[MAX_RESULTS];
+    int n_with = search_query(L"firef", entries, 1, NULL, NULL, &ad, with_alias);
+    int n_without = search_query(L"firef", entries, 1, NULL, NULL, NULL, without_alias);
+
+    ASSERT(n_with == n_without && n_with >= 1, "same count");
+    if (n_with >= 1 && n_without >= 1) {
+        ASSERT(with_alias[0].score == without_alias[0].score,
+               "no key match -> identical score");
+    }
     return fails;
 }
 
@@ -755,6 +840,9 @@ int test_search_run(void)
     fails += test_cold_exact_match_bypasses_penalty();
     fails += test_cold_prefix_match_bypasses_penalty();
     fails += test_cold_word_boundary_still_penalized();
+    fails += test_alias_bonus_adds_500();
+    fails += test_alias_bonus_does_not_apply_when_target_absent();
+    fails += test_alias_with_no_key_match_is_zero_overhead();
 
     printf("[search] %d failures\n\n", fails);
     return fails;
