@@ -5,6 +5,10 @@
 #include <shobjidl.h>
 #include <objbase.h>
 #include <commctrl.h>
+#include <stdio.h>
+#include <wctype.h>
+#include <stdbool.h>
+#include <string.h>
 
 static FrenConfig *s_cfg = NULL;
 static AliasData  *s_aliases = NULL;
@@ -119,12 +123,153 @@ static INT_PTR CALLBACK general_dlg_proc(HWND hDlg, UINT msg,
     return FALSE;
 }
 
-/* ---- Aliases page (placeholder; Task 8 fills in handlers) ---- */
+/* ---- Aliases page ---- */
+
+static void aliases_format_row(const Alias *a, wchar_t *buf, int buf_len)
+{
+    const wchar_t *prefix = L"";
+    if (a->user_added) prefix = L"* ";
+    else if (a->tombstoned) prefix = L"(off) ";
+    _snwprintf(buf, buf_len, L"%s%s -> %s", prefix, a->key, a->target);
+    buf[buf_len - 1] = L'\0';
+}
+
+static void aliases_repopulate_list(HWND hDlg)
+{
+    HWND hList = GetDlgItem(hDlg, IDC_LST_ALIASES);
+    int prev_sel = (int)SendMessageW(hList, LB_GETCURSEL, 0, 0);
+    SendMessageW(hList, LB_RESETCONTENT, 0, 0);
+    if (s_aliases == NULL) return;
+    for (int i = 0; i < s_aliases->count; i++) {
+        wchar_t row[ALIAS_KEY_MAX + ALIAS_TARGET_MAX + 16];
+        aliases_format_row(&s_aliases->entries[i], row,
+                           (int)(sizeof(row)/sizeof(row[0])));
+        int li = (int)SendMessageW(hList, LB_ADDSTRING, 0, (LPARAM)row);
+        SendMessageW(hList, LB_SETITEMDATA, (WPARAM)li, (LPARAM)i);
+    }
+    if (prev_sel != LB_ERR && prev_sel < s_aliases->count)
+        SendMessageW(hList, LB_SETCURSEL, (WPARAM)prev_sel, 0);
+}
+
+/* Modal dialog for add/edit. Caller seeds key_buf/target_buf with initial text
+ * (empty string for new entries). Returns true if user clicked OK and key
+ * passed validation; updates buffers. */
+typedef struct {
+    wchar_t key[ALIAS_KEY_MAX];
+    wchar_t target[ALIAS_TARGET_MAX];
+    bool key_locked;       /* true for Edit (key field disabled) */
+} AliasEditCtx;
+static AliasEditCtx s_edit_ctx;
+
+static INT_PTR CALLBACK alias_edit_proc(HWND hDlg, UINT msg,
+                                        WPARAM wParam, LPARAM lParam)
+{
+    (void)lParam;
+    switch (msg) {
+    case WM_INITDIALOG:
+        SetDlgItemTextW(hDlg, IDC_EDIT_ALIAS_KEY,    s_edit_ctx.key);
+        SetDlgItemTextW(hDlg, IDC_EDIT_ALIAS_TARGET, s_edit_ctx.target);
+        SendDlgItemMessageW(hDlg, IDC_EDIT_ALIAS_KEY,    EM_LIMITTEXT, ALIAS_KEY_MAX-1, 0);
+        SendDlgItemMessageW(hDlg, IDC_EDIT_ALIAS_TARGET, EM_LIMITTEXT, ALIAS_TARGET_MAX-1, 0);
+        if (s_edit_ctx.key_locked)
+            EnableWindow(GetDlgItem(hDlg, IDC_EDIT_ALIAS_KEY), FALSE);
+        return TRUE;
+    case WM_COMMAND:
+        switch (LOWORD(wParam)) {
+        case IDOK: {
+            wchar_t k[ALIAS_KEY_MAX] = {0}, t[ALIAS_TARGET_MAX] = {0};
+            GetDlgItemTextW(hDlg, IDC_EDIT_ALIAS_KEY,    k, ALIAS_KEY_MAX);
+            GetDlgItemTextW(hDlg, IDC_EDIT_ALIAS_TARGET, t, ALIAS_TARGET_MAX);
+            if (k[0] == L'\0' || t[0] == L'\0') {
+                MessageBoxW(hDlg, L"Key and target must both be non-empty.",
+                            L"Alias", MB_OK | MB_ICONWARNING);
+                return TRUE;
+            }
+            for (int i = 0; k[i]; i++) k[i] = (wchar_t)towlower(k[i]);
+            wcsncpy(s_edit_ctx.key,    k, ALIAS_KEY_MAX);    s_edit_ctx.key[ALIAS_KEY_MAX-1] = L'\0';
+            wcsncpy(s_edit_ctx.target, t, ALIAS_TARGET_MAX); s_edit_ctx.target[ALIAS_TARGET_MAX-1] = L'\0';
+            EndDialog(hDlg, IDOK);
+            return TRUE;
+        }
+        case IDCANCEL:
+            EndDialog(hDlg, IDCANCEL);
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+static void aliases_action_add(HWND hDlg)
+{
+    if (s_aliases == NULL) return;
+    HINSTANCE hInst = (HINSTANCE)GetWindowLongPtrW(hDlg, GWLP_HINSTANCE);
+    s_edit_ctx.key[0] = L'\0';
+    s_edit_ctx.target[0] = L'\0';
+    s_edit_ctx.key_locked = false;
+    if (DialogBoxW(hInst, MAKEINTRESOURCEW(IDD_ALIAS_EDIT), hDlg, alias_edit_proc) == IDOK) {
+        if (aliases_add_user(s_aliases, s_edit_ctx.key, s_edit_ctx.target))
+            aliases_repopulate_list(hDlg);
+    }
+}
+
+static void aliases_action_edit(HWND hDlg)
+{
+    if (s_aliases == NULL) return;
+    HWND hList = GetDlgItem(hDlg, IDC_LST_ALIASES);
+    int sel = (int)SendMessageW(hList, LB_GETCURSEL, 0, 0);
+    if (sel == LB_ERR) return;
+    int idx = (int)SendMessageW(hList, LB_GETITEMDATA, (WPARAM)sel, 0);
+    if (idx < 0 || idx >= s_aliases->count) return;
+
+    HINSTANCE hInst = (HINSTANCE)GetWindowLongPtrW(hDlg, GWLP_HINSTANCE);
+    wcsncpy(s_edit_ctx.key,    s_aliases->entries[idx].key,    ALIAS_KEY_MAX);
+    wcsncpy(s_edit_ctx.target, s_aliases->entries[idx].target, ALIAS_TARGET_MAX);
+    s_edit_ctx.key[ALIAS_KEY_MAX-1] = L'\0';
+    s_edit_ctx.target[ALIAS_TARGET_MAX-1] = L'\0';
+    s_edit_ctx.key_locked = true;  /* keep key stable; editing target/override only */
+
+    if (DialogBoxW(hInst, MAKEINTRESOURCEW(IDD_ALIAS_EDIT), hDlg, alias_edit_proc) == IDOK) {
+        aliases_add_user(s_aliases, s_edit_ctx.key, s_edit_ctx.target);
+        aliases_repopulate_list(hDlg);
+    }
+}
+
+static void aliases_action_remove(HWND hDlg)
+{
+    if (s_aliases == NULL) return;
+    HWND hList = GetDlgItem(hDlg, IDC_LST_ALIASES);
+    int sel = (int)SendMessageW(hList, LB_GETCURSEL, 0, 0);
+    if (sel == LB_ERR) return;
+    int idx = (int)SendMessageW(hList, LB_GETITEMDATA, (WPARAM)sel, 0);
+    if (aliases_remove_at(s_aliases, idx))
+        aliases_repopulate_list(hDlg);
+}
+
+static void aliases_action_restore(HWND hDlg)
+{
+    if (s_aliases == NULL) return;
+    aliases_restore_defaults(s_aliases);
+    aliases_repopulate_list(hDlg);
+}
 
 static INT_PTR CALLBACK aliases_dlg_proc(HWND hDlg, UINT msg,
                                           WPARAM wParam, LPARAM lParam)
 {
-    (void)hDlg; (void)msg; (void)wParam; (void)lParam;
+    (void)lParam;
+    switch (msg) {
+    case WM_INITDIALOG:
+        aliases_repopulate_list(hDlg);
+        return TRUE;
+    case WM_COMMAND:
+        switch (LOWORD(wParam)) {
+        case IDC_BTN_ALIAS_ADD:     aliases_action_add(hDlg);     return TRUE;
+        case IDC_BTN_ALIAS_EDIT:    aliases_action_edit(hDlg);    return TRUE;
+        case IDC_BTN_ALIAS_REMOVE:  aliases_action_remove(hDlg);  return TRUE;
+        case IDC_BTN_ALIAS_RESTORE: aliases_action_restore(hDlg); return TRUE;
+        }
+        break;
+    }
     return FALSE;
 }
 

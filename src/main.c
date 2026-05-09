@@ -22,6 +22,10 @@ static ULONG_PTR g_gdip_token = 0;
 #include "tray.h"
 #include "settings.h"
 #include "fullscreen.h"
+#include "aliases.h"
+#include <shlobj.h>
+#include <stdlib.h>
+#include <string.h>
 
 static const wchar_t *MUTEX_NAME = L"FrenSingleInstance";
 static const int HOTKEY_ID = 1;
@@ -35,6 +39,7 @@ static Indexer g_indexer = {0};
 static UsageData g_usage = {0};
 static QueryMemory g_query_memory = {0};
 static FrenConfig g_config = {0};
+static AliasData g_aliases = {0};
 
 static void set_startup_registry(bool enable)
 {
@@ -91,7 +96,7 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             wchar_t old_dirs[MAX_INDEXED_DIRS][MAX_PATH];
             memcpy(old_dirs, g_config.indexed_directories, sizeof(old_dirs));
 
-            settings_show(hwnd, g_launcher.hInstance, &g_config, NULL);
+            settings_show(hwnd, g_launcher.hInstance, &g_config, &g_aliases);
 
             if (g_config.open_on_startup != old_startup)
                 set_startup_registry(g_config.open_on_startup);
@@ -157,6 +162,35 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     query_memory_init(&g_query_memory);
     query_memory_load(&g_query_memory);
 
+    aliases_init(&g_aliases);
+    {
+        /* Load embedded defaults JSON resource. */
+        HRSRC hRes = FindResourceW(hInstance, MAKEINTRESOURCEW(IDR_ALIASES_JSON), RT_RCDATA);
+        const char *defaults_text = NULL;
+        char *defaults_owned = NULL;
+        if (hRes) {
+            HGLOBAL hMem = LoadResource(hInstance, hRes);
+            DWORD sz = SizeofResource(hInstance, hRes);
+            const void *data = hMem ? LockResource(hMem) : NULL;
+            if (data && sz > 0) {
+                defaults_owned = (char *)malloc((size_t)sz + 1);
+                if (defaults_owned) {
+                    memcpy(defaults_owned, data, sz);
+                    defaults_owned[sz] = '\0';
+                    defaults_text = defaults_owned;
+                }
+            }
+        }
+        wchar_t apath[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, apath))) {
+            wcsncat_s(apath, MAX_PATH, L"\\fren\\aliases.json", _TRUNCATE);
+            aliases_load_from(&g_aliases, defaults_text, apath);
+        } else {
+            aliases_load_from(&g_aliases, defaults_text, NULL);
+        }
+        free(defaults_owned);
+    }
+
     indexer_init(&g_indexer);
     indexer_start(&g_indexer, &g_config);
 
@@ -168,6 +202,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     }
     g_launcher.usage = &g_usage;
     g_launcher.query_memory = &g_query_memory;
+    g_launcher.aliases = &g_aliases;
 
     // Create hidden message window for tray and hotkey
     WNDCLASSEXW mc = {
