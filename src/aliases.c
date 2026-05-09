@@ -58,7 +58,7 @@ static bool ad_has_key(const AliasData *ad, const wchar_t *key_lower)
     return false;
 }
 
-static void parse_defaults_json(AliasData *ad, const char *json_text)
+void parse_defaults_json(AliasData *ad, const char *json_text)
 {
     if (json_text == NULL || ad->count >= MAX_ALIASES) return;
     cJSON *root = cJSON_Parse(json_text);
@@ -86,15 +86,139 @@ static void parse_defaults_json(AliasData *ad, const char *json_text)
     cJSON_Delete(root);
 }
 
+static bool aliases_user_path(wchar_t *out, size_t cch)
+{
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, out)))
+        return false;
+    wcsncat_s(out, cch, L"\\fren\\aliases.json", _TRUNCATE);
+    return true;
+}
+
+static char *wide_to_utf8_alloc(const wchar_t *w)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    if (n <= 0) return NULL;
+    char *buf = (char *)malloc(n);
+    if (!buf) return NULL;
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, n, NULL, NULL);
+    return buf;
+}
+
 void aliases_load_from(AliasData *ad, const char *defaults_json, const wchar_t *user_json_path)
 {
     parse_defaults_json(ad, defaults_json);
-    /* User overlay implemented in Task 4. */
-    (void)user_json_path;
+
+    if (user_json_path == NULL) return;
+    FILE *f = _wfopen(user_json_path, L"r");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (len <= 0) { fclose(f); return; }
+    char *buf = (char *)malloc((size_t)len + 1);
+    if (!buf) { fclose(f); return; }
+    size_t got = fread(buf, 1, (size_t)len, f);
+    buf[got] = '\0';
+    fclose(f);
+
+    cJSON *root = cJSON_Parse(buf);
+    free(buf);
+    if (!root) return;  /* malformed -> defaults only, per spec */
+
+    /* Tombstones first, so adding user entries afterward doesn't accidentally
+     * step on a freshly-marked default. */
+    cJSON *tomb = cJSON_GetObjectItem(root, "tombstoned_defaults");
+    if (cJSON_IsArray(tomb)) {
+        int n = cJSON_GetArraySize(tomb);
+        for (int i = 0; i < n; i++) {
+            cJSON *s = cJSON_GetArrayItem(tomb, i);
+            if (!cJSON_IsString(s)) continue;
+            wchar_t key_w[ALIAS_KEY_MAX];
+            utf8_to_wide_buf(s->valuestring, key_w, ALIAS_KEY_MAX);
+            normalise_key_lower(key_w);
+            for (int j = 0; j < ad->count; j++) {
+                if (!ad->entries[j].user_added &&
+                    wcscmp(ad->entries[j].key, key_w) == 0) {
+                    ad->entries[j].tombstoned = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    cJSON *user = cJSON_GetObjectItem(root, "user_aliases");
+    if (cJSON_IsArray(user)) {
+        int n = cJSON_GetArraySize(user);
+        for (int i = 0; i < n; i++) {
+            cJSON *o = cJSON_GetArrayItem(user, i);
+            if (!cJSON_IsObject(o)) continue;
+            cJSON *k = cJSON_GetObjectItem(o, "key");
+            cJSON *t = cJSON_GetObjectItem(o, "target");
+            if (!cJSON_IsString(k) || !cJSON_IsString(t)) continue;
+            wchar_t key_w[ALIAS_KEY_MAX], target_w[ALIAS_TARGET_MAX];
+            utf8_to_wide_buf(k->valuestring, key_w, ALIAS_KEY_MAX);
+            utf8_to_wide_buf(t->valuestring, target_w, ALIAS_TARGET_MAX);
+            aliases_add_user(ad, key_w, target_w);
+        }
+    }
+
+    cJSON_Delete(root);
 }
 
-bool aliases_save(const AliasData *ad)        { (void)ad; return false; }
-bool aliases_save_to(const AliasData *ad, const wchar_t *p) { (void)ad; (void)p; return false; }
+bool aliases_save_to(const AliasData *ad, const wchar_t *path)
+{
+    if (ad == NULL || path == NULL) return false;
+
+    /* Ensure parent dir exists. */
+    wchar_t dir[MAX_PATH];
+    wcsncpy(dir, path, MAX_PATH);
+    dir[MAX_PATH - 1] = L'\0';
+    wchar_t *slash = wcsrchr(dir, L'\\');
+    if (slash) { *slash = L'\0'; CreateDirectoryW(dir, NULL); }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON *user_arr = cJSON_AddArrayToObject(root, "user_aliases");
+    cJSON *tomb_arr = cJSON_AddArrayToObject(root, "tombstoned_defaults");
+
+    for (int i = 0; i < ad->count; i++) {
+        const Alias *a = &ad->entries[i];
+        if (a->user_added) {
+            cJSON *o = cJSON_CreateObject();
+            char *k = wide_to_utf8_alloc(a->key);
+            char *t = wide_to_utf8_alloc(a->target);
+            if (k && t) {
+                cJSON_AddStringToObject(o, "key", k);
+                cJSON_AddStringToObject(o, "target", t);
+                cJSON_AddItemToArray(user_arr, o);
+            } else {
+                cJSON_Delete(o);
+            }
+            free(k); free(t);
+        } else if (a->tombstoned) {
+            char *k = wide_to_utf8_alloc(a->key);
+            if (k) cJSON_AddItemToArray(tomb_arr, cJSON_CreateString(k));
+            free(k);
+        }
+    }
+
+    char *json_str = cJSON_Print(root);
+    cJSON_Delete(root);
+    if (!json_str) return false;
+
+    FILE *f = _wfopen(path, L"w");
+    if (!f) { free(json_str); return false; }
+    fputs(json_str, f);
+    fclose(f);
+    free(json_str);
+    return true;
+}
+
+bool aliases_save(const AliasData *ad)
+{
+    wchar_t path[MAX_PATH];
+    if (!aliases_user_path(path, MAX_PATH)) return false;
+    return aliases_save_to(ad, path);
+}
 
 const Alias *alias_lookup(const AliasData *ad, const wchar_t *query_lower)
 {
@@ -120,9 +244,81 @@ bool alias_matches_entry(const Alias *alias, const struct IndexEntry *entry)
 
 bool aliases_add_user(AliasData *ad, const wchar_t *key, const wchar_t *target)
 {
-    (void)ad; (void)key; (void)target;
-    return false;
+    if (ad == NULL || key == NULL || target == NULL) return false;
+    if (key[0] == L'\0' || target[0] == L'\0') return false;
+    if (wcslen(key) >= ALIAS_KEY_MAX) return false;
+    if (wcslen(target) >= ALIAS_TARGET_MAX) return false;
+
+    wchar_t key_lower[ALIAS_KEY_MAX];
+    wcsncpy(key_lower, key, ALIAS_KEY_MAX);
+    key_lower[ALIAS_KEY_MAX - 1] = L'\0';
+    normalise_key_lower(key_lower);
+
+    /* If a default already has this key, mark default tombstoned and add user
+     * override (user_added=true). If a user entry with same key exists, update
+     * its target in place. */
+    for (int i = 0; i < ad->count; i++) {
+        if (wcscmp(ad->entries[i].key, key_lower) == 0) {
+            if (ad->entries[i].user_added) {
+                wcsncpy(ad->entries[i].target, target, ALIAS_TARGET_MAX);
+                ad->entries[i].target[ALIAS_TARGET_MAX - 1] = L'\0';
+                ad->entries[i].tombstoned = false;
+                return true;
+            }
+            /* Default with same key: tombstone it, then append a user override. */
+            ad->entries[i].tombstoned = true;
+            break;
+        }
+    }
+    if (ad->count >= MAX_ALIASES) return false;
+    Alias *a = &ad->entries[ad->count++];
+    memset(a, 0, sizeof(*a));
+    wcsncpy(a->key, key_lower, ALIAS_KEY_MAX);
+    a->key[ALIAS_KEY_MAX - 1] = L'\0';
+    wcsncpy(a->target, target, ALIAS_TARGET_MAX);
+    a->target[ALIAS_TARGET_MAX - 1] = L'\0';
+    a->user_added = true;
+    a->tombstoned = false;
+    return true;
 }
 
-bool aliases_remove_at(AliasData *ad, int index) { (void)ad; (void)index; return false; }
-void aliases_restore_defaults(AliasData *ad)     { (void)ad; }
+bool aliases_remove_at(AliasData *ad, int index)
+{
+    if (ad == NULL || index < 0 || index >= ad->count) return false;
+    if (ad->entries[index].user_added) {
+        for (int j = index; j < ad->count - 1; j++) ad->entries[j] = ad->entries[j+1];
+        memset(&ad->entries[ad->count - 1], 0, sizeof(Alias));
+        ad->count--;
+    } else {
+        ad->entries[index].tombstoned = true;
+    }
+    return true;
+}
+
+void aliases_restore_defaults(AliasData *ad)
+{
+    if (ad == NULL) return;
+    /* Clear tombstones on defaults; remove user entries that shadow defaults. */
+    for (int i = 0; i < ad->count; i++)
+        if (!ad->entries[i].user_added) ad->entries[i].tombstoned = false;
+
+    int dst = 0;
+    for (int src = 0; src < ad->count; src++) {
+        if (ad->entries[src].user_added) {
+            bool shadows_default = false;
+            for (int j = 0; j < ad->count; j++) {
+                if (j == src) continue;
+                if (!ad->entries[j].user_added &&
+                    wcscmp(ad->entries[j].key, ad->entries[src].key) == 0) {
+                    shadows_default = true;
+                    break;
+                }
+            }
+            if (shadows_default) continue;
+        }
+        if (dst != src) ad->entries[dst] = ad->entries[src];
+        dst++;
+    }
+    for (int i = dst; i < ad->count; i++) memset(&ad->entries[i], 0, sizeof(Alias));
+    ad->count = dst;
+}

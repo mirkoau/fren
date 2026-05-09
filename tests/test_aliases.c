@@ -1,7 +1,12 @@
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
+#include <windows.h>
 #include "aliases.h"
 #include "search.h"
+
+/* Internal helper exposed for tests via direct linkage. */
+void parse_defaults_json(AliasData *ad, const char *json_text);
 
 #define ASSERT(cond, msg) do { \
     if (!(cond)) { \
@@ -78,6 +83,54 @@ static int test_load_defaults_from_text(void)
     return fails;
 }
 
+static int test_user_save_load_roundtrip(void)
+{
+    int fails = 0;
+    printf("  test_user_save_load_roundtrip...\n");
+
+    /* Resolve a writable path under %TEMP% to avoid trampling production state. */
+    wchar_t tmpdir[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmpdir);
+    wchar_t json_path[MAX_PATH];
+    _snwprintf(json_path, MAX_PATH, L"%sfren_aliases_test.json", tmpdir);
+    DeleteFileW(json_path);
+
+    /* Build a synthetic AliasData containing one default ("ff" -> Firefox)
+     * a user entry, and a tombstone, then save and reload from the file. */
+    AliasData a;
+    aliases_init(&a);
+    parse_defaults_json(&a,
+        "[ { \"key\": \"ff\", \"target\": \"Firefox\" },"
+        "  { \"key\": \"oldkey\", \"target\": \"Junk\" } ]");
+    /* Mark second default tombstoned, add a user entry. */
+    a.entries[1].tombstoned = true;
+    aliases_add_user(&a, L"pw", L"Proton Pass");
+
+    ASSERT(aliases_save_to(&a, json_path), "save_to ok");
+
+    AliasData b;
+    aliases_init(&b);
+    aliases_load_from(&b,
+        "[ { \"key\": \"ff\", \"target\": \"Firefox\" },"
+        "  { \"key\": \"oldkey\", \"target\": \"Junk\" } ]",
+        json_path);
+
+    /* "ff" present, not tombstoned. */
+    const Alias *ff = alias_lookup(&b, L"ff");
+    ASSERT(ff != NULL && wcscmp(ff->target, L"Firefox") == 0, "ff survives");
+
+    /* "oldkey" tombstoned -> alias_lookup returns NULL. */
+    ASSERT(alias_lookup(&b, L"oldkey") == NULL, "oldkey tombstoned -> NULL");
+
+    /* User entry "pw" survived. */
+    const Alias *pw = alias_lookup(&b, L"pw");
+    ASSERT(pw != NULL && wcscmp(pw->target, L"Proton Pass") == 0, "pw round-trip");
+    if (pw) ASSERT(pw->user_added, "pw is user_added");
+
+    DeleteFileW(json_path);
+    return fails;
+}
+
 int test_aliases_run(void)
 {
     int fails = 0;
@@ -86,6 +139,7 @@ int test_aliases_run(void)
     fails += test_init_zero_count();
     fails += test_match_name_then_path();
     fails += test_load_defaults_from_text();
+    fails += test_user_save_load_roundtrip();
 
     printf("[aliases] %d failures\n\n", fails);
     return fails;
