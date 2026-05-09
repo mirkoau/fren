@@ -131,6 +131,69 @@ static int test_user_save_load_roundtrip(void)
     return fails;
 }
 
+static int test_user_overrides_default_on_collision(void)
+{
+    int fails = 0;
+    printf("  test_user_overrides_default_on_collision...\n");
+
+    AliasData ad;
+    aliases_init(&ad);
+    parse_defaults_json(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]");
+    aliases_add_user(&ad, L"ff", L"FastForward");
+
+    const Alias *a = alias_lookup(&ad, L"ff");
+    ASSERT(a != NULL, "ff still resolvable");
+    if (a) ASSERT(wcscmp(a->target, L"FastForward") == 0,
+                  "user override wins on key collision");
+    return fails;
+}
+
+static int test_malformed_user_json_is_ignored(void)
+{
+    int fails = 0;
+    printf("  test_malformed_user_json_is_ignored...\n");
+
+    wchar_t tmpdir[MAX_PATH], json_path[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmpdir);
+    _snwprintf(json_path, MAX_PATH, L"%sfren_aliases_bad.json", tmpdir);
+    FILE *f = _wfopen(json_path, L"w");
+    fputs("{ this is not valid json", f);
+    fclose(f);
+
+    AliasData ad;
+    aliases_init(&ad);
+    aliases_load_from(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]", json_path);
+    ASSERT(ad.count == 1, "defaults loaded; bad user JSON ignored");
+    DeleteFileW(json_path);
+    return fails;
+}
+
+static int test_restore_defaults_clears_overrides(void)
+{
+    int fails = 0;
+    printf("  test_restore_defaults_clears_overrides...\n");
+
+    AliasData ad;
+    aliases_init(&ad);
+    parse_defaults_json(&ad,
+        "[ { \"key\": \"ff\", \"target\": \"Firefox\" },"
+        "  { \"key\": \"vsc\", \"target\": \"Visual Studio Code\" } ]");
+    aliases_add_user(&ad, L"ff", L"FastForward");  /* shadows default */
+    aliases_add_user(&ad, L"pw", L"Proton Pass");  /* user-only, must survive */
+    ad.entries[1].tombstoned = true;               /* tombstone vsc default */
+
+    aliases_restore_defaults(&ad);
+
+    const Alias *ff = alias_lookup(&ad, L"ff");
+    ASSERT(ff != NULL && !ff->user_added &&
+           wcscmp(ff->target, L"Firefox") == 0, "ff back to default");
+    const Alias *vsc = alias_lookup(&ad, L"vsc");
+    ASSERT(vsc != NULL, "vsc tombstone cleared");
+    const Alias *pw = alias_lookup(&ad, L"pw");
+    ASSERT(pw != NULL, "user-only entry pw survives restore");
+    return fails;
+}
+
 int test_aliases_run(void)
 {
     int fails = 0;
@@ -140,6 +203,9 @@ int test_aliases_run(void)
     fails += test_match_name_then_path();
     fails += test_load_defaults_from_text();
     fails += test_user_save_load_roundtrip();
+    fails += test_user_overrides_default_on_collision();
+    fails += test_malformed_user_json_is_ignored();
+    fails += test_restore_defaults_clears_overrides();
 
     printf("[aliases] %d failures\n\n", fails);
     return fails;
