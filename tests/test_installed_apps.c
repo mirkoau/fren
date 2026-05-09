@@ -96,6 +96,20 @@ static int test_parse_display_icon(void)
            "quoted .exe accepted");
     ASSERT(_wcsicmp(out, L"C:\\Foo\\bar.exe") == 0, "quotes stripped");
 
+    ASSERT(installed_apps_parse_display_icon(L"\"C:\\Foo\\bar.exe\",0", out, MAX_PATH) == true,
+           "quoted .exe with ,0 accepted");
+    ASSERT(_wcsicmp(out, L"C:\\Foo\\bar.exe") == 0, "quotes + ,0 stripped");
+
+    ASSERT(installed_apps_parse_display_icon(
+        L"\"C:\\Program Files\\qBittorrent\\qbittorrent.exe\",0", out, MAX_PATH) == true,
+        "qBittorrent-style DisplayIcon accepted");
+    ASSERT(_wcsicmp(out, L"C:\\Program Files\\qBittorrent\\qbittorrent.exe") == 0,
+        "qBittorrent path extracted");
+
+    ASSERT(installed_apps_parse_display_icon(L"\"C:\\Foo\\bar.exe\",-1", out, MAX_PATH) == true,
+           "quoted .exe with ,-1 accepted");
+    ASSERT(_wcsicmp(out, L"C:\\Foo\\bar.exe") == 0, "quotes + negative index stripped");
+
     return fails;
 }
 

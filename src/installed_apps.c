@@ -50,16 +50,10 @@ bool installed_apps_parse_display_icon(const wchar_t *raw,
         expanded[MAX_PATH - 1] = L'\0';
     }
 
-    /* Strip surrounding quotes. */
+    /* Strip ",<optional sign><digits>" suffix first — must precede quote
+       stripping, since installers commonly write `"C:\path\app.exe",0`
+       where the trailing quote is BEFORE the comma. */
     wchar_t *start = expanded;
-    int len = (int)wcslen(start);
-    if (len >= 2 && start[0] == L'"' && start[len - 1] == L'"') {
-        start[len - 1] = L'\0';
-        start++;
-        len -= 2;
-    }
-
-    /* Strip ",<optional sign><digits>" suffix. */
     wchar_t *comma = wcsrchr(start, L',');
     if (comma) {
         const wchar_t *p = comma + 1;
@@ -69,6 +63,14 @@ bool installed_apps_parse_display_icon(const wchar_t *raw,
             if (*p < L'0' || *p > L'9') { only_digits = 0; break; }
         }
         if (only_digits) *comma = L'\0';
+    }
+
+    /* Strip surrounding quotes. */
+    int len = (int)wcslen(start);
+    if (len >= 2 && start[0] == L'"' && start[len - 1] == L'"') {
+        start[len - 1] = L'\0';
+        start++;
+        len -= 2;
     }
 
     const wchar_t *ext = PathFindExtensionW(start);
