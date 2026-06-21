@@ -243,19 +243,19 @@ static int search_score_metadata(const wchar_t *query, const wchar_t *company, c
 
 int search_score_full(const wchar_t *query, const IndexEntry *entry)
 {
-    int score;
     int qlen = (int)wcslen(query);
     int nlen = (int)wcslen(entry->name);
 
-    /* Try name match first */
-    score = search_score(query, entry->name);
-    if (score > 0) return score;
+    /* Best-of name vs metadata (Issue 4): a weak name subsequence must not
+     * shadow a strong metadata signal (e.g. an exact-prefix company match).
+     * Metadata tiers cap below the substring tier, so taking the max of the
+     * two never inverts a higher name tier. */
+    int name_score = search_score(query, entry->name);
+    int meta_score = search_score_metadata(query, entry->company, entry->description);
+    int best = name_score > meta_score ? name_score : meta_score;
+    if (best > 0) return best;
 
-    /* Try metadata */
-    score = search_score_metadata(query, entry->company, entry->description);
-    if (score > 0) return score;
-
-    /* Typo matching (only if query length >= 3) */
+    /* Typo matching (only if query length >= 3 and nothing matched above) */
     if (qlen >= 3) {
         wchar_t nlower[260];
         int i;

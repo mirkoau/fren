@@ -204,6 +204,22 @@ static int test_metadata_search(void)
     return fails;
 }
 
+static int test_best_of_name_and_metadata(void)
+{
+    int fails = 0;
+    printf("  test_best_of_name_and_metadata...\n");
+
+    /* Issue 4: a weak name subsequence must not shadow a strong metadata
+       signal. "abc" subsequence-matches the name "Axbxc Editor" (~100 band)
+       but is an exact prefix of company "ABC Software" (metadata prefix = 350).
+       Best-of must surface the stronger metadata score, not the name's. */
+    IndexEntry e = make_entry(L"Axbxc Editor", L"ABC Software", NULL);
+    int s = search_score_full(L"abc", &e);
+    ASSERT(s == 350, "best-of returns metadata prefix (350), not name subsequence");
+
+    return fails;
+}
+
 static int test_score_ordering(void)
 {
     int fails = 0;
@@ -909,6 +925,7 @@ int test_search_run(void)
     fails += test_exact_full_match();
     fails += test_typo_tolerance();
     fails += test_metadata_search();
+    fails += test_best_of_name_and_metadata();
     fails += test_score_ordering();
     fails += test_minimum_threshold();
     fails += test_subsequence_ranked();
