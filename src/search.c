@@ -383,7 +383,11 @@ int search_query(const wchar_t *query,
                  const AliasData *aliases,
                  SearchResult *results)
 {
-    SearchResult all[4096];
+    /* These large working buffers are `static`: search runs single-threaded on
+     * the UI thread under the indexer read lock, the same invariant the
+     * g_sort_entries / g_pin_strength globals already rely on. Keeping them off
+     * the stack removes a ~150 KB per-call spike. */
+    static SearchResult all[4096];
     int match_count = 0;
     int i, count;
 
@@ -487,10 +491,10 @@ int search_query(const wchar_t *query,
         /* Stable partition: pinned first (ordered by strength desc, then score desc),
          * non-pinned after in their existing order. Simple O(n^2) selection-ish pass
          * is fine — match_count is small (pre-trim, a few dozen at most). */
-        SearchResult pinned_buf[4096];
-        double pinned_strengths[4096];
+        static SearchResult pinned_buf[4096];
+        static double pinned_strengths[4096];
         int n_pinned = 0, n_rest = 0;
-        SearchResult rest_buf[4096];
+        static SearchResult rest_buf[4096];
 
         for (int j = 0; j < match_count; j++) {
             if (g_pin_strength[j] > 0.0) {
