@@ -232,12 +232,35 @@ static int test_minimum_threshold(void)
     int fails = 0;
     printf("  test_minimum_threshold...\n");
 
-    /* Subsequence score is 100, which is above threshold 55 */
+    /* Subsequence score is above threshold 55 and stays in its bounded band
+       below the metadata/substring tiers (Issue 1: ranked, no longer flat 100). */
     int s = search_score(L"frf", L"Firefox");
     ASSERT(s >= 55, "subsequence match should be above minimum threshold");
+    ASSERT(s < 250, "subsequence stays under the metadata tier (250)");
 
-    /* Verify the score is exactly SCORE_SUBSEQUENCE (100) */
-    ASSERT(s == 100, "subsequence should return 100");
+    return fails;
+}
+
+static int test_subsequence_ranked(void)
+{
+    int fails = 0;
+    printf("  test_subsequence_ranked...\n");
+
+    /* Issue 1: subsequence matches must be ordered by quality, not a flat 100.
+       A tighter match (consecutive run + smaller span + earlier start) must
+       outrank a looser one. Neither name is a prefix/word-boundary/substring
+       match for "abc", so both fall through to the subsequence tier. */
+    int tight = search_score(L"abc", L"abqc");   /* a-b consecutive, span 3 */
+    int loose = search_score(L"abc", L"aqbqc");  /* scattered, span 4 */
+    ASSERT(tight > 0 && loose > 0, "both should subsequence-match");
+    ASSERT(tight > loose, "tighter subsequence must outrank looser one");
+
+    /* Ceiling stays below the metadata/substring tiers so tiers don't invert. */
+    ASSERT(tight < 250, "subsequence score stays under metadata tier (250)");
+
+    /* A real substring match must still beat any subsequence match. */
+    int substr = search_score(L"abc", L"xabc");  /* substring at offset 1 */
+    ASSERT(substr > tight, "substring tier still beats subsequence");
 
     return fails;
 }
@@ -824,6 +847,7 @@ int test_search_run(void)
     fails += test_metadata_search();
     fails += test_score_ordering();
     fails += test_minimum_threshold();
+    fails += test_subsequence_ranked();
     fails += test_initials_consecutive_wins();
     fails += test_initials_skip_no_bonus();
     fails += test_initials_two_char_consecutive();

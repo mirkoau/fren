@@ -151,14 +151,33 @@ int search_score(const wchar_t *query, const wchar_t *name)
         }
     }
 
-    /* Subsequence */
+    /* Subsequence (fzf-style quality score, computed in the same walk).
+     * Reward consecutive runs and word-boundary landings; penalize total span
+     * and a late first match. The result is clamped to a bounded band
+     * [1, SCORE_SUBSEQUENCE+99] that stays below the metadata/substring tiers,
+     * so a ranked subsequence never inverts a higher tier. */
     {
-        int qi = 0;
+        int qi = 0, first = -1, last = -1, run = 0, bonus = 0;
         int ni;
         for (ni = 0; ni < nlen && qi < qlen; ni++) {
-            if (nlower[ni] == qlower[qi]) qi++;
+            if (nlower[ni] == qlower[qi]) {
+                if (first < 0) first = ni;
+                last = ni;
+                run++;
+                if (run >= 2)                   bonus += 5;   /* consecutive */
+                if (is_word_boundary(name, ni)) bonus += 8;   /* boundary landing */
+                qi++;
+            } else {
+                run = 0;
+            }
         }
-        if (qi == qlen) return SCORE_SUBSEQUENCE;
+        if (qi == qlen) {
+            int span = last - first;
+            int s = SCORE_SUBSEQUENCE + bonus - (span - qlen) - first;
+            if (s < 1) s = 1;
+            if (s > SCORE_SUBSEQUENCE + 99) s = SCORE_SUBSEQUENCE + 99;
+            return s;
+        }
     }
 
     return 0;
