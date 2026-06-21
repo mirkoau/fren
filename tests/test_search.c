@@ -417,6 +417,40 @@ static int test_app_type_breaks_tie_over_file(void)
     return fails;
 }
 
+static int test_diacritic_folding(void)
+{
+    int fails = 0;
+    printf("  test_diacritic_folding...\n");
+
+    /* Smaller-findings Issue 5: accent-insensitive matching. Folding strips
+       common Latin combining marks before comparison, applied to BOTH the query
+       and the candidate. Code points are spelled with \x escapes so the test is
+       independent of the source file's encoding. */
+    const wchar_t *cafe_acc = L"Caf\x00E9";            /* "Café"        */
+    const wchar_t *muller   = L"M\x00FC" L"ller";       /* "Müller"      */
+    const wchar_t *eve_two  = L"\x00C8" L"ve Online";   /* "Ève Online"  */
+
+    ASSERT(search_score(L"cafe", cafe_acc) == 2000,
+           "ASCII query exact-matches an accented name (name folded)");
+    ASSERT(search_score(L"muller", muller) == 2000,
+           "muller exact-matches Mueller-with-umlaut (umlaut folded)");
+
+    /* Folding must apply to the query side too. */
+    ASSERT(search_score(L"caf\x00E9", L"Cafe") == 2000,
+           "accented query exact-matches an ASCII name (query folded)");
+
+    /* Composes with the prefix tier: "caf" is an exact prefix of folded "cafe". */
+    ASSERT(search_score(L"caf", cafe_acc) > 1500,
+           "ASCII prefix matches an accented name via the prefix tier");
+
+    /* Composes with the word-boundary tier: ASCII initials match an accented,
+       multi-word name (the candidate's boundary chars are folded too). */
+    ASSERT(search_score(L"eo", eve_two) >= 800,
+           "ASCII initials reach the word-boundary tier on an accented name");
+
+    return fails;
+}
+
 static int test_path_depth_penalty_curve(void)
 {
     int fails = 0;
@@ -990,6 +1024,7 @@ int test_search_run(void)
     fails += test_allcaps_acronym_boundaries();
     fails += test_substring_word_boundary_bonus();
     fails += test_app_type_breaks_tie_over_file();
+    fails += test_diacritic_folding();
     fails += test_path_depth_penalty_curve();
     fails += test_path_depth_tiebreak_ordering();
     fails += test_path_depth_preserves_tier_gap();
