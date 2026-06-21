@@ -714,14 +714,16 @@ static int test_cold_prefix_match_bypasses_penalty(void)
     return fails;
 }
 
-static int test_cold_word_boundary_still_penalized(void)
+static int test_warm_beats_cold_same_tier(void)
 {
     int fails = 0;
-    printf("  test_cold_word_boundary_still_penalized...\n");
+    printf("  test_warm_beats_cold_same_tier...\n");
 
     /* Both entries score the same at word-boundary+initials tier (1220) for
-     * query "cs". The bypass only applies to exact/prefix (raw >= 1500);
-     * word-boundary stays penalized. So the warm one must win. */
+     * query "cs". Issue 2 widened the high-intent floor to SCORE_WORD_BOUNDARY,
+     * so the cold entry's sub-1.0 multiplier is floored to 1.0 (no longer
+     * quartered). The warm entry still earns a >1.0 frecency boost, so it must
+     * win the tie — frecency re-ranks within the tier. */
     IndexEntry entries[2];
     memset(entries, 0, sizeof(entries));
     wcscpy(entries[0].name, L"Chromebook Sync");
@@ -741,7 +743,43 @@ static int test_cold_word_boundary_still_penalized(void)
 
     ASSERT(count == 2, "both entries match 'cs'");
     ASSERT(results[0].index == 1,
-           "warm word-boundary beats cold word-boundary (no bypass at this tier)");
+           "warm entry beats cold entry at the same tier (frecency re-rank)");
+
+    free(ud);
+    return fails;
+}
+
+static int test_cold_initials_beats_warm_loose(void)
+{
+    int fails = 0;
+    printf("  test_cold_initials_beats_warm_loose...\n");
+
+    /* Issue 2: typing an app's exact initials is a strong intent signal. A
+     * brand-new (cold) word-boundary+initials match must beat a warm low-tier
+     * match. "vsc" -> "Visual Studio Code" scores 1230 (word-boundary +
+     * initials) and is cold; "Avscanner" is a warm substring match
+     * (~499 * warm boost ~571). Before the widened floor the cold initials
+     * match was quartered to ~307 and lost; now it is floored to 1.0 and wins. */
+    IndexEntry entries[2];
+    memset(entries, 0, sizeof(entries));
+    wcscpy(entries[0].name, L"Visual Studio Code");
+    wcscpy(entries[0].path, L"C:\\apps\\code.exe");
+    entries[0].type = INDEX_TYPE_APP;
+
+    wcscpy(entries[1].name, L"Avscanner");
+    wcscpy(entries[1].path, L"C:\\apps\\avscanner.exe");
+    entries[1].type = INDEX_TYPE_APP;
+
+    UsageData *ud = make_usage_with_warm(entries[1].path);
+    ASSERT(ud != NULL, "alloc UsageData");
+    if (!ud) return fails;
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"vsc", entries, 2, ud, NULL, NULL, results);
+
+    ASSERT(count >= 2, "both entries match 'vsc'");
+    ASSERT(results[0].index == 0,
+           "cold initials match must beat warm substring (widened high-intent floor)");
 
     free(ud);
     return fails;
@@ -863,7 +901,8 @@ int test_search_run(void)
     fails += test_pin_missing_path_is_ignored();
     fails += test_cold_exact_match_bypasses_penalty();
     fails += test_cold_prefix_match_bypasses_penalty();
-    fails += test_cold_word_boundary_still_penalized();
+    fails += test_warm_beats_cold_same_tier();
+    fails += test_cold_initials_beats_warm_loose();
     fails += test_alias_bonus_adds_500();
     fails += test_alias_bonus_does_not_apply_when_target_absent();
     fails += test_alias_with_no_key_match_is_zero_overhead();

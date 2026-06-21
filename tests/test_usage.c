@@ -28,10 +28,10 @@ static int test_cold_start(void)
     int fails = 0;
     printf("  test_cold_start...\n");
 
-    ASSERT_NEAR(usage_compute_boost(NULL, 0, FAKE_NOW), 0.25, 1e-9, "empty -> 0.25 (cold)");
+    ASSERT_NEAR(usage_compute_boost(NULL, 0, FAKE_NOW), 0.6, 1e-9, "empty -> 0.6 (cold)");
 
     ULONGLONG ts[1] = { FAKE_NOW };
-    ASSERT_NEAR(usage_compute_boost(ts, 0, FAKE_NOW), 0.25, 1e-9, "count=0 ignores buffer");
+    ASSERT_NEAR(usage_compute_boost(ts, 0, FAKE_NOW), 0.6, 1e-9, "count=0 ignores buffer");
 
     return fails;
 }
@@ -47,7 +47,7 @@ static int test_90_day_cliff(void)
 
     ULONGLONG ts_cold[1] = { FAKE_NOW - 91ULL * 86400ULL };
     double b_cold = usage_compute_boost(ts_cold, 1, FAKE_NOW);
-    ASSERT_NEAR(b_cold, 0.25, 1e-9, "91d ago -> cold (0.25)");
+    ASSERT_NEAR(b_cold, 0.6, 1e-9, "91d ago -> cold (0.6)");
 
     return fails;
 }
@@ -64,7 +64,7 @@ static int test_all_old_launches_are_cold(void)
         FAKE_NOW - 200ULL * 86400ULL,
     };
     double b = usage_compute_boost(ts, 3, FAKE_NOW);
-    ASSERT_NEAR(b, 0.25, 1e-9, "all timestamps > 90d -> cold (0.25)");
+    ASSERT_NEAR(b, 0.6, 1e-9, "all timestamps > 90d -> cold (0.6)");
 
     return fails;
 }

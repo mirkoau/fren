@@ -10,8 +10,10 @@
 /* Frecency philosophy: launches earn rank. An entry is "cold" if it has never
  * been launched, or its most-recent launch is outside the warm window. Cold
  * entries get a sub-1.0 multiplier so they sink below any warm match at the
- * same base tier. Tune FRECENCY_COLD_MULT if the penalty feels wrong. */
-#define FRECENCY_COLD_MULT         0.25
+ * same base tier — but only gently, so a strong (high-intent) match isn't
+ * buried just for being new. High-intent matches (raw >= SCORE_WORD_BOUNDARY)
+ * floor this to 1.0 in search_query. Tune FRECENCY_COLD_MULT if it feels wrong. */
+#define FRECENCY_COLD_MULT         0.6
 #define FRECENCY_WARM_WINDOW_SECONDS  (90LL * 24LL * 3600LL)
 
 /* ------------------------------------------------------------------ */

@@ -356,7 +356,12 @@ int search_query(const wchar_t *query,
         if (score < 0) score = 0;
         if (alias_hit) score += SCORE_ALIAS_BONUS;
 
-        bool high_intent = (raw_score >= SCORE_EXACT_PREFIX) || alias_hit;
+        /* High-intent matches floor the cold multiplier to 1.0 so a brand-new
+         * app surfaced by a strong match (exact, prefix, or word-boundary
+         * initials like "vsc" -> Visual Studio Code) isn't buried for being
+         * cold. Word-boundary is the floor: typing an app's acronym is one of
+         * the strongest intent signals a launcher gets. */
+        bool high_intent = (raw_score >= SCORE_WORD_BOUNDARY) || alias_hit;
 
         all[match_count].index = i;
         all[match_count].base_score = score;
