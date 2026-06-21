@@ -11,7 +11,7 @@
 
 #define SCORE_EXACT_FULL       2000
 #define SCORE_EXACT_PREFIX     1500
-#define SCORE_WORD_BOUNDARY     800
+/* SCORE_WORD_BOUNDARY (800) lives in search.h — shared with window.c. */
 #define SCORE_INITIALS_BONUS    400
 #define SCORE_SUBSTRING         400
 #define SCORE_SUBSTRING_BOUNDARY_BONUS 50

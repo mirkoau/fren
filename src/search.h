@@ -9,6 +9,12 @@
 
 #define MAX_RESULTS 6
 
+/* Word-boundary scoring tier. Shared because window.c gates the autocomplete
+ * ghost on it: a top result must reach at least this tier (by base_score) for
+ * its ghost text to be a trustworthy prefix completion. The rest of the tier
+ * ladder is private to search.c. */
+#define SCORE_WORD_BOUNDARY 800
+
 typedef struct IndexEntry {
     wchar_t name[260];
     wchar_t path[MAX_PATH];

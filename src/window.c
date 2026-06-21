@@ -278,9 +278,13 @@ static void update_results(LauncherWindow *win)
                                          win->aliases,
                                          win->results);
 
-        /* Compute autocomplete preview from top result */
+        /* Compute autocomplete preview from top result. Gate on base_score
+         * reaching the word-boundary tier: below it (substring/subsequence/typo)
+         * the top result is too loose, and its ghost text reads as a misleading
+         * autocomplete. base_score is the pre-frecency tier signal, so a cold or
+         * pinned entry can't sneak a weak match past the gate. */
         if (win->result_count > 0 && win->query_len >= 2 &&
-            win->results[0].score >= 80) {
+            win->results[0].base_score >= SCORE_WORD_BOUNDARY) {
             int top_idx = win->results[0].index;
             if (top_idx >= 0 && top_idx < idx->count) {
                 win->preview_entry_idx = top_idx;
@@ -299,8 +303,9 @@ static void update_results(LauncherWindow *win)
             win->result_count++;
         }
 
-        /* If no preview yet, check "fren Settings" as preview source */
-        if (!win->has_preview && settings_score >= 80) {
+        /* If no preview yet, check "fren Settings" as preview source. Same tier
+         * gate — settings_score is a raw search_score, so compare it directly. */
+        if (!win->has_preview && settings_score >= SCORE_WORD_BOUNDARY) {
             compute_preview(win, L"fren Settings");
             if (win->has_preview)
                 win->preview_entry_idx = -1;
