@@ -7,6 +7,7 @@
 
 #include "window.h"
 #include "resource.h"
+#include "calc.h"
 
 #include <objbase.h>
 #include <dwmapi.h>
@@ -223,6 +224,10 @@ static void set_dropdown_visible(LauncherWindow *win, bool visible)
 #define DROPDOWN_DELAY_MS   1000
 #define DROPDOWN_GRACE_MS   1000
 
+/* Result sentinels stored in SearchResult.index (real entries are >= 0). */
+#define SETTINGS_SENTINEL   -1   /* built-in "fren Settings" row */
+#define CALC_SENTINEL       -2   /* math-evaluator answer row, pinned on top */
+
 static void start_icon_anim(LauncherWindow *win, int target);
 
 static void compute_preview(LauncherWindow *win, const wchar_t *name)
@@ -310,6 +315,33 @@ static void update_results(LauncherWindow *win)
             if (win->has_preview)
                 win->preview_entry_idx = -1;
         }
+
+        /* Math evaluator: if the query is a complete expression, pin the answer
+         * on top as a calc row. Shown alongside app results so a rare false
+         * positive never hides a real app. */
+        double calc_value;
+        if (calc_eval(win->query, &calc_value)) {
+            calc_format(calc_value, win->calc_text,
+                        (int)(sizeof(win->calc_text) / sizeof(wchar_t)));
+
+            /* A math query must not autocomplete to an app name. */
+            win->has_preview       = false;
+            win->preview[0]        = L'\0';
+            win->preview_len       = 0;
+            win->preview_entry_idx = -1;
+
+            /* Shift existing rows down by one; drop only the lowest row if full. */
+            int keep = win->result_count;
+            if (keep > MAX_RESULTS - 1)
+                keep = MAX_RESULTS - 1;
+            for (int i = keep; i > 0; i--)
+                win->results[i] = win->results[i - 1];
+            win->results[0].index      = CALC_SENTINEL;
+            win->results[0].score      = 0;
+            win->results[0].base_score = 0;
+            win->result_count          = keep + 1;
+            win->selected              = 0;
+        }
     }
 
     /* Trigger icon animation if the confident match changed */
@@ -361,8 +393,30 @@ static void execute_selected(LauncherWindow *win)
 
     int entry_idx = win->results[win->selected].index;
 
+    /* Math-evaluator answer: copy the formatted result to the clipboard. No
+     * usage / query-memory recording for calc rows. */
+    if (entry_idx == CALC_SENTINEL) {
+        if (OpenClipboard(win->hwnd)) {
+            EmptyClipboard();
+            size_t n = wcslen(win->calc_text) + 1;
+            HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, n * sizeof(wchar_t));
+            if (hMem) {
+                wchar_t *dst = (wchar_t *)GlobalLock(hMem);
+                if (dst) {
+                    wmemcpy(dst, win->calc_text, n);
+                    GlobalUnlock(hMem);
+                    SetClipboardData(CF_UNICODETEXT, hMem);
+                } else {
+                    GlobalFree(hMem);
+                }
+            }
+            CloseClipboard();
+        }
+        return;
+    }
+
     /* Built-in "fren Settings" result */
-    if (entry_idx == -1) {
+    if (entry_idx == SETTINGS_SENTINEL) {
         /* Find the hidden message window and send IDM_SETTINGS */
         HWND hMsg = FindWindowW(L"FrenMsg", NULL);
         if (hMsg)
@@ -488,6 +542,7 @@ static void draw_search_icon(GpGraphics *g, int x, int y, int size)
 #define COLOR_NAME_INACTIVE RGB(204, 204, 204)
 #define COLOR_TYPE_LABEL    RGB(110, 110, 110)
 #define COLOR_PILL_TEXT     RGB(77, 77, 77)
+#define COLOR_CALC_GLYPH    RGB(125, 165, 205)  /* muted accent for the '=' calc affordance */
 #define ARGB_WHITE_30       0x4DFFFFFF
 #define ARGB_BLACK_OPAQUE   0xFF000000
 
@@ -746,7 +801,11 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
         const wchar_t *type_label = NULL;
         HICON display_icon = NULL;
 
-        if (entry_idx == -1) {
+        if (entry_idx == CALC_SENTINEL) {
+            /* Math-evaluator answer row */
+            display_name = win->calc_text;
+            type_label = L"Copy answer";
+        } else if (entry_idx == SETTINGS_SENTINEL) {
             /* Built-in result */
             display_name = L"fren Settings";
             type_label = L"Built-in";
@@ -776,6 +835,17 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
                          - RESULT_ROW_VOFFSET;
             DrawIconEx(memDC, RESULT_ICON_X, icon_y, display_icon,
                        RESULT_ICON_SIZE, RESULT_ICON_SIZE, 0, NULL, DI_NORMAL);
+        } else if (entry_idx == CALC_SENTINEL) {
+            /* No app icon — draw a muted '=' glyph as the calculator affordance. */
+            int icon_y = row_top + (RESULT_HEIGHT - RESULT_ICON_SIZE) / 2
+                         - RESULT_ROW_VOFFSET;
+            RECT glyphRect = { RESULT_ICON_X, icon_y,
+                               RESULT_ICON_X + RESULT_ICON_SIZE,
+                               icon_y + RESULT_ICON_SIZE };
+            SelectObject(memDC, win->hFontNameBold);
+            SetTextColor(memDC, COLOR_CALC_GLYPH);
+            DrawTextW(memDC, L"=", -1, &glyphRect,
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         /* name — vertically centered in row. Selection only changes opacity

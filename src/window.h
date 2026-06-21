@@ -30,6 +30,8 @@ typedef struct {
     bool       has_preview;
     int        preview_entry_idx;
 
+    wchar_t    calc_text[64];   /* formatted math result for the calc row + clipboard */
+
     bool       dropdown_visible;
     UINT_PTR   dropdown_timer;
     DWORD      typing_start_tick;
