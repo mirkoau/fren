@@ -145,6 +145,11 @@ int search_score(const wchar_t *query, const wchar_t *name)
         qlower[i] = fold_char(query[i]);
     for (i = 0; i <= nlen && i < 259; i++)
         nlower[i] = fold_char(name[i]);
+    /* Explicitly terminate: the i<259 guard stops before copying the '\0' for a
+     * name/query of exactly 259 chars, which would leave the buffer unterminated
+     * for the wcsstr/wcsncmp below. */
+    qlower[(qlen < 259) ? qlen : 259] = L'\0';
+    nlower[(nlen < 259) ? nlen : 259] = L'\0';
 
     /* Exact full match */
     if (qlen == nlen && wcsncmp(qlower, nlower, qlen) == 0) {
@@ -253,6 +258,7 @@ static int search_score_metadata(const wchar_t *query, const wchar_t *company, c
         int i;
         for (i = 0; i <= qlen && i < 259; i++)
             qlower[i] = fold_char(query[i]);
+        qlower[(qlen < 259) ? qlen : 259] = L'\0';
     }
 
     for (f = 0; f < 2; f++) {
@@ -268,6 +274,7 @@ static int search_score_metadata(const wchar_t *query, const wchar_t *company, c
         if (flen > 511) flen = 511;
         for (i = 0; i <= flen && i < 511; i++)
             flower[i] = fold_char(fields[f][i]);
+        flower[(flen < 511) ? flen : 511] = L'\0';
 
         /* Prefix match */
         if (wcsncmp(qlower, flower, qlen) == 0) {
