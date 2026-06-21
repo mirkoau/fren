@@ -363,6 +363,28 @@ static int test_allcaps_acronym_boundaries(void)
     return fails;
 }
 
+static int test_substring_word_boundary_bonus(void)
+{
+    int fails = 0;
+    printf("  test_substring_word_boundary_bonus...\n");
+
+    /* Smaller-findings Issue 3: a substring that begins at a word boundary is
+       the more intentional match and should outrank a mid-word substring, even
+       when the mid-word hit has a smaller offset. "code" starts a word in
+       "VS Code" (offset 3, boundary) but sits mid-word in "Xcode" (offset 1). */
+    int word_start = search_score(L"code", L"VS Code");
+    int mid_word   = search_score(L"code", L"Xcode");
+    ASSERT(word_start > 0 && mid_word > 0, "both should substring-match 'code'");
+    ASSERT(word_start > mid_word,
+           "word-boundary substring must beat earlier mid-word substring");
+
+    /* The boundary bonus must not push the substring tier into the
+       word-boundary tier (800) — tiers must not invert. */
+    ASSERT(word_start < 800, "boosted substring stays below the word-boundary tier");
+
+    return fails;
+}
+
 static int test_path_depth_penalty_curve(void)
 {
     int fails = 0;
@@ -934,6 +956,7 @@ int test_search_run(void)
     fails += test_initials_two_char_consecutive();
     fails += test_initials_single_char_no_bonus();
     fails += test_allcaps_acronym_boundaries();
+    fails += test_substring_word_boundary_bonus();
     fails += test_path_depth_penalty_curve();
     fails += test_path_depth_tiebreak_ordering();
     fails += test_path_depth_preserves_tier_gap();

@@ -14,6 +14,7 @@
 #define SCORE_WORD_BOUNDARY     800
 #define SCORE_INITIALS_BONUS    400
 #define SCORE_SUBSTRING         400
+#define SCORE_SUBSTRING_BOUNDARY_BONUS 50
 #define SCORE_METADATA_PREFIX   350
 #define SCORE_METADATA_SUBSTR   250
 #define SCORE_SUBSEQUENCE       100
@@ -153,6 +154,12 @@ int search_score(const wchar_t *query, const wchar_t *name)
             int offset = (int)(pos - nlower);
             int bonus = 100 - offset;
             if (bonus < 0) bonus = 0;
+            /* A substring that begins on a word boundary ("code" in "VS Code")
+             * is the more intentional match than a mid-word hit at a smaller
+             * offset ("code" in "Xcode"), so give it a small boundary bonus.
+             * Kept well under the word-boundary tier (800) so tiers don't invert. */
+            if (is_word_boundary(name, offset))
+                bonus += SCORE_SUBSTRING_BOUNDARY_BONUS;
             return SCORE_SUBSTRING + bonus;
         }
     }
