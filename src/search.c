@@ -33,6 +33,12 @@ static int is_word_boundary(const wchar_t *str, int pos)
         return 1;
     if (iswlower(prev) && iswupper(cur))
         return 1;
+    /* Treat a capital following another capital as a boundary so each letter of
+     * an all-caps acronym counts as an initial ("AWS", "VLC") and the capital
+     * starting a CamelWord after an acronym is caught (the 'V' in "PDFViewer").
+     * Common for the dev tooling this launcher indexes. */
+    if (iswupper(prev) && iswupper(cur))
+        return 1;
     return 0;
 }
 

@@ -321,6 +321,32 @@ static int test_initials_two_char_consecutive(void)
     return fails;
 }
 
+static int test_allcaps_acronym_boundaries(void)
+{
+    int fails = 0;
+    printf("  test_allcaps_acronym_boundaries...\n");
+
+    /* Issue 3: capitals inside an all-caps run (or the cap starting a CamelWord
+       after an acronym) must count as word boundaries — common for dev tools. */
+
+    /* Mid-name acronym letter gets word-boundary credit instead of falling to
+       the subsequence tier. "vc" = V (from VS) + C (from Code). */
+    int vc = search_score(L"vc", L"VSCode");
+    ASSERT(vc >= 800, "vc -> VSCode should reach the word-boundary tier");
+
+    /* The 'V' that starts a CamelWord after the PDF acronym is a boundary. */
+    int pv = search_score(L"pv", L"PDFViewer");
+    ASSERT(pv >= 800, "pv -> PDFViewer should reach the word-boundary tier");
+
+    /* Each cap in an all-caps token counts as an initial: 'W' in AWS is a
+       boundary, so "naw" lands on consecutive words (New, A, W) from word 0
+       and earns the consecutive-initials bonus. Not a prefix of "new aws". */
+    int naw = search_score(L"naw", L"New AWS");
+    ASSERT(naw == 1230, "naw -> New AWS: 800 + 3*10 + 400 = 1230 (all-caps initials)");
+
+    return fails;
+}
+
 static int test_path_depth_penalty_curve(void)
 {
     int fails = 0;
@@ -890,6 +916,7 @@ int test_search_run(void)
     fails += test_initials_skip_no_bonus();
     fails += test_initials_two_char_consecutive();
     fails += test_initials_single_char_no_bonus();
+    fails += test_allcaps_acronym_boundaries();
     fails += test_path_depth_penalty_curve();
     fails += test_path_depth_tiebreak_ordering();
     fails += test_path_depth_preserves_tier_gap();
