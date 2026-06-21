@@ -22,6 +22,7 @@
 #define SCORE_TYPO_SUBSTRING     60
 #define SCORE_MIN_THRESHOLD      55
 #define SCORE_ALIAS_BONUS       500
+#define SCORE_TYPE_APP_BONUS      5
 
 static const IndexEntry *g_sort_entries;
 
@@ -366,6 +367,14 @@ int search_query(const wchar_t *query,
         if (match_count >= 4096) break;
 
         int score = raw_score - path_depth_penalty(entries[i].path);
+
+        /* For an ambiguous query the user almost always wants the app, so give
+         * apps a small additive nudge. It breaks ties (an app and a same-named
+         * file) toward the app without distorting strong matches — far smaller
+         * than any tier gap, so it never reorders across tiers. Folded in before
+         * the clamp so it can't resurrect an entry the depth penalty zeroed. */
+        if (entries[i].type == INDEX_TYPE_APP) score += SCORE_TYPE_APP_BONUS;
+
         if (score < 0) score = 0;
         if (alias_hit) score += SCORE_ALIAS_BONUS;
 

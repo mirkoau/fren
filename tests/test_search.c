@@ -385,6 +385,38 @@ static int test_substring_word_boundary_bonus(void)
     return fails;
 }
 
+static int test_app_type_breaks_tie_over_file(void)
+{
+    int fails = 0;
+    printf("  test_app_type_breaks_tie_over_file...\n");
+
+    /* Smaller-findings Issue 4: when an app and a file share a name (and thus
+       the same raw score), the user almost always wants the app. A small
+       additive type nudge on base_score must break the tie toward the app. */
+    IndexEntry entries[2];
+    memset(entries, 0, sizeof(entries));
+    wcscpy(entries[0].name, L"Spotify");
+    wcscpy(entries[0].path, L"C:\\files\\Spotify.txt");   /* depth 2 -> penalty 0 */
+    entries[0].type = INDEX_TYPE_FILE;
+    wcscpy(entries[1].name, L"Spotify");
+    wcscpy(entries[1].path, L"C:\\apps\\Spotify.exe");     /* depth 2 -> penalty 0 */
+    entries[1].type = INDEX_TYPE_APP;
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"spotify", entries, 2, NULL, NULL, NULL, results);
+    ASSERT(count == 2, "both identically-named entries match");
+    ASSERT(results[0].index == 1, "app must rank before identically-named file");
+
+    int app_score = -1, file_score = -1;
+    for (int i = 0; i < count; i++) {
+        if (results[i].index == 1) app_score = results[i].base_score;
+        else                       file_score = results[i].base_score;
+    }
+    ASSERT(app_score > file_score, "app base_score gets the type nudge over the file");
+
+    return fails;
+}
+
 static int test_path_depth_penalty_curve(void)
 {
     int fails = 0;
@@ -957,6 +989,7 @@ int test_search_run(void)
     fails += test_initials_single_char_no_bonus();
     fails += test_allcaps_acronym_boundaries();
     fails += test_substring_word_boundary_bonus();
+    fails += test_app_type_breaks_tie_over_file();
     fails += test_path_depth_penalty_curve();
     fails += test_path_depth_tiebreak_ordering();
     fails += test_path_depth_preserves_tier_gap();
