@@ -12,8 +12,10 @@
 
 static FrenConfig *s_cfg = NULL;
 static AliasData  *s_aliases = NULL;
+static BlockList  *s_blocklist = NULL;
 static HWND        s_hPageGeneral = NULL;
 static HWND        s_hPageAliases = NULL;
+static HWND        s_hPageBlocked = NULL;
 
 /* ---- General page (existing logic, lifted from old settings.c) ---- */
 
@@ -273,12 +275,66 @@ static INT_PTR CALLBACK aliases_dlg_proc(HWND hDlg, UINT msg,
     return FALSE;
 }
 
+/* ---- Blocked page ---- */
+
+static void blocked_repopulate_list(HWND hDlg)
+{
+    HWND hList = GetDlgItem(hDlg, IDC_LST_BLOCKED);
+    int prev_sel = (int)SendMessageW(hList, LB_GETCURSEL, 0, 0);
+    SendMessageW(hList, LB_RESETCONTENT, 0, 0);
+    if (s_blocklist == NULL) return;
+    for (int i = 0; i < s_blocklist->count; i++) {
+        const BlockEntry *e = &s_blocklist->entries[i];
+        const wchar_t *label = e->name[0] ? e->name : e->path;
+        int li = (int)SendMessageW(hList, LB_ADDSTRING, 0, (LPARAM)label);
+        SendMessageW(hList, LB_SETITEMDATA, (WPARAM)li, (LPARAM)i);
+    }
+    if (prev_sel != LB_ERR && prev_sel < s_blocklist->count)
+        SendMessageW(hList, LB_SETCURSEL, (WPARAM)prev_sel, 0);
+}
+
+static void blocked_remove_selected(HWND hDlg)
+{
+    if (s_blocklist == NULL) return;
+    HWND hList = GetDlgItem(hDlg, IDC_LST_BLOCKED);
+    int sel = (int)SendMessageW(hList, LB_GETCURSEL, 0, 0);
+    if (sel == LB_ERR) return;
+    int idx = (int)SendMessageW(hList, LB_GETITEMDATA, (WPARAM)sel, 0);
+    if (blocklist_remove_at(s_blocklist, idx))
+        blocked_repopulate_list(hDlg);
+}
+
+static INT_PTR CALLBACK blocked_dlg_proc(HWND hDlg, UINT msg,
+                                         WPARAM wParam, LPARAM lParam)
+{
+    (void)lParam;
+    switch (msg) {
+    case WM_INITDIALOG:
+        blocked_repopulate_list(hDlg);
+        return TRUE;
+    /* The list box has LBS_WANTKEYBOARDINPUT, so it forwards key presses here.
+     * Delete unblocks the highlighted entry; everything else keeps the default
+     * list-box behavior (arrows, etc.). A dialog proc returns its value via
+     * DWLP_MSGRESULT: -2 = handled (no default action), -1 = default action. */
+    case WM_VKEYTOITEM:
+        if (LOWORD(wParam) == VK_DELETE) {
+            blocked_remove_selected(hDlg);
+            SetWindowLongPtrW(hDlg, DWLP_MSGRESULT, -2);
+            return TRUE;
+        }
+        SetWindowLongPtrW(hDlg, DWLP_MSGRESULT, -1);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 /* ---- Host (tab) dialog ---- */
 
 static void host_show_tab(HWND hDlg, int idx)
 {
     ShowWindow(s_hPageGeneral, idx == 0 ? SW_SHOW : SW_HIDE);
     ShowWindow(s_hPageAliases, idx == 1 ? SW_SHOW : SW_HIDE);
+    ShowWindow(s_hPageBlocked, idx == 2 ? SW_SHOW : SW_HIDE);
     (void)hDlg;
 }
 
@@ -291,12 +347,15 @@ static INT_PTR CALLBACK host_dlg_proc(HWND hDlg, UINT msg,
         TCITEMW ti = { .mask = TCIF_TEXT };
         ti.pszText = L"General"; SendMessageW(hTab, TCM_INSERTITEMW, 0, (LPARAM)&ti);
         ti.pszText = L"Aliases"; SendMessageW(hTab, TCM_INSERTITEMW, 1, (LPARAM)&ti);
+        ti.pszText = L"Blocked"; SendMessageW(hTab, TCM_INSERTITEMW, 2, (LPARAM)&ti);
 
         HINSTANCE hInst = (HINSTANCE)GetWindowLongPtrW(hDlg, GWLP_HINSTANCE);
         s_hPageGeneral = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_SETTINGS_GENERAL),
                                        hDlg, general_dlg_proc);
         s_hPageAliases = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_SETTINGS_ALIASES),
                                        hDlg, aliases_dlg_proc);
+        s_hPageBlocked = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_SETTINGS_BLOCKED),
+                                       hDlg, blocked_dlg_proc);
 
         /* Position child pages inside the tab control's display rect. */
         RECT rc; GetClientRect(hTab, &rc);
@@ -305,6 +364,8 @@ static INT_PTR CALLBACK host_dlg_proc(HWND hDlg, UINT msg,
         SetWindowPos(s_hPageGeneral, NULL, rc.left, rc.top,
                      rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER);
         SetWindowPos(s_hPageAliases, NULL, rc.left, rc.top,
+                     rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER);
+        SetWindowPos(s_hPageBlocked, NULL, rc.left, rc.top,
                      rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER);
 
         host_show_tab(hDlg, 0);
@@ -323,22 +384,24 @@ static INT_PTR CALLBACK host_dlg_proc(HWND hDlg, UINT msg,
             if (s_hPageGeneral) general_read(s_hPageGeneral);
             config_save(s_cfg);
             if (s_aliases) aliases_save(s_aliases);  /* harmless if no edits */
+            if (s_blocklist) blocklist_save(s_blocklist);
             EndDialog(hDlg, 0);
             return TRUE;
         }
         break;
     case WM_DESTROY:
-        s_hPageGeneral = s_hPageAliases = NULL;
+        s_hPageGeneral = s_hPageAliases = s_hPageBlocked = NULL;
         return TRUE;
     }
     return FALSE;
 }
 
 void settings_show(HWND parent, HINSTANCE hInstance,
-                   FrenConfig *cfg, AliasData *aliases)
+                   FrenConfig *cfg, AliasData *aliases, BlockList *blocklist)
 {
     s_cfg = cfg;
     s_aliases = aliases;
+    s_blocklist = blocklist;
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_TAB_CLASSES };
     InitCommonControlsEx(&icc);
     DialogBoxW(hInstance, MAKEINTRESOURCEW(IDD_SETTINGS), parent, host_dlg_proc);

@@ -9,6 +9,7 @@
 #include "query_memory.h"
 
 typedef struct AliasData AliasData;
+typedef struct BlockList BlockList;
 
 #define WINDOW_WIDTH        600
 #define WINDOW_HEIGHT_BASE   70
@@ -52,6 +53,7 @@ typedef struct {
     UsageData   *usage;
     QueryMemory *query_memory;
     const AliasData *aliases;
+    BlockList   *blocklist;
 
     HFONT      hFontName;
     HFONT      hFontNameBold;

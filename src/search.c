@@ -2,6 +2,7 @@
 #include "usage.h"
 #include "query_memory.h"
 #include "aliases.h"
+#include "blocklist.h"
 #include <wchar.h>
 #include <wctype.h>
 #include <string.h>
@@ -381,6 +382,7 @@ int search_query(const wchar_t *query,
                  const UsageData *usage,
                  const QueryMemory *query_memory,
                  const AliasData *aliases,
+                 const BlockList *blocklist,
                  SearchResult *results)
 {
     /* These large working buffers are `static`: search runs single-threaded on
@@ -406,6 +408,10 @@ int search_query(const wchar_t *query,
     }
 
     for (i = 0; i < entry_count && match_count < 4096; i++) {
+        /* User-hidden entries never score into results. */
+        if (blocklist != NULL && blocklist_contains(blocklist, entries[i].path))
+            continue;
+
         int raw_score = search_score_full(query, &entries[i]);
         bool alias_hit = (active_alias != NULL &&
                           alias_matches_entry(active_alias, &entries[i]));
@@ -473,7 +479,10 @@ int search_query(const wchar_t *query,
                 g_pin_strength[found] = pins[p].strength;
                 continue;
             }
-            /* Not scored — resurrect if the path is in the index. */
+            /* Not scored — resurrect if the path is in the index, unless the
+             * user has blocked it (a stale pin must not bring it back). */
+            if (blocklist != NULL && blocklist_contains(blocklist, pins[p].path))
+                continue;
             for (int j = 0; j < entry_count; j++) {
                 if (_wcsicmp(entries[j].path, pins[p].path) == 0) {
                     if (match_count < 4096) {

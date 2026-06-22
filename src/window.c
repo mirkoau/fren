@@ -8,6 +8,7 @@
 #include "window.h"
 #include "resource.h"
 #include "calc.h"
+#include "blocklist.h"
 
 #include <objbase.h>
 #include <dwmapi.h>
@@ -281,6 +282,7 @@ static void update_results(LauncherWindow *win)
                                          win->usage,
                                          win->query_memory,
                                          win->aliases,
+                                         win->blocklist,
                                          win->results);
 
         /* Compute autocomplete preview from top result. Gate on base_score
@@ -453,6 +455,35 @@ static void execute_selected(LauncherWindow *win)
      * — that branch already returned above when entry_idx == -1. */
     if (win->query_memory && win->query[0] != L'\0')
         query_memory_record(win->query_memory, win->query, path_copy);
+}
+
+/* Shift+Del on a highlighted result: hide that entry. Built-in/calc sentinels
+ * (negative index) have no path and are skipped. The block filters at search
+ * time, so re-running update_results drops the row immediately. */
+static void block_selected(LauncherWindow *win)
+{
+    if (!win->blocklist || win->result_count == 0) return;
+
+    int entry_idx = win->results[win->selected].index;
+    if (entry_idx < 0) return;   /* SETTINGS_SENTINEL / CALC_SENTINEL */
+
+    const Index *idx = indexer_lock_read(win->indexer);
+    if (entry_idx >= idx->count) {
+        indexer_unlock_read(win->indexer);
+        return;
+    }
+    wchar_t path_copy[MAX_PATH];
+    wchar_t name_copy[260];
+    wcsncpy(path_copy, idx->entries[entry_idx].path, MAX_PATH);
+    path_copy[MAX_PATH - 1] = L'\0';
+    wcsncpy(name_copy, idx->entries[entry_idx].name, 260);
+    name_copy[259] = L'\0';
+    indexer_unlock_read(win->indexer);
+
+    if (blocklist_add(win->blocklist, path_copy, name_copy)) {
+        blocklist_save(win->blocklist);
+        update_results(win);   /* re-filters; resets selection; reflows dropdown */
+    }
 }
 
 /* -----------------------------------------------------------------------
@@ -1025,6 +1056,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         case VK_RETURN:
             execute_selected(win);
             window_hide(win);
+            return 0;
+        case VK_DELETE:
+            /* Shift+Del hides the highlighted result (adds it to the blocklist). */
+            if (GetKeyState(VK_SHIFT) & 0x8000)
+                block_selected(win);
             return 0;
         case VK_TAB:
             if (win->has_preview && win->preview_len > 0) {

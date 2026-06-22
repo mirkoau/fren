@@ -23,6 +23,7 @@ static ULONG_PTR g_gdip_token = 0;
 #include "settings.h"
 #include "fullscreen.h"
 #include "aliases.h"
+#include "blocklist.h"
 #include <shlobj.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@ static UsageData g_usage = {0};
 static QueryMemory g_query_memory = {0};
 static FrenConfig g_config = {0};
 static AliasData g_aliases = {0};
+static BlockList g_blocklist = {0};
 
 static void set_startup_registry(bool enable)
 {
@@ -96,7 +98,8 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             wchar_t old_dirs[MAX_INDEXED_DIRS][MAX_PATH];
             memcpy(old_dirs, g_config.indexed_directories, sizeof(old_dirs));
 
-            settings_show(hwnd, g_launcher.hInstance, &g_config, &g_aliases);
+            settings_show(hwnd, g_launcher.hInstance, &g_config, &g_aliases,
+                          &g_blocklist);
 
             if (g_config.open_on_startup != old_startup)
                 set_startup_registry(g_config.open_on_startup);
@@ -162,6 +165,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     query_memory_init(&g_query_memory);
     query_memory_load(&g_query_memory);
 
+    blocklist_init(&g_blocklist);
+    blocklist_load(&g_blocklist);
+
     aliases_init(&g_aliases);
     {
         /* Load embedded defaults JSON resource. */
@@ -203,6 +209,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     g_launcher.usage = &g_usage;
     g_launcher.query_memory = &g_query_memory;
     g_launcher.aliases = &g_aliases;
+    g_launcher.blocklist = &g_blocklist;
 
     // Create hidden message window for tray and hotkey
     WNDCLASSEXW mc = {

@@ -37,6 +37,9 @@ typedef struct UsageData UsageData;
 typedef struct QueryMemory QueryMemory;
 typedef struct AliasData   AliasData;
 
+/* Forward declare blocklist (defined in blocklist.h) */
+typedef struct BlockList   BlockList;
+
 /* Damerau-Levenshtein edit distance (case-insensitive), capped at max_dist */
 int edit_distance(const wchar_t *a, int alen, const wchar_t *b, int blen, int max_dist);
 
@@ -47,12 +50,14 @@ int search_score(const wchar_t *query, const wchar_t *name);
 int search_score_full(const wchar_t *query, const IndexEntry *entry);
 
 /* Search with usage boost and optional query-conditioned pin memory.
- * `usage`, `query_memory`, and `aliases` may be NULL. */
+ * `usage`, `query_memory`, `aliases`, and `blocklist` may be NULL. Entries whose
+ * path is in `blocklist` are skipped entirely (never scored, never pinned). */
 int search_query(const wchar_t *query,
                  const IndexEntry *entries, int entry_count,
                  const UsageData *usage,
                  const QueryMemory *query_memory,
                  const AliasData *aliases,
+                 const BlockList *blocklist,
                  SearchResult *results);
 
 /* Depth penalty applied inside search_query before the usage multiplier.

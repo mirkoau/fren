@@ -24,6 +24,7 @@ add_executable(fren WIN32
     src/query_memory.c
     src/lnk_parse.c
     src/aliases.c
+    src/blocklist.c
     src/calc.c
     vendor/cJSON.c
     res/fren.rc
@@ -53,6 +54,7 @@ add_executable(fren_tests
     tests/test_query_memory.c
     tests/test_lnk_parse.c
     tests/test_aliases.c
+    tests/test_blocklist.c
     tests/test_calc.c
     src/search.c
     src/config.c
@@ -67,6 +69,7 @@ add_executable(fren_tests
     src/query_memory.c
     src/lnk_parse.c
     src/aliases.c
+    src/blocklist.c
     src/calc.c
     vendor/cJSON.c
 )
