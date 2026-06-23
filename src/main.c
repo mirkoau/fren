@@ -97,6 +97,8 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             int old_dir_count = g_config.indexed_dir_count;
             wchar_t old_dirs[MAX_INDEXED_DIRS][MAX_PATH];
             memcpy(old_dirs, g_config.indexed_directories, sizeof(old_dirs));
+            ColorThemeId old_color = g_config.color_theme;
+            ShapeThemeId old_shape = g_config.shape_theme;
 
             settings_show(hwnd, g_launcher.hInstance, &g_config, &g_aliases,
                           &g_blocklist);
@@ -115,6 +117,11 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
                 g_config.index_steam != old_steam ||
                 g_config.index_program_files != old_pf)
                 indexer_reindex(&g_indexer);
+
+            if (g_config.color_theme != old_color ||
+                g_config.shape_theme != old_shape)
+                window_set_theme(&g_launcher, g_config.color_theme,
+                                 g_config.shape_theme);
             return 0;
         }
         case IDM_REINDEX:
@@ -210,6 +217,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     g_launcher.query_memory = &g_query_memory;
     g_launcher.aliases = &g_aliases;
     g_launcher.blocklist = &g_blocklist;
+    window_set_theme(&g_launcher, g_config.color_theme, g_config.shape_theme);
 
     // Create hidden message window for tray and hotkey
     WNDCLASSEXW mc = {
