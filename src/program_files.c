@@ -156,6 +156,9 @@ static void pf_scan_cb(const wchar_t *full_path, void *user)
     wcsncpy(e->company, company, 127);       e->company[127] = L'\0';
     wcsncpy(e->description, desc, 255);      e->description[255] = L'\0';
     e->type = INDEX_TYPE_APP;
+    /* The catch-all walk indexes exes with no launchability declaration, so its
+     * entries are speculative — search demotes uncorroborated ones. */
+    e->source = ENTRY_SOURCE_SPECULATIVE;
     e->icon = icon;
     ctx->idx->count++;
 }

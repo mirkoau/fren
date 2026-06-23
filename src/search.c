@@ -25,6 +25,10 @@
 #define SCORE_ALIAS_BONUS       500
 #define SCORE_TYPE_APP_BONUS      5
 
+/* Confidence multiplier for an uncorroborated speculative (Program Files
+ * catch-all) entry. */
+#define CONFIDENCE_SPECULATIVE  0.3
+
 static const IndexEntry *g_sort_entries;
 
 static int is_word_boundary(const wchar_t *str, int pos)
@@ -422,6 +426,21 @@ int search_query(const wchar_t *query,
         if (raw_score < SCORE_MIN_THRESHOLD && !alias_hit) continue;
         if (match_count >= 4096) break;
 
+        /* Source-provenance confidence. The Program Files catch-all indexes exes
+         * that never declared themselves launchable, so an uncorroborated
+         * speculative entry is second-class. Corroboration = a prior launch or an
+         * alias hit (query-memory pins corroborate separately via the pin-step
+         * resurrection path below). An uncorroborated speculative entry is hidden
+         * unless the query is an intentional (word-boundary+) match, and demoted
+         * by CONFIDENCE_SPECULATIVE when it does appear. Trust and recency are
+         * orthogonal: this is independent of the frecency boost. */
+        bool speculative  = (entries[i].source == ENTRY_SOURCE_SPECULATIVE);
+        bool corroborated = alias_hit ||
+                            (usage != NULL && usage_get_count(usage, entries[i].path) > 0);
+        if (speculative && !corroborated && raw_score < SCORE_WORD_BOUNDARY)
+            continue;   /* visibility gate */
+        double confidence = (speculative && !corroborated) ? CONFIDENCE_SPECULATIVE : 1.0;
+
         int score = raw_score - path_depth_penalty(entries[i].path);
 
         /* For an ambiguous query the user almost always wants the app, so give
@@ -446,9 +465,9 @@ int search_query(const wchar_t *query,
         if (usage != NULL) {
             double boost = usage_get_boost(usage, entries[i].path);
             if (high_intent && boost < 1.0) boost = 1.0;
-            all[match_count].score = (int)(score * boost);
+            all[match_count].score = (int)(score * boost * confidence);
         } else {
-            all[match_count].score = score;
+            all[match_count].score = (int)(score * confidence);
         }
         g_pin_strength[match_count] = 0.0;
         match_count++;

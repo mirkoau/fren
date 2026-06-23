@@ -997,6 +997,148 @@ static int test_alias_with_no_key_match_is_zero_overhead(void)
     return fails;
 }
 
+/* ---- Source-provenance confidence (2026-06-23 design) -------------------- */
+
+/* Build an entry with explicit provenance. */
+static IndexEntry make_src_entry(const wchar_t *name, const wchar_t *path,
+                                 EntrySource source)
+{
+    IndexEntry e;
+    memset(&e, 0, sizeof(e));
+    wcscpy(e.name, name);
+    wcscpy(e.path, path);
+    e.type = INDEX_TYPE_APP;
+    e.source = source;
+    return e;
+}
+
+static int test_provenance_gate_hides_uncorroborated_speculative(void)
+{
+    int fails = 0;
+    printf("  test_provenance_gate_hides_uncorroborated_speculative...\n");
+
+    /* Both names subsequence-match "wgt" at ~106 (< SCORE_WORD_BOUNDARY) without
+     * being a prefix/substring/word-boundary hit. The trusted entry must still
+     * appear; the uncorroborated speculative one is gated out. */
+    IndexEntry entries[2];
+    entries[0] = make_src_entry(L"Widget Configurator", L"C:\\a\\widget.exe",
+                                ENTRY_SOURCE_TRUSTED);
+    entries[1] = make_src_entry(L"Wodget Calibrator",  L"C:\\b\\wodget.exe",
+                                ENTRY_SOURCE_SPECULATIVE);
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"wgt", entries, 2, NULL, NULL, NULL, NULL, results);
+
+    ASSERT(count == 1, "only the trusted subsequence match survives the gate");
+    if (count >= 1)
+        ASSERT(results[0].index == 0, "the surviving entry is the trusted one");
+    return fails;
+}
+
+static int test_provenance_launch_corroboration_ungates(void)
+{
+    int fails = 0;
+    printf("  test_provenance_launch_corroboration_ungates...\n");
+
+    IndexEntry e = make_src_entry(L"Widget Configurator", L"C:\\a\\widget.exe",
+                                  ENTRY_SOURCE_SPECULATIVE);
+
+    SearchResult r1[MAX_RESULTS];
+    int cold = search_query(L"wgt", &e, 1, NULL, NULL, NULL, NULL, r1);
+    ASSERT(cold == 0, "uncorroborated speculative subsequence is gated");
+
+    UsageData *ud = make_usage_with_warm(e.path);
+    ASSERT(ud != NULL, "alloc UsageData");
+    if (!ud) return fails;
+
+    SearchResult r2[MAX_RESULTS];
+    int warm = search_query(L"wgt", &e, 1, ud, NULL, NULL, NULL, r2);
+    ASSERT(warm == 1, "one prior launch corroborates and ungates the entry");
+
+    free(ud);
+    return fails;
+}
+
+static int test_provenance_alias_corroboration_ungates(void)
+{
+    int fails = 0;
+    printf("  test_provenance_alias_corroboration_ungates...\n");
+
+    IndexEntry e = make_src_entry(L"Widget Configurator", L"C:\\a\\widget.exe",
+                                  ENTRY_SOURCE_SPECULATIVE);
+
+    AliasData ad;
+    aliases_init(&ad);
+    parse_defaults_json(&ad, "[ { \"key\": \"wgt\", \"target\": \"Widget\" } ]");
+
+    SearchResult r1[MAX_RESULTS], r2[MAX_RESULTS];
+    int no_alias   = search_query(L"wgt", &e, 1, NULL, NULL, NULL, NULL, r1);
+    int with_alias = search_query(L"wgt", &e, 1, NULL, NULL, &ad,  NULL, r2);
+
+    ASSERT(no_alias == 0,   "without alias the speculative entry is gated");
+    ASSERT(with_alias == 1, "an alias hit corroborates and ungates the entry");
+    return fails;
+}
+
+static int test_provenance_pin_corroboration_resurrects(void)
+{
+    int fails = 0;
+    printf("  test_provenance_pin_corroboration_resurrects...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_qm_file(backup, MAX_PATH);
+
+    IndexEntry e = make_src_entry(L"Widget Configurator", L"C:\\a\\widget.exe",
+                                  ENTRY_SOURCE_SPECULATIVE);
+
+    SearchResult r1[MAX_RESULTS];
+    int no_pin = search_query(L"wgt", &e, 1, NULL, NULL, NULL, NULL, r1);
+    ASSERT(no_pin == 0, "without a pin the speculative entry is gated");
+
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    ASSERT(qm != NULL, "alloc QueryMemory");
+    if (!qm) { restore_qm_file(backup); return fails; }
+    query_memory_init(qm);
+    query_memory_record_at(qm, L"wgt", e.path, (ULONGLONG)1700000000ULL);
+
+    SearchResult r2[MAX_RESULTS];
+    int with_pin = search_query(L"wgt", &e, 1, NULL, qm, NULL, NULL, r2);
+    ASSERT(with_pin == 1, "a matching pin resurrects the gated speculative entry");
+    if (with_pin >= 1)
+        ASSERT(r2[0].index == 0, "the resurrected entry is placed on top");
+
+    free(qm);
+    restore_qm_file(backup);
+    return fails;
+}
+
+static int test_provenance_speculative_demoted_below_trusted(void)
+{
+    int fails = 0;
+    printf("  test_provenance_speculative_demoted_below_trusted...\n");
+
+    /* Both match "wizard" at the exact-prefix tier (>= SCORE_WORD_BOUNDARY) so
+     * neither is gated. Same-length names => identical base score; without the
+     * confidence multiplier the alphabetically-first speculative entry would win
+     * the tie. The 0.3x demotion must put the trusted entry on top. */
+    IndexEntry entries[2];
+    entries[0] = make_src_entry(L"Wizard Bravo", L"C:\\a\\bravo.exe",
+                                ENTRY_SOURCE_TRUSTED);
+    entries[1] = make_src_entry(L"Wizard Alpha", L"C:\\b\\alpha.exe",
+                                ENTRY_SOURCE_SPECULATIVE);
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"wizard", entries, 2, NULL, NULL, NULL, NULL, results);
+
+    ASSERT(count == 2, "both prefix matches clear the visibility gate");
+    if (count == 2) {
+        ASSERT(results[0].index == 0, "trusted entry outranks the demoted speculative one");
+        ASSERT(results[1].index == 1, "speculative entry still appears, just lower");
+        ASSERT(results[0].score > results[1].score, "trusted score beats demoted score");
+    }
+    return fails;
+}
+
 int test_search_run(void)
 {
     int fails = 0;
@@ -1041,6 +1183,11 @@ int test_search_run(void)
     fails += test_alias_bonus_adds_500();
     fails += test_alias_bonus_does_not_apply_when_target_absent();
     fails += test_alias_with_no_key_match_is_zero_overhead();
+    fails += test_provenance_gate_hides_uncorroborated_speculative();
+    fails += test_provenance_launch_corroboration_ungates();
+    fails += test_provenance_alias_corroboration_ungates();
+    fails += test_provenance_pin_corroboration_resurrects();
+    fails += test_provenance_speculative_demoted_below_trusted();
 
     printf("[search] %d failures\n\n", fails);
     return fails;

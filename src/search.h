@@ -15,12 +15,23 @@
  * ladder is private to search.c. */
 #define SCORE_WORD_BOUNDARY 800
 
+/* Provenance of an index entry. The four "declared launchable" scanners
+ * (Start Menu, Steam, UWP, Uninstall registry) and user-configured indexed
+ * dirs are TRUSTED; only the Program Files catch-all walk is SPECULATIVE.
+ * TRUSTED == 0 so every zero-initialized construction site is trusted by
+ * default and only program_files.c must opt into SPECULATIVE. */
+typedef enum {
+    ENTRY_SOURCE_TRUSTED     = 0,
+    ENTRY_SOURCE_SPECULATIVE = 1,
+} EntrySource;
+
 typedef struct IndexEntry {
     wchar_t name[260];
     wchar_t path[MAX_PATH];
     wchar_t company[128];
     wchar_t description[256];
     int type;
+    EntrySource source;
     HICON icon;
 } IndexEntry;
 
