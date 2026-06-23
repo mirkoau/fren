@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <stdbool.h>
+#include "theme.h"
 
 #define MAX_INDEXED_DIRS 64
 #define FREQ_COUNT 6
@@ -25,6 +26,8 @@ typedef struct {
     IndexFrequency index_frequency;
     wchar_t indexed_directories[MAX_INDEXED_DIRS][MAX_PATH];
     int indexed_dir_count;
+    ColorThemeId color_theme;
+    ShapeThemeId shape_theme;
 } FrenConfig;
 
 bool config_get_path(wchar_t *buf, int buf_len);

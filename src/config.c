@@ -27,6 +27,8 @@ void config_defaults(FrenConfig *cfg)
     cfg->index_frequency = FREQ_ON_STARTUP;
     cfg->indexed_dir_count = 0;
     memset(cfg->indexed_directories, 0, sizeof(cfg->indexed_directories));
+    cfg->color_theme = COLOR_THEME_GLASS;
+    cfg->shape_theme = SHAPE_THEME_DEFAULT;
 }
 
 bool config_get_path(wchar_t *buf, int buf_len)
@@ -85,6 +87,10 @@ bool config_save(const FrenConfig *cfg)
     cJSON_AddBoolToObject(root, "index_program_files", cfg->index_program_files);
     cJSON_AddStringToObject(root, "index_frequency",
                             config_frequency_key(cfg->index_frequency));
+    cJSON_AddStringToObject(root, "color_theme",
+                            theme_color_key(cfg->color_theme));
+    cJSON_AddStringToObject(root, "shape_theme",
+                            theme_shape_key(cfg->shape_theme));
 
     cJSON *dirs = cJSON_AddArrayToObject(root, "indexed_directories");
     for (int i = 0; i < cfg->indexed_dir_count; i++) {
@@ -150,6 +156,14 @@ bool config_load(FrenConfig *cfg)
     item = cJSON_GetObjectItem(root, "index_frequency");
     if (cJSON_IsString(item))
         cfg->index_frequency = config_frequency_from_key(item->valuestring);
+
+    item = cJSON_GetObjectItem(root, "color_theme");
+    if (cJSON_IsString(item))
+        cfg->color_theme = theme_color_from_key(item->valuestring);
+
+    item = cJSON_GetObjectItem(root, "shape_theme");
+    if (cJSON_IsString(item))
+        cfg->shape_theme = theme_shape_from_key(item->valuestring);
 
     cJSON *dirs = cJSON_GetObjectItem(root, "indexed_directories");
     if (cJSON_IsArray(dirs)) {

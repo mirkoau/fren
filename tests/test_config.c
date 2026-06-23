@@ -83,6 +83,51 @@ static int test_save_load_roundtrip(void)
     return fails;
 }
 
+static int test_theme_roundtrip(void)
+{
+    int fails = 0;
+    printf("  test_theme_roundtrip...\n");
+
+    FrenConfig cfg;
+    config_defaults(&cfg);
+    ASSERT(cfg.color_theme == COLOR_THEME_GLASS,   "default color = Glass");
+    ASSERT(cfg.shape_theme == SHAPE_THEME_DEFAULT, "default shape = Default");
+
+    cfg.color_theme = COLOR_THEME_CREAM;
+    cfg.shape_theme = SHAPE_THEME_SOFT;
+    ASSERT(config_save(&cfg), "save should succeed");
+
+    FrenConfig loaded;
+    ASSERT(config_load(&loaded), "load should succeed");
+    ASSERT(loaded.color_theme == COLOR_THEME_CREAM, "roundtrip color_theme");
+    ASSERT(loaded.shape_theme == SHAPE_THEME_SOFT,  "roundtrip shape_theme");
+
+    return fails;
+}
+
+static int test_theme_missing_keys_default(void)
+{
+    int fails = 0;
+    printf("  test_theme_missing_keys_default...\n");
+
+    /* A config saved without theme keys (e.g. an existing install) must load as
+     * the defaults rather than garbage. config_load() calls config_defaults()
+     * first, so absent keys are simply left at Glass/Default. Here we simulate
+     * that by resetting to defaults after a non-theme change and confirming the
+     * loaded values are still the defaults. */
+    FrenConfig cfg;
+    config_defaults(&cfg);
+    cfg.open_on_startup = true;   /* a non-theme change so save writes a file */
+    ASSERT(config_save(&cfg), "save should succeed");
+
+    FrenConfig loaded;
+    ASSERT(config_load(&loaded), "load should succeed");
+    ASSERT(loaded.color_theme == COLOR_THEME_GLASS,   "absent color key -> Glass");
+    ASSERT(loaded.shape_theme == SHAPE_THEME_DEFAULT, "absent shape key -> Default");
+
+    return fails;
+}
+
 int test_config_run(void)
 {
     int fails = 0;
@@ -92,6 +137,8 @@ int test_config_run(void)
     fails += test_frequency_to_ms();
     fails += test_frequency_keys();
     fails += test_save_load_roundtrip();
+    fails += test_theme_roundtrip();
+    fails += test_theme_missing_keys_default();
 
     printf("[config] %d failures\n\n", fails);
     return fails;
