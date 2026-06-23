@@ -1,6 +1,7 @@
 #include "settings.h"
 #include "resource.h"
 #include "aliases.h"
+#include "theme.h"
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <objbase.h>
@@ -16,6 +17,7 @@ static BlockList  *s_blocklist = NULL;
 static HWND        s_hPageGeneral = NULL;
 static HWND        s_hPageAliases = NULL;
 static HWND        s_hPageBlocked = NULL;
+static HWND        s_hPageTheme   = NULL;
 
 /* ---- General page (existing logic, lifted from old settings.c) ---- */
 
@@ -328,6 +330,46 @@ static INT_PTR CALLBACK blocked_dlg_proc(HWND hDlg, UINT msg,
     return FALSE;
 }
 
+/* ---- Theme page ---- */
+
+static void theme_populate(HWND hDlg)
+{
+    HWND hColor = GetDlgItem(hDlg, IDC_CMB_COLOR_THEME);
+    for (int i = 0; i < COLOR_THEME_COUNT; i++)
+        SendMessageW(hColor, CB_ADDSTRING, 0,
+                     (LPARAM)theme_color_label((ColorThemeId)i));
+    SendMessageW(hColor, CB_SETCURSEL, (WPARAM)s_cfg->color_theme, 0);
+
+    HWND hShape = GetDlgItem(hDlg, IDC_CMB_SHAPE_THEME);
+    for (int i = 0; i < SHAPE_THEME_COUNT; i++)
+        SendMessageW(hShape, CB_ADDSTRING, 0,
+                     (LPARAM)theme_shape_label((ShapeThemeId)i));
+    SendMessageW(hShape, CB_SETCURSEL, (WPARAM)s_cfg->shape_theme, 0);
+}
+
+static void theme_read(HWND hDlg)
+{
+    int c = (int)SendMessageW(GetDlgItem(hDlg, IDC_CMB_COLOR_THEME),
+                              CB_GETCURSEL, 0, 0);
+    if (c >= 0 && c < COLOR_THEME_COUNT) s_cfg->color_theme = (ColorThemeId)c;
+
+    int s = (int)SendMessageW(GetDlgItem(hDlg, IDC_CMB_SHAPE_THEME),
+                              CB_GETCURSEL, 0, 0);
+    if (s >= 0 && s < SHAPE_THEME_COUNT) s_cfg->shape_theme = (ShapeThemeId)s;
+}
+
+static INT_PTR CALLBACK theme_dlg_proc(HWND hDlg, UINT msg,
+                                       WPARAM wParam, LPARAM lParam)
+{
+    (void)wParam; (void)lParam;
+    switch (msg) {
+    case WM_INITDIALOG:
+        theme_populate(hDlg);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 /* ---- Host (tab) dialog ---- */
 
 static void host_show_tab(HWND hDlg, int idx)
@@ -335,6 +377,7 @@ static void host_show_tab(HWND hDlg, int idx)
     ShowWindow(s_hPageGeneral, idx == 0 ? SW_SHOW : SW_HIDE);
     ShowWindow(s_hPageAliases, idx == 1 ? SW_SHOW : SW_HIDE);
     ShowWindow(s_hPageBlocked, idx == 2 ? SW_SHOW : SW_HIDE);
+    ShowWindow(s_hPageTheme,   idx == 3 ? SW_SHOW : SW_HIDE);
     (void)hDlg;
 }
 
@@ -348,6 +391,7 @@ static INT_PTR CALLBACK host_dlg_proc(HWND hDlg, UINT msg,
         ti.pszText = L"General"; SendMessageW(hTab, TCM_INSERTITEMW, 0, (LPARAM)&ti);
         ti.pszText = L"Aliases"; SendMessageW(hTab, TCM_INSERTITEMW, 1, (LPARAM)&ti);
         ti.pszText = L"Blocked"; SendMessageW(hTab, TCM_INSERTITEMW, 2, (LPARAM)&ti);
+        ti.pszText = L"Theme";   SendMessageW(hTab, TCM_INSERTITEMW, 3, (LPARAM)&ti);
 
         HINSTANCE hInst = (HINSTANCE)GetWindowLongPtrW(hDlg, GWLP_HINSTANCE);
         s_hPageGeneral = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_SETTINGS_GENERAL),
@@ -356,6 +400,8 @@ static INT_PTR CALLBACK host_dlg_proc(HWND hDlg, UINT msg,
                                        hDlg, aliases_dlg_proc);
         s_hPageBlocked = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_SETTINGS_BLOCKED),
                                        hDlg, blocked_dlg_proc);
+        s_hPageTheme   = CreateDialogW(hInst, MAKEINTRESOURCEW(IDD_SETTINGS_THEME),
+                                       hDlg, theme_dlg_proc);
 
         /* Position child pages inside the tab control's display rect. */
         RECT rc; GetClientRect(hTab, &rc);
@@ -366,6 +412,8 @@ static INT_PTR CALLBACK host_dlg_proc(HWND hDlg, UINT msg,
         SetWindowPos(s_hPageAliases, NULL, rc.left, rc.top,
                      rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER);
         SetWindowPos(s_hPageBlocked, NULL, rc.left, rc.top,
+                     rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER);
+        SetWindowPos(s_hPageTheme, NULL, rc.left, rc.top,
                      rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER);
 
         host_show_tab(hDlg, 0);
@@ -382,6 +430,7 @@ static INT_PTR CALLBACK host_dlg_proc(HWND hDlg, UINT msg,
     case WM_COMMAND:
         if (LOWORD(wParam) == IDCANCEL) {
             if (s_hPageGeneral) general_read(s_hPageGeneral);
+            if (s_hPageTheme) theme_read(s_hPageTheme);
             config_save(s_cfg);
             if (s_aliases) aliases_save(s_aliases);  /* harmless if no edits */
             if (s_blocklist) blocklist_save(s_blocklist);
@@ -390,7 +439,7 @@ static INT_PTR CALLBACK host_dlg_proc(HWND hDlg, UINT msg,
         }
         break;
     case WM_DESTROY:
-        s_hPageGeneral = s_hPageAliases = s_hPageBlocked = NULL;
+        s_hPageGeneral = s_hPageAliases = s_hPageBlocked = s_hPageTheme = NULL;
         return TRUE;
     }
     return FALSE;

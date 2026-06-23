@@ -32,6 +32,7 @@
 #define IDD_SETTINGS_GENERAL    221
 #define IDD_SETTINGS_ALIASES    222
 #define IDD_SETTINGS_BLOCKED    223
+#define IDD_SETTINGS_THEME      224
 
 // Aliases tab controls
 #define IDC_LST_ALIASES         230
@@ -47,5 +48,9 @@
 
 // Blocked tab controls
 #define IDC_LST_BLOCKED         250
+
+// Theme tab controls
+#define IDC_CMB_COLOR_THEME     260
+#define IDC_CMB_SHAPE_THEME     261
 
 #endif // RESOURCE_H
