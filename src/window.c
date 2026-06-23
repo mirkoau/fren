@@ -53,6 +53,7 @@ GpStatus __stdcall GdipDeletePen(GpPen*);
 GpStatus __stdcall GdipCreatePath(int, GpPath**);
 GpStatus __stdcall GdipDeletePath(GpPath*);
 GpStatus __stdcall GdipAddPathArc(GpPath*, float, float, float, float, float, float);
+GpStatus __stdcall GdipAddPathLine(GpPath*, float, float, float, float);
 GpStatus __stdcall GdipClosePathFigure(GpPath*);
 GpStatus __stdcall GdipFillPath(GpGraphics*, GpBrush*, GpPath*);
 GpStatus __stdcall GdipDrawPath(GpGraphics*, GpPen*, GpPath*);
@@ -100,7 +101,7 @@ typedef struct {
 typedef BOOL (WINAPI *pfnSWCA)(HWND, WINDOWCOMPOSITIONATTRIBDATA *);
 static pfnSWCA pSetWindowCompositionAttribute = NULL;
 
-static void enable_acrylic(HWND hwnd)
+static void enable_acrylic(HWND hwnd, DWORD tint)
 {
     if (!pSetWindowCompositionAttribute) {
         HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
@@ -113,7 +114,7 @@ static void enable_acrylic(HWND hwnd)
     ACCENT_POLICY accent;
     accent.AccentState   = ACCENT_ENABLE_ACRYLICBLURBEHIND;
     accent.AccentFlags   = 0;
-    accent.GradientColor = 0x33000000; /* black, ~20 % opacity */
+    accent.GradientColor = tint;
     accent.AnimationId   = 0;
 
     WINDOWCOMPOSITIONATTRIBDATA data;
@@ -150,12 +151,27 @@ static int measure_text_width(HDC ref_dc, HFONT hFont,
     return sz.cx;
 }
 
-static void set_window_rounded(HWND hwnd)
+/* Apply the active shape theme: DWM corner preference plus, for Soft, a
+ * self-cut rounded region whose 1-bit stair-step is hidden by the AA border
+ * stroke in paint_window. The region is size-dependent, so this MUST be called
+ * at every resize point (see set_dropdown_visible / update_results / window_show). */
+static void apply_window_shape(LauncherWindow *win)
 {
-    /* DWM-composited rounded corners — antialiased by the compositor */
-    INT pref = 2; /* DWMWCP_ROUND */
-    DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
+    INT pref = win->shape->dwm_pref;
+    DwmSetWindowAttribute(win->hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
                           &pref, sizeof(pref));
+
+    if (win->shape->use_region) {
+        RECT wr;
+        GetWindowRect(win->hwnd, &wr);
+        int w = wr.right - wr.left;
+        int h = wr.bottom - wr.top;
+        int r = win->shape->window_radius;
+        HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 2 * r, 2 * r);
+        SetWindowRgn(win->hwnd, rgn, TRUE);  /* window takes ownership of rgn */
+    } else {
+        SetWindowRgn(win->hwnd, NULL, TRUE);
+    }
 }
 
 /* -----------------------------------------------------------------------
@@ -167,6 +183,14 @@ static GpPath *make_round_rect_path(float x, float y, float w, float h, float r)
     GpPath *path = NULL;
     GdipCreatePath(FillModeAlternate, &path);
     if (!path) return NULL;
+    if (r < 0.5f) {
+        /* Square corners: arcs of diameter 0 degenerate, so add the edges. */
+        GdipAddPathLine(path, x,     y,     x + w, y);
+        GdipAddPathLine(path, x + w, y,     x + w, y + h);
+        GdipAddPathLine(path, x + w, y + h, x,     y + h);
+        GdipClosePathFigure(path);
+        return path;
+    }
     float d = r * 2;
     GdipAddPathArc(path, x, y, d, d, 180, 90);              /* top-left     */
     GdipAddPathArc(path, x + w - d, y, d, d, 270, 90);      /* top-right    */
@@ -174,6 +198,14 @@ static GpPath *make_round_rect_path(float x, float y, float w, float h, float r)
     GdipAddPathArc(path, x, y + h - d, d, d, 90, 90);       /* bottom-left  */
     GdipClosePathFigure(path);
     return path;
+}
+
+/* COLORREF (0x00BBGGRR) -> opaque GDI+ ARGB (0xFFRRGGBB), for prime fills. */
+static DWORD argb_opaque_from_colorref(COLORREF c)
+{
+    return 0xFF000000u | ((DWORD)GetRValue(c) << 16)
+                       | ((DWORD)GetGValue(c) << 8)
+                       |  (DWORD)GetBValue(c);
 }
 
 static void gdip_fill_round_rect(GpGraphics *g,
@@ -217,7 +249,7 @@ static void set_dropdown_visible(LauncherWindow *win, bool visible)
                          : WINDOW_HEIGHT_BASE;
     SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    set_window_rounded(win->hwnd);
+    apply_window_shape(win);
     InvalidateRect(win->hwnd, NULL, TRUE);
 }
 
@@ -366,7 +398,7 @@ static void update_results(LauncherWindow *win)
         int height = calc_window_height(win->result_count);
         SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        set_window_rounded(win->hwnd);
+        apply_window_shape(win);
         InvalidateRect(win->hwnd, NULL, TRUE);
     } else {
         /* Dropdown hidden — decide whether/when to show */
@@ -558,24 +590,8 @@ static void draw_search_icon(GpGraphics *g, int x, int y, int size)
 #define PILL_WIDTH_PAD      10    /* horizontal padding around Enter text */
 #define PILL_HEIGHT         21
 #define PILL_RIGHT_MARGIN   15
-#define PILL_RADIUS         4.0f
-#define SELECTION_RADIUS    10.0f
 #define SELECTION_INSET     7.0f  /* left inset of selection pill */
 #define SELECTION_HMARGIN   14    /* total horizontal margin (2 * inset) */
-
-/* Palette — used by paint_window() */
-#define COLOR_PLACEHOLDER   RGB(120, 120, 120)
-#define COLOR_QUERY         RGB(220, 220, 220)
-#define COLOR_GHOST         RGB(100, 100, 100)
-#define COLOR_CURSOR        RGB(255, 255, 255)
-#define COLOR_SEPARATOR     RGB(55, 55, 55)
-#define COLOR_NAME_ACTIVE   RGB(255, 255, 255)
-#define COLOR_NAME_INACTIVE RGB(204, 204, 204)
-#define COLOR_TYPE_LABEL    RGB(110, 110, 110)
-#define COLOR_PILL_TEXT     RGB(77, 77, 77)
-#define COLOR_CALC_GLYPH    RGB(125, 165, 205)  /* muted accent for the '=' calc affordance */
-#define ARGB_WHITE_30       0x4DFFFFFF
-#define ARGB_BLACK_OPAQUE   0xFF000000
 
 /* Draw an HICON with global alpha onto a DC via AlphaBlend. */
 static void draw_hicon_alpha(HDC hdc, int x, int y, int size,
@@ -770,12 +786,12 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
     if (win->query_len == 0) {
         /* placeholder */
         SelectObject(memDC, win->hFontPlaceholder);
-        SetTextColor(memDC, COLOR_PLACEHOLDER);
+        SetTextColor(memDC, win->color->placeholder);
         DrawTextW(memDC, L"Search anything...", -1, &textRect,
                   DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     } else {
         SelectObject(memDC, win->hFontName);
-        SetTextColor(memDC, COLOR_QUERY);
+        SetTextColor(memDC, win->color->query);
         DrawTextW(memDC, win->query, win->query_len, &textRect,
                   DT_LEFT | DT_SINGLELINE | DT_VCENTER);
 
@@ -788,7 +804,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
             ghostRect.top    = 0;
             ghostRect.right  = w - TEXT_RIGHT_MARGIN;
             ghostRect.bottom = WINDOW_HEIGHT_BASE;
-            SetTextColor(memDC, COLOR_GHOST);
+            SetTextColor(memDC, win->color->ghost);
             DrawTextW(memDC, win->preview, win->preview_len, &ghostRect,
                       DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         }
@@ -801,7 +817,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
             cursor_x += measure_text_width(hdc_screen, win->hFontName,
                                            win->query, win->query_len);
 
-        HPEN cursorPen = CreatePen(PS_SOLID, 1, COLOR_CURSOR);
+        HPEN cursorPen = CreatePen(PS_SOLID, 1, win->color->cursor);
         HPEN op        = (HPEN)SelectObject(memDC, cursorPen);
         int  cy0 = (WINDOW_HEIGHT_BASE - CURSOR_HEIGHT) / 2;
         int  cy1 = cy0 + CURSOR_HEIGHT;
@@ -813,7 +829,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
 
     /* --- separator line ---------------------------------------------- */
     if (win->result_count > 0 && win->dropdown_visible) {
-        HPEN sepPen = CreatePen(PS_SOLID, 1, COLOR_SEPARATOR);
+        HPEN sepPen = CreatePen(PS_SOLID, 1, win->color->separator);
         HPEN op     = (HPEN)SelectObject(memDC, sepPen);
         MoveToEx(memDC, SEPARATOR_INSET, WINDOW_HEIGHT_BASE, NULL);
         LineTo(memDC,    w - SEPARATOR_INSET, WINDOW_HEIGHT_BASE);
@@ -857,7 +873,8 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
                                  (float)(row_top - RESULT_ROW_VOFFSET),
                                  (float)(w - SELECTION_HMARGIN),
                                  (float)(RESULT_HEIGHT),
-                                 SELECTION_RADIUS, ARGB_WHITE_30);
+                                 win->shape->selection_radius,
+                                 win->color->selection_fill);
         }
 
         /* icon — vertically centered in row */
@@ -874,7 +891,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
                                RESULT_ICON_X + RESULT_ICON_SIZE,
                                icon_y + RESULT_ICON_SIZE };
             SelectObject(memDC, win->hFontNameBold);
-            SetTextColor(memDC, COLOR_CALC_GLYPH);
+            SetTextColor(memDC, win->color->calc_glyph);
             DrawTextW(memDC, L"=", -1, &glyphRect,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
@@ -883,8 +900,8 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
          * (80% → 100%); weight stays constant to avoid layout shift. */
         HFONT nameFont = win->hFontName;
         COLORREF nameColor = (i == win->selected)
-                             ? COLOR_NAME_ACTIVE
-                             : COLOR_NAME_INACTIVE;
+                             ? win->color->name_active
+                             : win->color->name_inactive;
 
         SelectObject(memDC, nameFont);
         SetTextColor(memDC, nameColor);
@@ -910,7 +927,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
                                          (int)wcslen(display_name));
 
         SelectObject(memDC, win->hFontType);
-        SetTextColor(memDC, COLOR_TYPE_LABEL);
+        SetTextColor(memDC, win->color->type_label);
 
         TEXTMETRICW tmType;
         GetTextMetricsW(memDC, &tmType);
@@ -927,6 +944,19 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
 
     indexer_unlock_read(win->indexer);
     } /* dropdown_visible */
+
+    /* --- window outline ----------------------------------------------
+     * Realizes the Figma 1px border on every theme; on Soft it also hides
+     * the 1-bit region seam. Inset ~1px so the AA stroke sits just inside
+     * the (possibly region-clipped) edge. Radius 0 draws a square via the
+     * line-based path in make_round_rect_path. */
+    if (g) {
+        float inset = 1.0f;
+        gdip_draw_round_rect(g, inset, inset,
+                             (float)w - 2.0f * inset, (float)h - 2.0f * inset,
+                             (float)win->shape->window_radius,
+                             win->color->border, 1.0f);
+    }
 
     /* --- Enter-key hint pill -----------------------------------------
      * When dropdown is hidden: anchor to the search-bar vertical center.
@@ -962,17 +992,19 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
         if (g && win->dropdown_visible) {
             gdip_fill_round_rect(g, (float)pill_x, (float)pill_y,
                                  (float)pill_w, (float)pill_h,
-                                 PILL_RADIUS, ARGB_BLACK_OPAQUE);
+                                 win->shape->pill_radius,
+                                 argb_opaque_from_colorref(win->color->prime));
         }
 
         if (g) {
             gdip_draw_round_rect(g, (float)pill_x + 0.5f, (float)pill_y + 0.5f,
                                  (float)(pill_w - 1), (float)(pill_h - 1),
-                                 PILL_RADIUS, ARGB_WHITE_30, 1.0f);
+                                 win->shape->pill_radius,
+                                 win->color->pill_border, 1.0f);
         }
 
         SelectObject(memDC, win->hFontEnter);
-        SetTextColor(memDC, COLOR_PILL_TEXT);
+        SetTextColor(memDC, win->color->pill_text);
 
         RECT er;
         er.left   = pill_x;
@@ -1262,8 +1294,12 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
 
     if (!win->hwnd) return false;
 
-    enable_acrylic(win->hwnd);
-    set_window_rounded(win->hwnd);
+    /* Default to Glass/Default so paint paths have valid descriptors before
+     * main.c applies the persisted theme via window_set_theme(). */
+    win->color = theme_color(COLOR_THEME_GLASS);
+    win->shape = theme_shape(SHAPE_THEME_DEFAULT);
+    enable_acrylic(win->hwnd, win->color->acrylic_tint);
+    apply_window_shape(win);
 
     /* DWM drop shadow — extend frame by 1px so the compositor adds shadow */
     MARGINS margins = { 1, 1, 1, 1 };
@@ -1301,7 +1337,7 @@ void window_show(LauncherWindow *win)
     /* reset size */
     SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, WINDOW_HEIGHT_BASE,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    set_window_rounded(win->hwnd);
+    apply_window_shape(win);
 
     /* center horizontally, 26 % from top of primary monitor */
     int screen_w = GetSystemMetrics(SM_CXSCREEN);
@@ -1367,6 +1403,15 @@ void window_hide(LauncherWindow *win)
     win->fading_out = true;
     if (!win->fade_timer)
         win->fade_timer = SetTimer(win->hwnd, FADE_TIMER_ID, FADE_INTERVAL, NULL);
+}
+
+void window_set_theme(LauncherWindow *win, ColorThemeId color, ShapeThemeId shape)
+{
+    win->color = theme_color(color);
+    win->shape = theme_shape(shape);
+    enable_acrylic(win->hwnd, win->color->acrylic_tint);
+    apply_window_shape(win);
+    InvalidateRect(win->hwnd, NULL, TRUE);
 }
 
 void window_toggle(LauncherWindow *win)
