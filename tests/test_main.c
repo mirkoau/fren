@@ -12,6 +12,7 @@ int test_lnk_parse_run(void);
 int test_aliases_run(void);
 int test_blocklist_run(void);
 int test_calc_run(void);
+int test_theme_run(void);
 
 int main(void)
 {
@@ -30,6 +31,7 @@ int main(void)
     failures += test_aliases_run();
     failures += test_blocklist_run();
     failures += test_calc_run();
+    failures += test_theme_run();
 
     printf("\n=== %s ===\n", failures ? "FAILURES" : "ALL PASSED");
     return failures ? 1 : 0;

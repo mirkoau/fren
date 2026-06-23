@@ -26,6 +26,7 @@ add_executable(fren WIN32
     src/aliases.c
     src/blocklist.c
     src/calc.c
+    src/theme.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -56,6 +57,7 @@ add_executable(fren_tests
     tests/test_aliases.c
     tests/test_blocklist.c
     tests/test_calc.c
+    tests/test_theme.c
     src/search.c
     src/config.c
     src/usage.c
@@ -71,6 +73,7 @@ add_executable(fren_tests
     src/aliases.c
     src/blocklist.c
     src/calc.c
+    src/theme.c
     vendor/cJSON.c
 )
 
