@@ -67,7 +67,11 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
 
 static const ShapeTheme SHAPE_THEMES[SHAPE_THEME_COUNT] = {
     [SHAPE_THEME_DEFAULT] = {
-        .window_radius = 12, .dwm_pref = THEME_DWMWCP_ROUND, .use_region = false,
+        /* 12px corners via a self-cut region (DWM rounding is a fixed ~8px and
+         * can't hit 12, which left the fill rounding tighter than the 12px
+         * border stroke). Region matches the stroke exactly; the AA border in
+         * paint_window hides the 1-bit region seam, as on Soft. */
+        .window_radius = 12, .dwm_pref = THEME_DWMWCP_DONOTROUND, .use_region = true,
         .selection_radius = 10.0f, .pill_radius = 4.0f,
     },
     [SHAPE_THEME_SOFT] = {

@@ -61,7 +61,10 @@ static int test_glass_parity(void)
     const ShapeTheme *d = theme_shape(SHAPE_THEME_DEFAULT);
     ASSERT(d->selection_radius == 10.0f, "default selection_radius");
     ASSERT(d->pill_radius      == 4.0f,  "default pill_radius");
-    ASSERT(d->use_region       == false, "default no region");
+    /* Default cuts a 12px region so the fill matches the 12px border stroke
+     * (DWM rounding can't reach 12). */
+    ASSERT(d->use_region       == true,  "default uses region");
+    ASSERT(d->window_radius    == 12,    "default window_radius");
 
     const ShapeTheme *soft = theme_shape(SHAPE_THEME_SOFT);
     ASSERT(soft->use_region == true, "soft uses region");

@@ -101,7 +101,7 @@ typedef struct {
 typedef BOOL (WINAPI *pfnSWCA)(HWND, WINDOWCOMPOSITIONATTRIBDATA *);
 static pfnSWCA pSetWindowCompositionAttribute = NULL;
 
-static void enable_acrylic(HWND hwnd, DWORD tint)
+static void set_window_accent(HWND hwnd, ACCENT_STATE state, DWORD tint)
 {
     if (!pSetWindowCompositionAttribute) {
         HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
@@ -112,7 +112,7 @@ static void enable_acrylic(HWND hwnd, DWORD tint)
     if (!pSetWindowCompositionAttribute) return;
 
     ACCENT_POLICY accent;
-    accent.AccentState   = ACCENT_ENABLE_ACRYLICBLURBEHIND;
+    accent.AccentState   = state;
     accent.AccentFlags   = 0;
     accent.GradientColor = tint;
     accent.AnimationId   = 0;
@@ -123,6 +123,23 @@ static void enable_acrylic(HWND hwnd, DWORD tint)
     data.cbData  = sizeof(accent);
 
     pSetWindowCompositionAttribute(hwnd, &data);
+}
+
+/*
+ * Light themes render OPAQUE (acrylic disabled); dark themes use the acrylic
+ * blur. GDI ClearType text drawn over acrylic-blur-behind loses per-pixel
+ * opacity, so the blurred backdrop shows through the glyphs and dark text
+ * washes out to light. An opaque window (paint_window fills it with the
+ * theme's prime color) lets GDI render dark text correctly. The blur is only
+ * sacrificed on light themes; Glass/Charcoal keep their acrylic.
+ */
+static void apply_acrylic(LauncherWindow *win)
+{
+    if (win->color->is_light)
+        set_window_accent(win->hwnd, ACCENT_DISABLED, 0);
+    else
+        set_window_accent(win->hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND,
+                          win->color->acrylic_tint);
 }
 
 /* -----------------------------------------------------------------------
@@ -699,11 +716,14 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
     HBITMAP memBmp = CreateCompatibleBitmap(hdc_screen, w, h);
     HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, memBmp);
 
-    /* Clear to black (acrylic blur shows through the black pixels) */
-    HBRUSH blackBrush = CreateSolidBrush(RGB(0, 0, 0));
+    /* Dark themes clear to black so the acrylic blur shows through; light
+     * themes have acrylic disabled (see apply_acrylic) and instead clear to the
+     * opaque prime color, which becomes the solid window background. */
+    HBRUSH clearBrush = CreateSolidBrush(win->color->is_light ? win->color->prime
+                                                              : RGB(0, 0, 0));
     RECT   allRc      = {0, 0, w, h};
-    FillRect(memDC, &allRc, blackBrush);
-    DeleteObject(blackBrush);
+    FillRect(memDC, &allRc, clearBrush);
+    DeleteObject(clearBrush);
 
     /* --- GDI+ graphics for antialiased drawing ----------------------- */
     GpGraphics *g = NULL;
@@ -1298,7 +1318,7 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
      * main.c applies the persisted theme via window_set_theme(). */
     win->color = theme_color(COLOR_THEME_GLASS);
     win->shape = theme_shape(SHAPE_THEME_DEFAULT);
-    enable_acrylic(win->hwnd, win->color->acrylic_tint);
+    apply_acrylic(win);
     apply_window_shape(win);
 
     /* DWM drop shadow — extend frame by 1px so the compositor adds shadow */
@@ -1409,7 +1429,7 @@ void window_set_theme(LauncherWindow *win, ColorThemeId color, ShapeThemeId shap
 {
     win->color = theme_color(color);
     win->shape = theme_shape(shape);
-    enable_acrylic(win->hwnd, win->color->acrylic_tint);
+    apply_acrylic(win);
     apply_window_shape(win);
     InvalidateRect(win->hwnd, NULL, TRUE);
 }
