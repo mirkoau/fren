@@ -21,7 +21,12 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
         .separator      = RGB(55,55,55),
         .pill_text      = RGB(77,77,77),
         .calc_glyph     = RGB(125,165,205),
-        .prime          = RGB(0,0,0),
+        /* prime is the OPAQUE solid surface. Translucent Glass never uses it
+         * (the blur clears to a hardcoded black, window.c window_bg_color), so
+         * this only shows when the Soft shape forces Glass opaque — a deep cool
+         * charcoal "dark glass" panel, NOT pure black (which read as a dead
+         * slab) and distinct from Charcoal's warm dark. */
+        .prime          = RGB(26,28,33),
         .selection_fill = 0x4DFFFFFF,
         .border         = 0x33FFFFFF,
         .pill_border    = 0x4DFFFFFF,

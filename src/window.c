@@ -137,6 +137,15 @@ static bool window_is_opaque(const LauncherWindow *win)
     return win->color->opaque || win->shape->force_opaque;
 }
 
+/* The color the window is actually cleared to. Opaque themes (and any theme
+ * forced opaque by Soft) paint their solid prime surface; translucent themes
+ * clear to black so the acrylic blur composites over it. The Enter pill primes
+ * its interior with this same color so it always matches the window surface. */
+static COLORREF window_bg_color(const LauncherWindow *win)
+{
+    return window_is_opaque(win) ? win->color->prime : RGB(0, 0, 0);
+}
+
 static void apply_acrylic(LauncherWindow *win)
 {
     if (window_is_opaque(win))
@@ -747,12 +756,10 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
     HBITMAP memBmp = CreateCompatibleBitmap(hdc_screen, w, h);
     HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, memBmp);
 
-    /* Acrylic themes clear to black so the blur shows through; opaque themes
-     * (and any theme under the Soft shape) have acrylic disabled (see
-     * apply_acrylic) and instead clear to the prime color, which becomes the
-     * solid window background. */
-    HBRUSH clearBrush = CreateSolidBrush(window_is_opaque(win) ? win->color->prime
-                                                              : RGB(0, 0, 0));
+    /* window_bg_color: acrylic themes clear to black so the blur shows through;
+     * opaque themes (and any theme under the Soft shape, which disables acrylic
+     * via apply_acrylic) clear to the solid prime surface. */
+    HBRUSH clearBrush = CreateSolidBrush(window_bg_color(win));
     RECT   allRc      = {0, 0, w, h};
     FillRect(memDC, &allRc, clearBrush);
     DeleteObject(clearBrush);
@@ -1046,7 +1053,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
             gdip_fill_round_rect(g, (float)pill_x, (float)pill_y,
                                  (float)pill_w, (float)pill_h,
                                  win->shape->pill_radius,
-                                 argb_opaque_from_colorref(win->color->prime));
+                                 argb_opaque_from_colorref(window_bg_color(win)));
         }
 
         if (g) {

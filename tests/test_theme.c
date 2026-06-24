@@ -55,7 +55,11 @@ static int test_glass_parity(void)
     ASSERT(g->cursor         == RGB(255,255,255), "glass cursor");
     ASSERT(g->separator      == RGB(55,55,55),    "glass separator");
     ASSERT(g->selection_fill == 0x4DFFFFFF,       "glass selection_fill");
-    ASSERT(g->prime          == RGB(0,0,0),       "glass prime");
+    /* prime is the OPAQUE surface (shown only when Soft forces Glass opaque).
+     * It must NOT be pure black — that rendered as a dead slab. Translucent
+     * Glass appearance is unaffected: its blur clears to a hardcoded black. */
+    ASSERT(g->prime          != RGB(0,0,0),       "glass prime not pure black");
+    ASSERT(g->prime          == RGB(26,28,33),    "glass prime");
     ASSERT(g->opaque         == false,            "glass translucent");
 
     const ShapeTheme *d = theme_shape(SHAPE_THEME_DEFAULT);
