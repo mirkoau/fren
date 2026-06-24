@@ -55,11 +55,7 @@ static int test_glass_parity(void)
     ASSERT(g->cursor         == RGB(255,255,255), "glass cursor");
     ASSERT(g->separator      == RGB(55,55,55),    "glass separator");
     ASSERT(g->selection_fill == 0x4DFFFFFF,       "glass selection_fill");
-    /* prime is the OPAQUE surface (shown only when Soft forces Glass opaque).
-     * It must NOT be pure black — that rendered as a dead slab. Translucent
-     * Glass appearance is unaffected: its blur clears to a hardcoded black. */
-    ASSERT(g->prime          != RGB(0,0,0),       "glass prime not pure black");
-    ASSERT(g->prime          == RGB(26,28,33),    "glass prime");
+    ASSERT(g->prime          == RGB(0,0,0),       "glass prime");
     ASSERT(g->opaque         == false,            "glass translucent");
 
     const ShapeTheme *d = theme_shape(SHAPE_THEME_DEFAULT);
@@ -69,13 +65,12 @@ static int test_glass_parity(void)
      * the same antialiased ~8px as Glass. window_radius documents that 8px. */
     ASSERT(d->use_region       == false, "default does not use region");
     ASSERT(d->window_radius    == 8,     "default window_radius");
-    ASSERT(d->force_opaque     == false, "default does not force opaque");
 
     const ShapeTheme *soft = theme_shape(SHAPE_THEME_SOFT);
-    ASSERT(soft->use_region   == true, "soft uses region");
-    ASSERT(soft->force_opaque == true, "soft forces opaque");
+    ASSERT(soft->use_region    == true, "soft uses region");
+    ASSERT(soft->window_radius == 32,   "soft window_radius");
 
-    /* Cream and Charcoal render opaque; Glass keeps its acrylic. */
+    /* Cream and Charcoal render opaque; Glass keeps its acrylic on every shape. */
     ASSERT(theme_color(COLOR_THEME_CREAM)->opaque    == true,  "cream opaque");
     ASSERT(theme_color(COLOR_THEME_CHARCOAL)->opaque == true,  "charcoal opaque");
     ASSERT(theme_color(COLOR_THEME_GLASS)->opaque    == false, "glass translucent");

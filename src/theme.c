@@ -21,12 +21,10 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
         .separator      = RGB(55,55,55),
         .pill_text      = RGB(77,77,77),
         .calc_glyph     = RGB(125,165,205),
-        /* prime is the OPAQUE solid surface. Translucent Glass never uses it
-         * (the blur clears to a hardcoded black, window.c window_bg_color), so
-         * this only shows when the Soft shape forces Glass opaque — a deep cool
-         * charcoal "dark glass" panel, NOT pure black (which read as a dead
-         * slab) and distinct from Charcoal's warm dark. */
-        .prime          = RGB(26,28,33),
+        /* Glass is translucent under every shape, so prime (the opaque surface)
+         * is never used for the window background; it only primes the Enter pill,
+         * which sits on the dark acrylic — hence black, matching pre-theming. */
+        .prime          = RGB(0,0,0),
         .selection_fill = 0x4DFFFFFF,
         .border         = 0x33FFFFFF,
         .pill_border    = 0x4DFFFFFF,
@@ -81,20 +79,19 @@ static const ShapeTheme SHAPE_THEMES[SHAPE_THEME_COUNT] = {
          * now Charcoal/Cream match it exactly. window_radius is documentary here
          * (effective_corner_radius derives the rendered 8px from DWM). */
         .window_radius = 8, .dwm_pref = THEME_DWMWCP_ROUND, .use_region = false,
-        .force_opaque = false,
         .selection_radius = 10.0f, .pill_radius = 4.0f,
     },
     [SHAPE_THEME_SOFT] = {
-        /* 32px exceeds DWM's fixed rounding, and SetWindowRgn can't clip the
-         * acrylic blur — so Soft forces opaque rendering on every color, where
-         * the region clips cleanly to an exact 32px. */
+        /* 32px exceeds DWM's fixed rounding, so every color rounds via a
+         * SetWindowRgn region (DWM must not also round -> DONOTROUND). The region
+         * clips painted content on all three colors — including acrylic Glass,
+         * whose square blur corners are hidden by its 20% tint — so Glass+Soft
+         * stays translucent yet matches Charcoal/Cream's exact 32px shape. */
         .window_radius = 32, .dwm_pref = THEME_DWMWCP_DONOTROUND, .use_region = true,
-        .force_opaque = true,
         .selection_radius = 31.0f, .pill_radius = 10.0f,
     },
     [SHAPE_THEME_SHARP] = {
         .window_radius = 0, .dwm_pref = THEME_DWMWCP_DONOTROUND, .use_region = false,
-        .force_opaque = false,
         .selection_radius = 0.0f, .pill_radius = 0.0f,
     },
 };

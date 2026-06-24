@@ -52,13 +52,13 @@ typedef struct {
 
 typedef struct {
     int   window_radius;            /* px; 0 = square */
-    int   dwm_pref;                 /* THEME_DWMWCP_* */
-    bool  use_region;               /* clip via SetWindowRgn (Soft only — its radius is
-                                     * beyond DWM's reach; 1-bit edge, opaque-only).
-                                     * Everything else rounds via DWM (antialiased). */
-    bool  force_opaque;             /* shape needs a radius DWM can't round (Soft's 32px),
-                                     * so it forces opaque rendering even on acrylic colors
-                                     * — SetWindowRgn only clips an opaque window. */
+    int   dwm_pref;                 /* THEME_DWMWCP_*: how DWM rounds when NOT region-clipped
+                                     * (Default/Sharp). Region shapes force DONOTROUND. */
+    bool  use_region;               /* clip via SetWindowRgn (Soft only — its 32px radius is
+                                     * beyond DWM's reach; 1-bit edge). Applied on every color:
+                                     * it clips painted content even on acrylic Glass (the blur
+                                     * stays square but Glass's 20% tint hides that). Default/
+                                     * Sharp use DWM rounding instead (antialiased). */
     float selection_radius;
     float pill_radius;
 } ShapeTheme;

@@ -126,21 +126,34 @@ static void set_window_accent(HWND hwnd, ACCENT_STATE state, DWORD tint)
 }
 
 /*
- * Whether the window paints solid (no acrylic blur). True when the color theme
- * is opaque (Cream, Charcoal) OR the shape forces it (Soft — its 32px corners
- * can't be cut from the acrylic). The acrylic blur both washes out GDI text and
- * ignores SetWindowRgn, so only an opaque window gives correct dark text and
- * exact region rounding. Glass keeps its blur except under Soft.
+ * Whether the window paints solid (no acrylic blur). Follows the COLOR theme
+ * alone — the shape never overrides it. Cream/Charcoal are opaque; Glass is the
+ * only translucent theme and stays acrylic under EVERY shape (the user expects
+ * glass to look like glass). The acrylic blur washes out GDI dark text, so dark
+ * text (Cream) requires opaque; the blur also can't be clipped by SetWindowRgn,
+ * but that only affects the blur backdrop, not the painted content the region
+ * clips (see window_uses_region) — so Glass can still be region-rounded.
  */
 static bool window_is_opaque(const LauncherWindow *win)
 {
-    return win->color->opaque || win->shape->force_opaque;
+    return win->color->opaque;
 }
 
-/* The color the window is actually cleared to. Opaque themes (and any theme
- * forced opaque by Soft) paint their solid prime surface; translucent themes
- * clear to black so the acrylic blur composites over it. The Enter pill primes
- * its interior with this same color so it always matches the window surface. */
+/* Whether the shape is rounded by a SetWindowRgn region (Soft) rather than DWM.
+ * The region clips the window's painted content (fill, border, text) to the exact
+ * radius on EVERY color, including acrylic Glass. SetWindowRgn does not clip the
+ * acrylic blur itself, so the blur keeps square corners — but Glass's 20% tint
+ * makes that artifact invisible, and Charcoal/Cream are fully opaque (no blur),
+ * so the region rounds all three cleanly at the exact 32px. */
+static bool window_uses_region(const LauncherWindow *win)
+{
+    return win->shape->use_region && win->shape->window_radius > 0;
+}
+
+/* The color the window is actually cleared to. Opaque themes paint their solid
+ * prime surface; translucent themes (Glass) clear to black so the acrylic blur
+ * composites over it. The Enter pill primes its interior with this same color
+ * so it always matches the window surface. */
 static COLORREF window_bg_color(const LauncherWindow *win)
 {
     return window_is_opaque(win) ? win->color->prime : RGB(0, 0, 0);
@@ -192,27 +205,27 @@ static int measure_text_width(HDC ref_dc, HFONT hFont,
  * stroke so it always traces the real fill edge. */
 static int effective_corner_radius(const LauncherWindow *win)
 {
-    if (win->shape->use_region && win->shape->window_radius > 0)
+    if (window_uses_region(win))
         return win->shape->window_radius;
     return win->shape->dwm_pref == THEME_DWMWCP_ROUND ? DWM_ROUND_RADIUS : 0;
 }
 
 /* Apply the active shape theme. Two rounding mechanisms:
- *   - Region (Soft only): its 32px radius is beyond DWM's reach, so a self-cut
- *     rounded SetWindowRgn clips the solid window to the exact radius and DWM
- *     must not also round (DONOTROUND). The 1-bit region seam is hidden by the
- *     AA border stroke in paint_window. Requires opaque (Soft forces it), since
- *     SetWindowRgn cannot clip an acrylic blur.
- *   - DWM (everything else, every color): DWM rounds natively (ROUND ≈ 8px, or
+ *   - Region (Soft, every color): its 32px radius is beyond DWM's reach, so a
+ *     self-cut rounded SetWindowRgn clips the painted window to the exact radius
+ *     and DWM must not also round (DONOTROUND). The 1-bit region seam is hidden
+ *     by the AA border stroke in paint_window. This runs for Glass too: the
+ *     region clips the acrylic window's content to 32px, and although the blur
+ *     backdrop stays square, Glass's 20% tint makes that invisible (see
+ *     window_uses_region). So Glass+Soft is acrylic AND 32px-rounded.
+ *   - DWM (Default/Sharp, every color): DWM rounds natively (ROUND ≈ 8px, or
  *     DONOTROUND for square) and the compositor antialiases the corners — which
- *     a 1-bit region can't. This is why Default uses no region: Charcoal/Cream
- *     get the same smooth ~8px as Glass instead of stair-stepped 12px.
+ *     a 1-bit region can't, so the smaller radii avoid the region's stair-step.
  * Region size depends on the window size, so this MUST run at every resize
  * point (see set_dropdown_visible / update_results / window_show). */
 static void apply_window_shape(LauncherWindow *win)
 {
-    bool region = win->shape->use_region && win->shape->window_radius > 0
-                  && window_is_opaque(win);
+    bool region = window_uses_region(win);
 
     INT pref = region ? THEME_DWMWCP_DONOTROUND : win->shape->dwm_pref;
     DwmSetWindowAttribute(win->hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
