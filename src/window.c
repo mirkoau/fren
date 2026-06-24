@@ -126,16 +126,20 @@ static void set_window_accent(HWND hwnd, ACCENT_STATE state, DWORD tint)
 }
 
 /*
- * Light themes render OPAQUE (acrylic disabled); dark themes use the acrylic
- * blur. GDI ClearType text drawn over acrylic-blur-behind loses per-pixel
- * opacity, so the blurred backdrop shows through the glyphs and dark text
- * washes out to light. An opaque window (paint_window fills it with the
- * theme's prime color) lets GDI render dark text correctly. The blur is only
- * sacrificed on light themes; Glass/Charcoal keep their acrylic.
+ * Whether the window paints solid (no acrylic blur). True when the color theme
+ * is opaque (Cream, Charcoal) OR the shape forces it (Soft — its 32px corners
+ * can't be cut from the acrylic). The acrylic blur both washes out GDI text and
+ * ignores SetWindowRgn, so only an opaque window gives correct dark text and
+ * exact region rounding. Glass keeps its blur except under Soft.
  */
+static bool window_is_opaque(const LauncherWindow *win)
+{
+    return win->color->opaque || win->shape->force_opaque;
+}
+
 static void apply_acrylic(LauncherWindow *win)
 {
-    if (win->color->is_light)
+    if (window_is_opaque(win))
         set_window_accent(win->hwnd, ACCENT_DISABLED, 0);
     else
         set_window_accent(win->hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND,
@@ -168,17 +172,44 @@ static int measure_text_width(HDC ref_dc, HFONT hFont,
     return sz.cx;
 }
 
-/* Apply the active shape theme: DWM corner preference plus, for Soft, a
- * self-cut rounded region whose 1-bit stair-step is hidden by the AA border
- * stroke in paint_window. The region is size-dependent, so this MUST be called
- * at every resize point (see set_dropdown_visible / update_results / window_show). */
+/* DWM's fixed corner radius for DWMWCP_ROUND on Win11 (~8px at 100% scale).
+ * Acrylic windows can only be rounded by DWM, so a rounded acrylic shape
+ * collapses to this regardless of the theme's larger window_radius. */
+#define DWM_ROUND_RADIUS 8
+
+/* The corner radius actually rendered. Region-clipped shapes (Soft) cut the
+ * exact themed radius; every other shape is DWM-rounded, which collapses any
+ * rounded radius to DWM_ROUND_RADIUS (square stays 0). Used for the border
+ * stroke so it always traces the real fill edge. */
+static int effective_corner_radius(const LauncherWindow *win)
+{
+    if (win->shape->use_region && win->shape->window_radius > 0)
+        return win->shape->window_radius;
+    return win->shape->dwm_pref == THEME_DWMWCP_ROUND ? DWM_ROUND_RADIUS : 0;
+}
+
+/* Apply the active shape theme. Two rounding mechanisms:
+ *   - Region (Soft only): its 32px radius is beyond DWM's reach, so a self-cut
+ *     rounded SetWindowRgn clips the solid window to the exact radius and DWM
+ *     must not also round (DONOTROUND). The 1-bit region seam is hidden by the
+ *     AA border stroke in paint_window. Requires opaque (Soft forces it), since
+ *     SetWindowRgn cannot clip an acrylic blur.
+ *   - DWM (everything else, every color): DWM rounds natively (ROUND ≈ 8px, or
+ *     DONOTROUND for square) and the compositor antialiases the corners — which
+ *     a 1-bit region can't. This is why Default uses no region: Charcoal/Cream
+ *     get the same smooth ~8px as Glass instead of stair-stepped 12px.
+ * Region size depends on the window size, so this MUST run at every resize
+ * point (see set_dropdown_visible / update_results / window_show). */
 static void apply_window_shape(LauncherWindow *win)
 {
-    INT pref = win->shape->dwm_pref;
+    bool region = win->shape->use_region && win->shape->window_radius > 0
+                  && window_is_opaque(win);
+
+    INT pref = region ? THEME_DWMWCP_DONOTROUND : win->shape->dwm_pref;
     DwmSetWindowAttribute(win->hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
                           &pref, sizeof(pref));
 
-    if (win->shape->use_region) {
+    if (region) {
         RECT wr;
         GetWindowRect(win->hwnd, &wr);
         int w = wr.right - wr.left;
@@ -716,10 +747,11 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
     HBITMAP memBmp = CreateCompatibleBitmap(hdc_screen, w, h);
     HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, memBmp);
 
-    /* Dark themes clear to black so the acrylic blur shows through; light
-     * themes have acrylic disabled (see apply_acrylic) and instead clear to the
-     * opaque prime color, which becomes the solid window background. */
-    HBRUSH clearBrush = CreateSolidBrush(win->color->is_light ? win->color->prime
+    /* Acrylic themes clear to black so the blur shows through; opaque themes
+     * (and any theme under the Soft shape) have acrylic disabled (see
+     * apply_acrylic) and instead clear to the prime color, which becomes the
+     * solid window background. */
+    HBRUSH clearBrush = CreateSolidBrush(window_is_opaque(win) ? win->color->prime
                                                               : RGB(0, 0, 0));
     RECT   allRc      = {0, 0, w, h};
     FillRect(memDC, &allRc, clearBrush);
@@ -966,15 +998,16 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
     } /* dropdown_visible */
 
     /* --- window outline ----------------------------------------------
-     * Realizes the Figma 1px border on every theme; on Soft it also hides
-     * the 1-bit region seam. Inset ~1px so the AA stroke sits just inside
-     * the (possibly region-clipped) edge. Radius 0 draws a square via the
-     * line-based path in make_round_rect_path. */
+     * Realizes the Figma 1px border on every theme; on opaque region shapes it
+     * also hides the 1-bit region seam. Radius tracks the *rendered* fill edge
+     * (effective_corner_radius): the exact themed radius when opaque, DWM's
+     * ~8px when acrylic-rounded, 0 for square. Inset ~1px so the AA stroke sits
+     * just inside the (possibly region-clipped) edge. */
     if (g) {
         float inset = 1.0f;
         gdip_draw_round_rect(g, inset, inset,
                              (float)w - 2.0f * inset, (float)h - 2.0f * inset,
-                             (float)win->shape->window_radius,
+                             (float)effective_corner_radius(win),
                              win->color->border, 1.0f);
     }
 

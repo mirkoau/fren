@@ -56,19 +56,25 @@ static int test_glass_parity(void)
     ASSERT(g->separator      == RGB(55,55,55),    "glass separator");
     ASSERT(g->selection_fill == 0x4DFFFFFF,       "glass selection_fill");
     ASSERT(g->prime          == RGB(0,0,0),       "glass prime");
-    ASSERT(g->is_light       == false,            "glass not light");
+    ASSERT(g->opaque         == false,            "glass translucent");
 
     const ShapeTheme *d = theme_shape(SHAPE_THEME_DEFAULT);
     ASSERT(d->selection_radius == 10.0f, "default selection_radius");
     ASSERT(d->pill_radius      == 4.0f,  "default pill_radius");
-    /* Default cuts a 12px region so the fill matches the 12px border stroke
-     * (DWM rounding can't reach 12). */
-    ASSERT(d->use_region       == true,  "default uses region");
-    ASSERT(d->window_radius    == 12,    "default window_radius");
+    /* Default rounds via DWM (no region) on every color, so Charcoal/Cream get
+     * the same antialiased ~8px as Glass. window_radius documents that 8px. */
+    ASSERT(d->use_region       == false, "default does not use region");
+    ASSERT(d->window_radius    == 8,     "default window_radius");
+    ASSERT(d->force_opaque     == false, "default does not force opaque");
 
     const ShapeTheme *soft = theme_shape(SHAPE_THEME_SOFT);
-    ASSERT(soft->use_region == true, "soft uses region");
-    ASSERT(theme_color(COLOR_THEME_CREAM)->is_light == true, "cream is light");
+    ASSERT(soft->use_region   == true, "soft uses region");
+    ASSERT(soft->force_opaque == true, "soft forces opaque");
+
+    /* Cream and Charcoal render opaque; Glass keeps its acrylic. */
+    ASSERT(theme_color(COLOR_THEME_CREAM)->opaque    == true,  "cream opaque");
+    ASSERT(theme_color(COLOR_THEME_CHARCOAL)->opaque == true,  "charcoal opaque");
+    ASSERT(theme_color(COLOR_THEME_GLASS)->opaque    == false, "glass translucent");
     return fails;
 }
 

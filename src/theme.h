@@ -41,15 +41,24 @@ typedef struct {
     DWORD    acrylic_tint;          /* AABBGGRR for ACCENT_POLICY.GradientColor */
     COLORREF placeholder, query, ghost, cursor;
     COLORREF name_active, name_inactive, type_label, separator, pill_text;
-    COLORREF calc_glyph, prime;     /* prime = opaque base for ClearType priming */
+    COLORREF calc_glyph, prime;     /* prime = opaque base for ClearType priming AND
+                                     * the solid window background when opaque */
     DWORD    selection_fill, border, pill_border; /* ARGB (0xAARRGGBB) for GDI+ */
-    bool     is_light;
+    bool     opaque;                /* render solid (no acrylic). Acrylic blur washes
+                                     * out GDI text and ignores SetWindowRgn, so opaque
+                                     * is required for dark text (Cream) and for exact
+                                     * region rounding. Glass is the only translucent one. */
 } ColorTheme;
 
 typedef struct {
     int   window_radius;            /* px; 0 = square */
     int   dwm_pref;                 /* THEME_DWMWCP_* */
-    bool  use_region;               /* shape via SetWindowRgn + AA outline (Soft only) */
+    bool  use_region;               /* clip via SetWindowRgn (Soft only — its radius is
+                                     * beyond DWM's reach; 1-bit edge, opaque-only).
+                                     * Everything else rounds via DWM (antialiased). */
+    bool  force_opaque;             /* shape needs a radius DWM can't round (Soft's 32px),
+                                     * so it forces opaque rendering even on acrylic colors
+                                     * — SetWindowRgn only clips an opaque window. */
     float selection_radius;
     float pill_radius;
 } ShapeTheme;

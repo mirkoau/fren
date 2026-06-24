@@ -25,7 +25,7 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
         .selection_fill = 0x4DFFFFFF,
         .border         = 0x33FFFFFF,
         .pill_border    = 0x4DFFFFFF,
-        .is_light       = false,
+        .opaque         = false,
     },
     [COLOR_THEME_CHARCOAL] = {
         .acrylic_tint   = 0xCC1B1C1D,
@@ -39,11 +39,14 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
         .separator      = RGB(55,55,55),
         .pill_text      = RGB(77,77,77),
         .calc_glyph     = RGB(125,165,205),
-        .prime          = RGB(0,0,0),
+        /* Charcoal renders OPAQUE: prime is the solid window background (the
+         * tint's RGB 0x1D1C1B). Acrylic would wash out region rounding and pick
+         * up the wallpaper, which looked broken with Soft's 32px corners. */
+        .prime          = RGB(29,28,27),
         .selection_fill = 0x4DFFFFFF,
         .border         = 0x33FFFFFF,
         .pill_border    = 0x4DFFFFFF,
-        .is_light       = false,
+        .opaque         = true,
     },
     [COLOR_THEME_CREAM] = {
         .acrylic_tint   = 0xCCE4F6FF,
@@ -61,25 +64,32 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
         .selection_fill = 0x1F000000,
         .border         = 0x26000000,
         .pill_border    = 0x33000000,
-        .is_light       = true,
+        .opaque         = true,
     },
 };
 
 static const ShapeTheme SHAPE_THEMES[SHAPE_THEME_COUNT] = {
     [SHAPE_THEME_DEFAULT] = {
-        /* 12px corners via a self-cut region (DWM rounding is a fixed ~8px and
-         * can't hit 12, which left the fill rounding tighter than the 12px
-         * border stroke). Region matches the stroke exactly; the AA border in
-         * paint_window hides the 1-bit region seam, as on Soft. */
-        .window_radius = 12, .dwm_pref = THEME_DWMWCP_DONOTROUND, .use_region = true,
+        /* DWM rounds every color natively at ~8px (window.c's DWM_ROUND_RADIUS)
+         * and the compositor antialiases the corners. No SetWindowRgn: its 1-bit
+         * mask would stair-step the opaque themes. Glass always rounded this way;
+         * now Charcoal/Cream match it exactly. window_radius is documentary here
+         * (effective_corner_radius derives the rendered 8px from DWM). */
+        .window_radius = 8, .dwm_pref = THEME_DWMWCP_ROUND, .use_region = false,
+        .force_opaque = false,
         .selection_radius = 10.0f, .pill_radius = 4.0f,
     },
     [SHAPE_THEME_SOFT] = {
+        /* 32px exceeds DWM's fixed rounding, and SetWindowRgn can't clip the
+         * acrylic blur — so Soft forces opaque rendering on every color, where
+         * the region clips cleanly to an exact 32px. */
         .window_radius = 32, .dwm_pref = THEME_DWMWCP_DONOTROUND, .use_region = true,
+        .force_opaque = true,
         .selection_radius = 31.0f, .pill_radius = 10.0f,
     },
     [SHAPE_THEME_SHARP] = {
         .window_radius = 0, .dwm_pref = THEME_DWMWCP_DONOTROUND, .use_region = false,
+        .force_opaque = false,
         .selection_radius = 0.0f, .pill_radius = 0.0f,
     },
 };
