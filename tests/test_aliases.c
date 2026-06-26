@@ -194,6 +194,85 @@ static int test_restore_defaults_clears_overrides(void)
     return fails;
 }
 
+static int test_commit_new_appends_user(void)
+{
+    int fails = 0;
+    printf("  test_commit_new_appends_user...\n");
+
+    AliasData ad;
+    aliases_init(&ad);
+    /* index out of range -> brand-new entry */
+    ASSERT(aliases_commit_edit(&ad, -1, L"gh", L"GitHub Desktop"), "commit new ok");
+    const Alias *a = alias_lookup(&ad, L"gh");
+    ASSERT(a != NULL, "gh present after commit");
+    if (a) {
+        ASSERT(wcscmp(a->target, L"GitHub Desktop") == 0, "gh target set");
+        ASSERT(a->user_added, "gh is user_added");
+    }
+    /* validation: empty key/target rejected, no mutation */
+    ASSERT(!aliases_commit_edit(&ad, -1, L"", L"x"), "empty key rejected");
+    ASSERT(!aliases_commit_edit(&ad, -1, L"x", L""), "empty target rejected");
+    return fails;
+}
+
+static int test_commit_default_same_key_overrides(void)
+{
+    int fails = 0;
+    printf("  test_commit_default_same_key_overrides...\n");
+
+    AliasData ad;
+    aliases_init(&ad);
+    parse_defaults_json(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]");
+
+    /* Edit the default at index 0, SAME key, new target. */
+    int idx = -1;
+    for (int i = 0; i < ad.count; i++) if (wcscmp(ad.entries[i].key, L"ff") == 0) idx = i;
+    ASSERT(idx >= 0, "found ff default");
+    ASSERT(aliases_commit_edit(&ad, idx, L"ff", L"FastForward"), "same-key edit ok");
+
+    /* Observable contract: key still active, new target wins. */
+    const Alias *a = alias_lookup(&ad, L"ff");
+    ASSERT(a != NULL && wcscmp(a->target, L"FastForward") == 0, "ff overridden in place");
+    return fails;
+}
+
+static int test_commit_default_key_change_tombstones_old(void)
+{
+    int fails = 0;
+    printf("  test_commit_default_key_change_tombstones_old...\n");
+
+    AliasData ad;
+    aliases_init(&ad);
+    parse_defaults_json(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]");
+
+    int idx = -1;
+    for (int i = 0; i < ad.count; i++) if (wcscmp(ad.entries[i].key, L"ff") == 0) idx = i;
+    ASSERT(aliases_commit_edit(&ad, idx, L"fx", L"Firefox"), "key-change edit ok");
+
+    ASSERT(alias_lookup(&ad, L"ff") == NULL, "old key ff no longer active (tombstoned)");
+    const Alias *fx = alias_lookup(&ad, L"fx");
+    ASSERT(fx != NULL && wcscmp(fx->target, L"Firefox") == 0, "new key fx active");
+    return fails;
+}
+
+static int test_commit_user_key_change_removes_old(void)
+{
+    int fails = 0;
+    printf("  test_commit_user_key_change_removes_old...\n");
+
+    AliasData ad;
+    aliases_init(&ad);
+    aliases_add_user(&ad, L"pw", L"Proton Pass");
+    int idx = -1;
+    for (int i = 0; i < ad.count; i++) if (wcscmp(ad.entries[i].key, L"pw") == 0) idx = i;
+
+    ASSERT(aliases_commit_edit(&ad, idx, L"pp", L"Proton Pass"), "user key-change ok");
+    ASSERT(alias_lookup(&ad, L"pw") == NULL, "old user key pw removed");
+    const Alias *pp = alias_lookup(&ad, L"pp");
+    ASSERT(pp != NULL && pp->user_added, "new user key pp present");
+    return fails;
+}
+
 int test_aliases_run(void)
 {
     int fails = 0;
@@ -206,6 +285,10 @@ int test_aliases_run(void)
     fails += test_user_overrides_default_on_collision();
     fails += test_malformed_user_json_is_ignored();
     fails += test_restore_defaults_clears_overrides();
+    fails += test_commit_new_appends_user();
+    fails += test_commit_default_same_key_overrides();
+    fails += test_commit_default_key_change_tombstones_old();
+    fails += test_commit_user_key_change_removes_old();
 
     printf("[aliases] %d failures\n\n", fails);
     return fails;

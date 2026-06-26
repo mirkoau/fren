@@ -59,4 +59,11 @@ bool aliases_add_user(AliasData *ad, const wchar_t *key, const wchar_t *target);
 bool aliases_remove_at(AliasData *ad, int index);   /* tombstones default, else removes outright */
 void aliases_restore_defaults(AliasData *ad);       /* clears tombstones, removes user entries that shadow defaults */
 
+/* Commit an add/edit from the settings inline editor. `index` identifies the
+ * row being edited (<0 or out of range = brand-new). Key unchanged -> override
+ * target; key changed -> remove old (tombstone default / delete user) then add
+ * new. Returns false on validation failure (empty/too-long key or target). */
+bool aliases_commit_edit(AliasData *ad, int index,
+                         const wchar_t *new_key, const wchar_t *new_target);
+
 #endif /* FREN_ALIASES_H */

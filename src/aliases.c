@@ -322,3 +322,30 @@ void aliases_restore_defaults(AliasData *ad)
     for (int i = dst; i < ad->count; i++) memset(&ad->entries[i], 0, sizeof(Alias));
     ad->count = dst;
 }
+
+bool aliases_commit_edit(AliasData *ad, int index,
+                         const wchar_t *new_key, const wchar_t *new_target)
+{
+    if (ad == NULL || new_key == NULL || new_target == NULL) return false;
+    if (new_key[0] == L'\0' || new_target[0] == L'\0') return false;
+    if (wcslen(new_key) >= ALIAS_KEY_MAX) return false;
+    if (wcslen(new_target) >= ALIAS_TARGET_MAX) return false;
+
+    /* Lowercase the new key so the unchanged/changed comparison matches the
+     * already-lowercased stored keys. */
+    wchar_t key_lower[ALIAS_KEY_MAX];
+    wcsncpy(key_lower, new_key, ALIAS_KEY_MAX);
+    key_lower[ALIAS_KEY_MAX - 1] = L'\0';
+    for (int i = 0; key_lower[i]; i++) key_lower[i] = (wchar_t)towlower(key_lower[i]);
+
+    /* Brand-new row. */
+    if (index < 0 || index >= ad->count)
+        return aliases_add_user(ad, key_lower, new_target);
+
+    /* Existing row: only remove-old when the key actually changed; otherwise
+     * aliases_add_user overrides the target and keeps the key active. */
+    if (wcscmp(ad->entries[index].key, key_lower) != 0) {
+        if (!aliases_remove_at(ad, index)) return false;
+    }
+    return aliases_add_user(ad, key_lower, new_target);
+}
