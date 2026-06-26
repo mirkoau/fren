@@ -156,6 +156,9 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max);
 static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max);
 static void build_blacklist(SettingsState *st, SettingsItem *o, int *n, int max);
 
+/* Defined further down; the list-page builders call it before its definition. */
+static int set_viewport_h(int page);
+
 int settings_build_items(SettingsState *st, SettingsItem *out, int max)
 {
     int n = 0;
