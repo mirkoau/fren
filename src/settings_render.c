@@ -1,6 +1,7 @@
 #include "settings_widgets.h"
 #include <wchar.h>
 #include <string.h>
+#include <stdio.h>
 
 /* ---- GDI+ flat C API (subset; mirror of window.c:27-71) ---------------- */
 typedef int GpStatus;
@@ -292,10 +293,91 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
 static const wchar_t *list_row_text(SettingsState *st, int idx)
 {
     if (st->page == SET_PAGE_DIRS) return st->cfg->indexed_directories[idx];
+    if (st->page == SET_PAGE_ALIASES && st->aliases) {
+        static wchar_t buf[ALIAS_KEY_MAX + ALIAS_TARGET_MAX + 8];
+        const Alias *a = &st->aliases->entries[idx];
+        _snwprintf(buf, ARRAYSIZE(buf), L"%s - %s", a->key, a->target);
+        buf[ARRAYSIZE(buf) - 1] = L'\0';
+        return buf;
+    }
     return L"";
 }
 
-static void build_aliases(SettingsState *s, SettingsItem *o, int *n, int m)  { (void)s;(void)o;(void)n;(void)m; }
+static int alias_active_count(const AliasData *ad)
+{
+    int c = 0;
+    if (!ad) return 0;
+    for (int i = 0; i < ad->count; i++) if (!ad->entries[i].tombstoned) c++;
+    return c;
+}
+
+static void emit_alias_editor(SettingsState *st, SettingsItem *o, int *n, int max, int ry)
+{
+    int sh = 19 + SET_SLOT_PY * 2;
+    int sy = ry + (SET_LISTROW_H - sh) / 2;
+    int short_w = 160;
+    int sx = SET_CONTENT_X;
+    push_item(o, n, max, SI_TEXT_SLOT, 0, false, sx, sy, sx + short_w, sy + sh);
+    int nx = sx + short_w + 20;   /* 20px gap holds the " - " separator */
+    push_item(o, n, max, SI_TEXT_SLOT, 1, false, nx, sy, SET_CONTENT_RIGHT, sy + sh);
+}
+
+static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max)
+{
+    AliasData *ad = st->aliases;
+    int sc  = st->scroll[SET_PAGE_ALIASES];
+    int top = SET_LIST_TOP;
+    int vb  = top + set_viewport_h(SET_PAGE_ALIASES);
+    int vis = 0;
+
+    if (ad) {
+        for (int i = 0; i < ad->count; i++) {
+            if (ad->entries[i].tombstoned) continue;
+            int ry = top - sc + vis * SET_LISTROW_H;
+            if (ry >= top && ry + SET_LISTROW_H <= vb) {
+                if (st->editing && st->edit_index == i)
+                    emit_alias_editor(st, o, n, max, ry);
+                else
+                    push_item(o, n, max, SI_LIST_ROW, i, false,
+                              SET_CONTENT_X, ry, SET_CONTENT_RIGHT, ry + SET_LISTROW_H);
+            }
+            vis++;
+        }
+        if (st->editing && st->edit_index < 0) {   /* add-new trailing editor */
+            int ry = top - sc + vis * SET_LISTROW_H;
+            if (ry >= top && ry + SET_LISTROW_H <= vb)
+                emit_alias_editor(st, o, n, max, ry);
+            vis++;
+        }
+    }
+
+    int vh = set_viewport_h(SET_PAGE_ALIASES);
+    int ch = vis * SET_LISTROW_H;
+    if (ch > vh) {
+        int thumb_h = vh * vh / ch; if (thumb_h < 20) thumb_h = 20;
+        int maxs = ch - vh;
+        int ty = top + (maxs > 0 ? sc * (vh - thumb_h) / maxs : 0);
+        push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
+                  SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
+    }
+
+    int bh = 19 + SET_BTN_PY * 2;
+    if (st->editing) {
+        int cw = set_measure(st->hFontBody, L"Cancel") + SET_BTN_PX * 2;
+        push_item(o, n, max, SI_BUTTON, SET_BTN_CANCEL, false,
+                  SET_BAR_X0, SET_BAR_Y, SET_BAR_X0 + cw, SET_BAR_Y + bh);
+    } else {
+        int aw = set_measure(st->hFontBody, L"Add New")  + SET_BTN_PX*2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
+        int rw = set_measure(st->hFontBody, L"Remove")   + SET_BTN_PX*2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
+        int ew = set_measure(st->hFontBody, L"Edit")     + SET_BTN_PX*2;
+        push_item(o, n, max, SI_BUTTON, SET_BTN_ALIAS_ADD, false,
+                  SET_BAR_X0, SET_BAR_Y, SET_BAR_X0 + aw, SET_BAR_Y + bh);
+        push_item(o, n, max, SI_BUTTON, SET_BTN_ALIAS_REMOVE, st->list_sel < 0,
+                  SET_BAR_X1, SET_BAR_Y, SET_BAR_X1 + rw, SET_BAR_Y + bh);
+        push_item(o, n, max, SI_BUTTON, SET_BTN_ALIAS_EDIT, st->list_sel < 0,
+                  SET_BAR_X2, SET_BAR_Y, SET_BAR_X2 + ew, SET_BAR_Y + bh);
+    }
+}
 static void build_blacklist(SettingsState *s, SettingsItem *o, int *n, int m){ (void)s;(void)o;(void)n;(void)m; }
 
 static int set_rows_per_page(void)
@@ -312,7 +394,12 @@ int settings_content_height(SettingsState *st)
 {
     switch (st->page) {
     case SET_PAGE_DIRS: return st->cfg->indexed_dir_count * SET_LISTROW_H;
-    default: return 0;   /* Tasks 7-8 add ALIASES / BLACKLIST */
+    case SET_PAGE_ALIASES: {
+        int c = alias_active_count(st->aliases);
+        if (st->editing && st->edit_index < 0) c += 1;
+        return c * SET_LISTROW_H;
+    }
+    default: return 0;   /* Task 8 adds BLACKLIST */
     }
 }
 
@@ -513,6 +600,55 @@ static void paint_dirs_text(SettingsState *st, HDC dc, GpGraphics *g)
     }
 }
 
+static int set_text_w_dc(HDC dc, const wchar_t *s)
+{
+    SIZE sz = {0,0};
+    GetTextExtentPoint32W(dc, s, (int)wcslen(s), &sz);
+    return sz.cx;
+}
+
+static void draw_text_slot(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
+                           const wchar_t *text, const wchar_t *placeholder,
+                           bool focused, bool caret_on)
+{
+    if (g)
+        gp_fill_rr(g, (float)r->left, (float)r->top, (float)(r->right-r->left),
+                   (float)(r->bottom-r->top), SET_SLOT_R, SET_ARGB_SLOT_BG);
+    SelectObject(dc, f);
+    int tx = r->left + SET_SLOT_PX;
+    bool empty = (text == NULL || text[0] == L'\0');
+    SetTextColor(dc, empty ? SET_TXT_20 : SET_TXT_80);
+    RECT t = { tx, r->top, r->right - SET_SLOT_PX, r->bottom };
+    DrawTextW(dc, empty ? placeholder : text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    if (focused && caret_on) {
+        int cx = tx + (empty ? 0 : set_text_w_dc(dc, text));
+        HPEN pen = CreatePen(PS_SOLID, 1, SET_TXT_WHITE);
+        HPEN op = (HPEN)SelectObject(dc, pen);
+        MoveToEx(dc, cx, r->top + 6, NULL);
+        LineTo(dc, cx, r->bottom - 6);
+        SelectObject(dc, op);
+        DeleteObject(pen);
+    }
+}
+
+static void paint_aliases_text(SettingsState *st, HDC dc, GpGraphics *g)
+{
+    SelectObject(dc, st->hFontBody);
+    SetTextColor(dc, SET_TXT_60);
+    RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + 20 };
+    DrawTextW(dc, L"Shorthands that jump straight to an app, e.g. \"ff\" - Firefox.",
+              -1, &d, DT_LEFT | DT_TOP | DT_SINGLELINE);
+    if (g) {
+        GpPen *pen = NULL;
+        GdipCreatePen1(SET_ARGB_DIVIDER, 1.0f, UnitPixel, &pen);
+        if (pen) {
+            GdipDrawLine(g, pen, (float)SET_BAR_X0, (float)SET_LIST_DIV_Y,
+                         (float)SET_CONTENT_RIGHT, (float)SET_LIST_DIV_Y);
+            GdipDeletePen(pen);
+        }
+    }
+}
+
 static void draw_close(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
 static void draw_nav(GpGraphics *g, HDC dc, SettingsState *st, const SettingsItem *it);
 static void draw_revert(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
@@ -589,6 +725,20 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
                         is_hover(st, SI_BUTTON, it->index), it->disabled);
             break;
         }
+        case SI_TEXT_SLOT: {
+            const wchar_t *txt = (it->index == 0) ? st->edit_key : st->edit_target;
+            const wchar_t *ph  = (it->index == 0) ? L"Shortcut (max. 4 characters)"
+                                                  : L"Application name";
+            if (it->index == 1) {   /* " - " separator left of the name slot */
+                SelectObject(memDC, st->hFontBody);
+                SetTextColor(memDC, SET_TXT_60);
+                RECT s = { it->rect.left - 20, it->rect.top, it->rect.left, it->rect.bottom };
+                DrawTextW(memDC, L"-", -1, &s, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            draw_text_slot(g, memDC, st->hFontBody, &it->rect, txt, ph,
+                           st->edit_slot == it->index, st->caret_on);
+            break;
+        }
         default: break;
         }
     }
@@ -597,6 +747,7 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
     case SET_PAGE_GENERAL: paint_general_text(st, memDC); break;
     case SET_PAGE_THEME:   paint_theme_text(st, memDC);   break;
     case SET_PAGE_DIRS:    paint_dirs_text(st, memDC, g); break;
+    case SET_PAGE_ALIASES: paint_aliases_text(st, memDC, g); break;
     default: break;
     }
 

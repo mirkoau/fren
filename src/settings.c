@@ -3,6 +3,7 @@
 #include <dwmapi.h>
 #include <wchar.h>
 #include <string.h>
+#include <wctype.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <objbase.h>
@@ -62,6 +63,8 @@ static void settings_do_revert(SettingsState *st)
  * settings_dispatch_page (declared here, defined as a stub until Task 4). */
 static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it);
 static bool settings_dispatch_button(SettingsState *st, int id);
+static void settings_alias_paste(SettingsState *st);
+static void settings_ensure_visible(SettingsState *st);
 
 static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
 {
@@ -146,12 +149,149 @@ static bool settings_remove_directory(SettingsState *st)
     return true;
 }
 
+static int settings_rows_per_page(void)
+{
+    return (SET_LIST_DIV_Y - SET_LIST_TOP) / SET_LISTROW_H;
+}
+
+static void settings_ensure_visible(SettingsState *st)
+{
+    if (st->list_sel < 0) return;
+    if (st->page != SET_PAGE_DIRS && st->page != SET_PAGE_BLACKLIST &&
+        st->page != SET_PAGE_ALIASES) return;
+    int pos = st->list_sel;
+    if (st->page == SET_PAGE_ALIASES && st->aliases) {
+        pos = 0;
+        for (int i = 0; i < st->list_sel && i < st->aliases->count; i++)
+            if (!st->aliases->entries[i].tombstoned) pos++;
+    }
+    int H = SET_LISTROW_H;
+    int first = st->scroll[st->page] / H;
+    int rows  = settings_rows_per_page();
+    if (pos < first)              st->scroll[st->page] = pos * H;
+    else if (pos >= first + rows) st->scroll[st->page] = (pos - rows + 1) * H;
+    settings_clamp_scroll(st);
+}
+
+static void settings_caret_start(SettingsState *st)
+{
+    st->caret_on = true;
+    SetTimer(st->hwnd, SET_CARET_TIMER, 500, NULL);
+}
+static void settings_caret_stop(SettingsState *st)
+{
+    KillTimer(st->hwnd, SET_CARET_TIMER);
+    st->caret_on = false;
+}
+
+static void settings_alias_begin_add(SettingsState *st)
+{
+    st->editing = true; st->edit_index = -1; st->edit_slot = 0;
+    st->edit_key[0] = L'\0'; st->edit_target[0] = L'\0';
+    st->scroll[SET_PAGE_ALIASES] = 1 << 30;   /* jump to the trailing editor */
+    settings_clamp_scroll(st);
+    settings_caret_start(st);
+}
+
+static void settings_alias_begin_edit(SettingsState *st)
+{
+    int sel = st->list_sel;
+    if (!st->aliases || sel < 0 || sel >= st->aliases->count) return;
+    if (st->aliases->entries[sel].tombstoned) return;
+    st->editing = true; st->edit_index = sel; st->edit_slot = 0;
+    wcsncpy(st->edit_key, st->aliases->entries[sel].key, ALIAS_KEY_MAX);
+    st->edit_key[ALIAS_KEY_MAX - 1] = L'\0';
+    wcsncpy(st->edit_target, st->aliases->entries[sel].target, ALIAS_TARGET_MAX);
+    st->edit_target[ALIAS_TARGET_MAX - 1] = L'\0';
+    settings_caret_start(st);
+}
+
+static bool settings_alias_remove(SettingsState *st)
+{
+    int sel = st->list_sel;
+    if (!st->aliases || sel < 0 || sel >= st->aliases->count) return false;
+    if (!aliases_remove_at(st->aliases, sel)) return false;
+    st->list_sel = -1;
+    settings_clamp_scroll(st);
+    return true;
+}
+
+static void settings_alias_cancel(SettingsState *st)
+{
+    st->editing = false; st->edit_index = -1;
+    settings_caret_stop(st);
+}
+
+/* Returns true if committed (editing closed); false = invalid, stay in edit. */
+static bool settings_alias_commit(SettingsState *st)
+{
+    if (!aliases_commit_edit(st->aliases, st->edit_index, st->edit_key, st->edit_target))
+        return false;
+    st->editing = false; st->edit_index = -1; st->list_sel = -1;
+    settings_caret_stop(st);
+    settings_clamp_scroll(st);
+    return true;
+}
+
+static void settings_alias_paste(SettingsState *st)
+{
+    if (!OpenClipboard(st->hwnd)) return;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (h) {
+        const wchar_t *src = (const wchar_t *)GlobalLock(h);
+        if (src) {
+            if (st->edit_slot == 0) {
+                int len = (int)wcslen(st->edit_key);
+                for (const wchar_t *p = src; *p && len < 4; p++) {
+                    if (*p == L'\n' || *p == L'\r' || *p == L'\t') continue;
+                    st->edit_key[len++] = (wchar_t)towlower(*p);
+                }
+                st->edit_key[len] = L'\0';
+            } else {
+                int len = (int)wcslen(st->edit_target);
+                for (const wchar_t *p = src; *p && len < ALIAS_TARGET_MAX - 1; p++) {
+                    if (*p == L'\n' || *p == L'\r') continue;
+                    st->edit_target[len++] = *p;
+                }
+                st->edit_target[len] = L'\0';
+            }
+            GlobalUnlock(h);
+        }
+    }
+    CloseClipboard();
+}
+
+static void settings_move_selection(SettingsState *st, int dir)
+{
+    if (st->page == SET_PAGE_DIRS || st->page == SET_PAGE_BLACKLIST) {
+        int c = (st->page == SET_PAGE_DIRS)
+                ? st->cfg->indexed_dir_count
+                : (st->blocklist ? st->blocklist->count : 0);
+        if (c == 0) return;
+        int s = (st->list_sel < 0) ? (dir > 0 ? 0 : c - 1) : st->list_sel + dir;
+        if (s < 0) s = 0; if (s >= c) s = c - 1;
+        st->list_sel = s;
+    } else if (st->page == SET_PAGE_ALIASES && st->aliases) {
+        int i = st->list_sel;
+        if (i < 0) { i = (dir > 0) ? -1 : st->aliases->count; }
+        do { i += dir; } while (i >= 0 && i < st->aliases->count &&
+                                st->aliases->entries[i].tombstoned);
+        if (i >= 0 && i < st->aliases->count) st->list_sel = i;
+    } else return;
+    settings_ensure_visible(st);
+    InvalidateRect(st->hwnd, NULL, FALSE);
+}
+
 static bool settings_dispatch_button(SettingsState *st, int id)
 {
     switch (id) {
-    case SET_BTN_ADD_DIR:    return settings_add_directory(st);
-    case SET_BTN_REMOVE_DIR: return settings_remove_directory(st);
-    default: return false;   /* Tasks 7-8 add alias / blocklist / cancel */
+    case SET_BTN_ADD_DIR:        return settings_add_directory(st);
+    case SET_BTN_REMOVE_DIR:     return settings_remove_directory(st);
+    case SET_BTN_ALIAS_ADD:      settings_alias_begin_add(st);  return true;
+    case SET_BTN_ALIAS_EDIT:     settings_alias_begin_edit(st); return true;
+    case SET_BTN_ALIAS_REMOVE:   return settings_alias_remove(st);
+    case SET_BTN_CANCEL:         settings_alias_cancel(st);     return true;
+    default: return false;
     }
 }
 
@@ -177,8 +317,69 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     }
     case WM_KEYDOWN:
         if (!st) break;
+        if (st->editing) {
+            switch (wParam) {
+            case VK_ESCAPE:
+                settings_alias_cancel(st); InvalidateRect(hwnd, NULL, TRUE); return 0;
+            case VK_RETURN:
+                if (settings_alias_commit(st)) InvalidateRect(hwnd, NULL, TRUE);
+                return 0;
+            case VK_TAB:
+                st->edit_slot ^= 1; st->caret_on = true;
+                InvalidateRect(hwnd, NULL, FALSE); return 0;
+            case VK_BACK: {
+                wchar_t *b = (st->edit_slot == 0) ? st->edit_key : st->edit_target;
+                int len = (int)wcslen(b);
+                if (len > 0) b[len - 1] = L'\0';
+                st->caret_on = true; InvalidateRect(hwnd, NULL, FALSE); return 0;
+            }
+            case 'V':
+                if (GetKeyState(VK_CONTROL) & 0x8000) {
+                    settings_alias_paste(st);
+                    st->caret_on = true; InvalidateRect(hwnd, NULL, FALSE);
+                }
+                return 0;
+            }
+            return 0;   /* swallow other keys while editing */
+        }
         if (wParam == VK_ESCAPE) { DestroyWindow(hwnd); return 0; }
+        if (wParam == VK_DOWN) { settings_move_selection(st, 1);  return 0; }
+        if (wParam == VK_UP)   { settings_move_selection(st, -1); return 0; }
         break;
+    case WM_CHAR:
+        if (!st || !st->editing) break;
+        {
+            wchar_t ch = (wchar_t)wParam;
+            if (ch < 32) return 0;   /* control chars handled in WM_KEYDOWN */
+            if (st->edit_slot == 0) {
+                int len = (int)wcslen(st->edit_key);
+                if (len < 4) { st->edit_key[len] = (wchar_t)towlower(ch); st->edit_key[len+1] = L'\0'; }
+            } else {
+                int len = (int)wcslen(st->edit_target);
+                if (len < ALIAS_TARGET_MAX - 1) { st->edit_target[len] = ch; st->edit_target[len+1] = L'\0'; }
+            }
+            st->caret_on = true; InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+    case WM_TIMER:
+        if (st && wParam == SET_CARET_TIMER) {
+            st->caret_on = !st->caret_on;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    case WM_LBUTTONDBLCLK: {
+        if (!st || st->page != SET_PAGE_ALIASES || st->editing) break;
+        SettingsItem items[SET_MAX_ITEMS];
+        int n = settings_build_items(st, items, SET_MAX_ITEMS);
+        int hit = settings_hit_test(st, (int)(short)LOWORD(lParam),
+                                    (int)(short)HIWORD(lParam), items, n);
+        if (hit >= 0 && items[hit].kind == SI_LIST_ROW) {
+            st->list_sel = items[hit].index;
+            settings_alias_begin_edit(st);
+            InvalidateRect(hwnd, NULL, TRUE);
+        }
+        return 0;
+    }
     case WM_MOUSEMOVE: {
         if (!st) break;
         if (st->dragging) {
@@ -222,6 +423,19 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         int n = settings_build_items(st, items, SET_MAX_ITEMS);
         int hit = settings_hit_test(st, (int)(short)LOWORD(lParam),
                                     (int)(short)HIWORD(lParam), items, n);
+        if (st->editing) {
+            if (hit >= 0 && items[hit].kind == SI_TEXT_SLOT) {
+                st->edit_slot = items[hit].index; st->caret_on = true;
+                InvalidateRect(hwnd, NULL, FALSE);
+            } else if (hit >= 0 && items[hit].kind == SI_BUTTON &&
+                       items[hit].index == SET_BTN_CANCEL) {
+                settings_alias_cancel(st); InvalidateRect(hwnd, NULL, TRUE);
+            } else {
+                if (settings_alias_commit(st)) InvalidateRect(hwnd, NULL, TRUE);
+                /* invalid commit: stay in edit, no-op */
+            }
+            return 0;
+        }
         if (hit < 0 || items[hit].disabled) return 0;
         const SettingsItem *it = &items[hit];
         switch (it->kind) {
@@ -269,7 +483,7 @@ void settings_show(HWND parent, HINSTANCE hInstance,
         WNDCLASSEXW wc;
         memset(&wc, 0, sizeof(wc));
         wc.cbSize        = sizeof(wc);
-        wc.style         = CS_HREDRAW | CS_VREDRAW;
+        wc.style         = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
         wc.lpfnWndProc   = settings_proc;
         wc.hInstance     = hInstance;
         wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
