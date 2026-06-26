@@ -28,6 +28,43 @@ static void settings_apply_acrylic(HWND hwnd)
 static const wchar_t SETTINGS_CLASS[] = L"FrenSettings";
 #define SET_CARET_TIMER 1
 
+static int settings_hit_test(SettingsState *st, int mx, int my,
+                             SettingsItem *items, int n)
+{
+    /* topmost wins: scan from the end (content appended last). */
+    for (int i = n - 1; i >= 0; i--) {
+        const RECT *r = &items[i].rect;
+        if (mx >= r->left && mx < r->right && my >= r->top && my < r->bottom)
+            return i;
+    }
+    return -1;
+}
+
+static void settings_do_revert(SettingsState *st)
+{
+    int r = MessageBoxW(st->hwnd,
+        L"Reset all fren settings to defaults? This clears your aliases, "
+        L"blocked entries, and indexed folders.",
+        L"Revert to Default", MB_YESNO | MB_ICONWARNING);
+    if (r != IDYES) return;
+    config_defaults(st->cfg);
+    if (st->aliases) aliases_restore_defaults(st->aliases);
+    if (st->blocklist) st->blocklist->count = 0;
+    st->list_sel = -1;
+    st->editing = false;
+    InvalidateRect(st->hwnd, NULL, TRUE);
+}
+
+/* Click dispatch for chrome items; page items handled in later tasks via
+ * settings_dispatch_page (declared here, defined as a stub until Task 4). */
+static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it);
+
+static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
+{
+    (void)st; (void)it;
+    return false; /* not handled */
+}
+
 static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     SettingsState *st = (SettingsState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -52,6 +89,53 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (!st) break;
         if (wParam == VK_ESCAPE) { DestroyWindow(hwnd); return 0; }
         break;
+    case WM_MOUSEMOVE: {
+        if (!st) break;
+        SettingsItem items[SET_MAX_ITEMS];
+        int n = settings_build_items(st, items, SET_MAX_ITEMS);
+        int hit = settings_hit_test(st, (int)(short)LOWORD(lParam),
+                                    (int)(short)HIWORD(lParam), items, n);
+        SettingsItemKind hk = SI_NAV; int hi = -1; bool has = false;
+        if (hit >= 0 && !items[hit].disabled) {
+            hk = items[hit].kind; hi = items[hit].index; has = true;
+        }
+        if (has != st->has_hover || hk != st->hover_kind || hi != st->hover_index) {
+            st->has_hover = has; st->hover_kind = hk; st->hover_index = hi;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (st && st->has_hover && LOWORD(lParam) == HTCLIENT) {
+            SetCursor(LoadCursorW(NULL, IDC_HAND));
+            return TRUE;
+        }
+        break;
+    case WM_LBUTTONDOWN: {
+        if (!st) break;
+        SettingsItem items[SET_MAX_ITEMS];
+        int n = settings_build_items(st, items, SET_MAX_ITEMS);
+        int hit = settings_hit_test(st, (int)(short)LOWORD(lParam),
+                                    (int)(short)HIWORD(lParam), items, n);
+        if (hit < 0 || items[hit].disabled) return 0;
+        const SettingsItem *it = &items[hit];
+        switch (it->kind) {
+        case SI_CLOSE: DestroyWindow(hwnd); return 0;
+        case SI_NAV:
+            if (st->page != it->index) {
+                st->page = it->index;
+                st->list_sel = -1;
+                st->editing = false;
+                InvalidateRect(hwnd, NULL, TRUE);
+            }
+            return 0;
+        case SI_REVERT: settings_do_revert(st); return 0;
+        default:
+            if (settings_dispatch_page(st, it))
+                InvalidateRect(hwnd, NULL, TRUE);
+            return 0;
+        }
+    }
     case WM_DESTROY:
         if (st) st->done = true;
         return 0;
