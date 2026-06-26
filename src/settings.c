@@ -83,6 +83,18 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
             st->cfg->index_frequency = ord[o];
             return true;
         }
+        if (grp == SET_PG_COLOR) {
+            static const ColorThemeId c[3] = {
+                COLOR_THEME_GLASS, COLOR_THEME_CHARCOAL, COLOR_THEME_CREAM };
+            st->cfg->color_theme = c[o];
+            return true;
+        }
+        if (grp == SET_PG_SHAPE) {
+            static const ShapeThemeId s[3] = {
+                SHAPE_THEME_DEFAULT, SHAPE_THEME_SHARP, SHAPE_THEME_SOFT };
+            st->cfg->shape_theme = s[o];
+            return true;
+        }
     }
     return false;
 }

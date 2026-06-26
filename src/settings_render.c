@@ -118,6 +118,24 @@ static const IndexFrequency FREQ_PILL_ORDER[5] = {
     FREQ_EVERY_30_MIN, FREQ_EVERY_15_MIN
 };
 
+static const wchar_t *COLOR_PILL_LABELS[3] = {
+    L"Default Glass", L"Charcoal Dark", L"Cream Light"
+};
+static const ColorThemeId COLOR_PILL_ORDER[3] = {
+    COLOR_THEME_GLASS, COLOR_THEME_CHARCOAL, COLOR_THEME_CREAM
+};
+static const wchar_t *SHAPE_PILL_LABELS[3] = {
+    L"Default Round", L"Rock Sharp", L"Cloud Soft"   /* mock order */
+};
+static const ShapeThemeId SHAPE_PILL_ORDER[3] = {
+    SHAPE_THEME_DEFAULT, SHAPE_THEME_SHARP, SHAPE_THEME_SOFT
+};
+
+#define THEME_COLOR_LABEL_Y  78
+#define THEME_COLOR_PILLS_Y 102
+#define THEME_SHAPE_LABEL_Y 147
+#define THEME_SHAPE_PILLS_Y 171
+
 static SettingsItem *push_item(SettingsItem *out, int *n, int max,
                                SettingsItemKind k, int idx, bool dis,
                                int l, int t, int r, int b)
@@ -217,7 +235,24 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
     GEN_TOGGLE(5, SET_TOG_PF, false);
     #undef GEN_TOGGLE
 }
-static void build_theme(SettingsState *s, SettingsItem *o, int *n, int m)    { (void)s;(void)o;(void)n;(void)m; }
+static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max)
+{
+    int pill_h = 19 + SET_PILL_PY * 2;
+    int px = SET_CONTENT_X;
+    for (int i = 0; i < 3; i++) {
+        int w = set_measure(st->hFontBody, COLOR_PILL_LABELS[i]) + SET_PILL_PX * 2;
+        push_item(o, n, max, SI_PILL, SET_PILL_ENCODE(SET_PG_COLOR, i), false,
+                  px, THEME_COLOR_PILLS_Y, px + w, THEME_COLOR_PILLS_Y + pill_h);
+        px += w + SET_PILL_GAP;
+    }
+    px = SET_CONTENT_X;
+    for (int i = 0; i < 3; i++) {
+        int w = set_measure(st->hFontBody, SHAPE_PILL_LABELS[i]) + SET_PILL_PX * 2;
+        push_item(o, n, max, SI_PILL, SET_PILL_ENCODE(SET_PG_SHAPE, i), false,
+                  px, THEME_SHAPE_PILLS_Y, px + w, THEME_SHAPE_PILLS_Y + pill_h);
+        px += w + SET_PILL_GAP;
+    }
+}
 static void build_dirs(SettingsState *s, SettingsItem *o, int *n, int m)     { (void)s;(void)o;(void)n;(void)m; }
 static void build_aliases(SettingsState *s, SettingsItem *o, int *n, int m)  { (void)s;(void)o;(void)n;(void)m; }
 static void build_blacklist(SettingsState *s, SettingsItem *o, int *n, int m){ (void)s;(void)o;(void)n;(void)m; }
@@ -274,18 +309,32 @@ static bool toggle_on(SettingsState *st, int id)
     }
 }
 
-/* pill_label / pill_selected handle the FREQ group now; Task 5 extends them. */
+/* pill_label / pill_selected: FREQ + COLOR + SHAPE groups. */
 static const wchar_t *pill_label(int idx)
 {
-    int grp = SET_PILL_GROUP(idx), o = SET_PILL_OPTION(idx);
-    if (grp == SET_PG_FREQ) return FREQ_PILL_LABELS[o];
+    int g = SET_PILL_GROUP(idx), o = SET_PILL_OPTION(idx);
+    if (g == SET_PG_FREQ)  return FREQ_PILL_LABELS[o];
+    if (g == SET_PG_COLOR) return COLOR_PILL_LABELS[o];
+    if (g == SET_PG_SHAPE) return SHAPE_PILL_LABELS[o];
     return L"";
 }
 static bool pill_selected(SettingsState *st, int idx)
 {
-    int grp = SET_PILL_GROUP(idx), o = SET_PILL_OPTION(idx);
-    if (grp == SET_PG_FREQ) return st->cfg->index_frequency == FREQ_PILL_ORDER[o];
+    int g = SET_PILL_GROUP(idx), o = SET_PILL_OPTION(idx);
+    if (g == SET_PG_FREQ)  return st->cfg->index_frequency == FREQ_PILL_ORDER[o];
+    if (g == SET_PG_COLOR) return st->cfg->color_theme == COLOR_PILL_ORDER[o];
+    if (g == SET_PG_SHAPE) return st->cfg->shape_theme == SHAPE_PILL_ORDER[o];
     return false;
+}
+
+static void paint_theme_text(SettingsState *st, HDC dc)
+{
+    SelectObject(dc, st->hFontBody);
+    SetTextColor(dc, SET_TXT_60);
+    RECT c = { SET_CONTENT_X, THEME_COLOR_LABEL_Y, SET_CONTENT_RIGHT, THEME_COLOR_LABEL_Y + 20 };
+    DrawTextW(dc, L"Colour", -1, &c, DT_LEFT | DT_TOP | DT_SINGLELINE);
+    RECT s = { SET_CONTENT_X, THEME_SHAPE_LABEL_Y, SET_CONTENT_RIGHT, THEME_SHAPE_LABEL_Y + 20 };
+    DrawTextW(dc, L"Shape", -1, &s, DT_LEFT | DT_TOP | DT_SINGLELINE);
 }
 
 static void paint_general_text(SettingsState *st, HDC dc)
@@ -365,6 +414,7 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
 
     switch (st->page) {
     case SET_PAGE_GENERAL: paint_general_text(st, memDC); break;
+    case SET_PAGE_THEME:   paint_theme_text(st, memDC);   break;
     default: break;
     }
 
