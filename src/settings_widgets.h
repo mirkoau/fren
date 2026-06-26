@@ -1,0 +1,183 @@
+#ifndef FREN_SETTINGS_WIDGETS_H
+#define FREN_SETTINGS_WIDGETS_H
+
+#include <windows.h>
+#include <stdbool.h>
+#include "config.h"
+#include "aliases.h"
+#include "blocklist.h"
+
+/* ---- Panel geometry (logical px; OS scales for DPI) -------------------- */
+#define SET_PANEL_W      840
+#define SET_PANEL_H      500
+#define SET_PAD          15
+#define SET_DWM_RADIUS    8     /* DWMWCP_ROUND ~8px */
+#define SET_CORNER_R      8.0f  /* AA border stroke radius (matches DWM edge) */
+
+#define SET_TITLE_PX     24
+#define SET_BODY_PX      14
+
+#define SET_CLOSE_SZ     24
+#define SET_CLOSE_R       4.0f
+#define SET_HEADER_DIV_Y 62
+
+#define SET_SIDEBAR_X    15
+#define SET_SIDEBAR_Y    78
+#define SET_SIDEBAR_W   167
+#define SET_NAV_H        27    /* 14px text + py ~6 */
+#define SET_NAV_GAP       4
+#define SET_NAV_R         6.0f
+
+#define SET_CONTENT_X   232
+#define SET_CONTENT_Y    78
+#define SET_CONTENT_RIGHT (SET_PANEL_W - SET_PAD)   /* 825 */
+#define SET_CONTENT_BOTTOM (SET_PANEL_H - SET_PAD)  /* 485 (General, no action bar) */
+#define SET_LIST_DIV_Y  (SET_PANEL_H - 64)          /* 436: divider above action bar */
+
+#define SET_ROW_GAP      20
+#define SET_CTRL_GAP     25
+
+#define SET_TOGGLE_W     42
+#define SET_TOGGLE_H     26
+#define SET_TOGGLE_R      4.0f
+#define SET_TOGGLE_KNOB  20
+#define SET_TOGGLE_KNOB_R 2.0f
+#define SET_TOGGLE_INSET  3
+
+#define SET_PILL_PX      10
+#define SET_PILL_PY       5
+#define SET_PILL_R        6.0f
+#define SET_PILL_GAP      5
+
+#define SET_BTN_PX       10
+#define SET_BTN_PY        5
+#define SET_BTN_R         6.0f
+#define SET_BTN_ICON     24
+#define SET_BTN_ICON_GAP 10
+
+#define SET_LISTROW_PX    8
+#define SET_LISTROW_PY    4
+#define SET_LISTROW_H    27
+#define SET_LISTROW_R     6.0f
+
+#define SET_SLOT_R        6.0f
+#define SET_SLOT_PX       8
+#define SET_SLOT_PY       4
+
+#define SET_SCROLL_X    820
+#define SET_SCROLL_TRACK_W 1
+#define SET_SCROLL_THUMB_W 5
+#define SET_SCROLL_THUMB_R 1.0f
+
+/* Action-bar button x positions (spec: left-242 / left-364 / left-478). */
+#define SET_BAR_X0      242
+#define SET_BAR_X1      364
+#define SET_BAR_X2      478
+#define SET_BAR_Y       (SET_PANEL_H - SET_PAD - 29)  /* 29 = pill height @14px */
+
+/* ---- Acrylic tint (AABBGGRR for ACCENT_POLICY.GradientColor) ----------- */
+#define SET_ACRYLIC_TINT 0x66000000u   /* 40% black */
+
+/* ---- GDI+ fills: ARGB 0xAARRGGBB --------------------------------------- */
+#define SET_ARGB_ACCENT      0xFFE3713Fu
+#define SET_ARGB_PANEL_BORDER 0x33FFFFFFu
+#define SET_ARGB_DIVIDER     0x1AFFFFFFu
+#define SET_ARGB_NAV_SEL     0x1AFFFFFFu
+#define SET_ARGB_HOVER       0x0DFFFFFFu
+#define SET_ARGB_CLOSE_BG    0x33000000u
+#define SET_ARGB_REVERT_BG   0x33000000u
+#define SET_ARGB_REVERT_BORDER 0x33FFFFFFu
+#define SET_ARGB_TOG_OFF_TRACK 0x33000000u
+#define SET_ARGB_TOG_OFF_KNOB  0xCCDFDFDFu
+#define SET_ARGB_TOG_ON_TRACK  0xFFE3713Fu
+#define SET_ARGB_TOG_ON_KNOB   0xCC303030u
+#define SET_ARGB_PILL_SEL_BG   0xFFE3713Fu
+#define SET_ARGB_PILL_BORDER   0x33FFFFFFu
+#define SET_ARGB_PILL_UNSEL_BG 0x33000000u
+#define SET_ARGB_LISTROW_SEL   0x1AFFFFFFu
+#define SET_ARGB_SLOT_BG       0x1AFFFFFFu
+#define SET_ARGB_SCROLL_TRACK  0x1AD9D9D9u
+#define SET_ARGB_SCROLL_THUMB  0xFFFFFFFFu
+
+/* ---- GDI text: opaque COLORREF (white * alpha flattened over dark) ------ */
+#define SET_TXT_WHITE  RGB(255,255,255)
+#define SET_TXT_80     RGB(204,204,204)
+#define SET_TXT_60     RGB(153,153,153)
+#define SET_TXT_40     RGB(102,102,102)
+#define SET_TXT_20     RGB(51,51,51)
+#define SET_TXT_PILL_SEL RGB(48,48,48)   /* dark text on accent pill */
+
+/* ---- Item kinds (spec) ------------------------------------------------- */
+typedef enum {
+    SI_NAV, SI_TOGGLE, SI_PILL, SI_LIST_ROW, SI_BUTTON,
+    SI_TEXT_SLOT, SI_SCROLL_THUMB, SI_CLOSE, SI_REVERT
+} SettingsItemKind;
+
+typedef struct {
+    SettingsItemKind kind;
+    RECT rect;       /* client coords, post-scroll */
+    int  index;      /* see encoding constants below */
+    bool disabled;   /* e.g. Show Popular Shortcuts */
+} SettingsItem;
+
+/* Pill index encoding: group*100 + option (keeps SettingsItem.index a plain int
+ * per spec). */
+#define SET_PG_FREQ   0
+#define SET_PG_COLOR  1
+#define SET_PG_SHAPE  2
+#define SET_PILL_GROUP(i)  ((i) / 100)
+#define SET_PILL_OPTION(i) ((i) % 100)
+#define SET_PILL_ENCODE(g,o) ((g) * 100 + (o))
+
+/* Toggle ids (SI_TOGGLE.index). */
+enum { SET_TOG_STARTUP, SET_TOG_FULLSCREEN, SET_TOG_POPULAR,
+       SET_TOG_STEAM, SET_TOG_PF };
+
+/* Button ids (SI_BUTTON.index). */
+enum { SET_BTN_ADD_DIR, SET_BTN_REMOVE_DIR,
+       SET_BTN_ALIAS_ADD, SET_BTN_ALIAS_REMOVE, SET_BTN_ALIAS_EDIT,
+       SET_BTN_BLOCK_REMOVE, SET_BTN_CANCEL };
+
+/* Pages (SI_NAV.index, SettingsState.page). */
+enum { SET_PAGE_GENERAL, SET_PAGE_THEME, SET_PAGE_DIRS,
+       SET_PAGE_ALIASES, SET_PAGE_BLACKLIST, SET_PAGE_COUNT };
+
+typedef struct {
+    HWND        hwnd;
+    HINSTANCE   hInstance;
+    FrenConfig *cfg;
+    AliasData  *aliases;
+    BlockList  *blocklist;
+
+    int  page;
+    int  scroll[SET_PAGE_COUNT];   /* per-page vertical scroll offset (>=0) */
+    int  list_sel;                 /* selected list row on active page, -1 none */
+
+    SettingsItemKind hover_kind;
+    int  hover_index;
+    bool has_hover;
+
+    bool editing;                  /* alias inline editor active */
+    int  edit_index;               /* alias entry idx, -1 = new row */
+    int  edit_slot;                /* 0 shortcut, 1 name */
+    wchar_t edit_key[ALIAS_KEY_MAX];
+    wchar_t edit_target[ALIAS_TARGET_MAX];
+
+    bool dragging;                 /* scrollbar thumb drag */
+    int  drag_offset;              /* cursor-to-thumb-top delta at drag start */
+
+    bool caret_on;                 /* blink state for focused slot */
+    bool done;                     /* close requested */
+
+    HFONT hFontTitle;              /* Segoe UI 24 */
+    HFONT hFontBody;               /* Segoe UI 14 */
+} SettingsState;
+
+/* settings_render.c */
+void settings_paint(SettingsState *st, HDC hdc_screen);
+int  settings_build_items(SettingsState *st, SettingsItem *out, int max);
+int  settings_content_height(SettingsState *st);
+
+#define SET_MAX_ITEMS 512
+
+#endif /* FREN_SETTINGS_WIDGETS_H */

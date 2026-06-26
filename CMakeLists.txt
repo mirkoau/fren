@@ -11,6 +11,7 @@ add_executable(fren WIN32
     src/config.c
     src/tray.c
     src/settings.c
+    src/settings_render.c
     src/usage.c
     src/fullscreen.c
     src/steam.c
