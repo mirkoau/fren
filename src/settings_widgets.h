@@ -33,6 +33,7 @@
 #define SET_CONTENT_RIGHT (SET_PANEL_W - SET_PAD)   /* 825 */
 #define SET_CONTENT_BOTTOM (SET_PANEL_H - SET_PAD)  /* 485 (General, no action bar) */
 #define SET_LIST_DIV_Y  (SET_PANEL_H - 64)          /* 436: divider above action bar */
+#define SET_LIST_TOP    108   /* first list row y (below the page description) */
 
 #define SET_ROW_GAP      20
 #define SET_CTRL_GAP     25
@@ -177,6 +178,8 @@ typedef struct {
 void settings_paint(SettingsState *st, HDC hdc_screen);
 int  settings_build_items(SettingsState *st, SettingsItem *out, int max);
 int  settings_content_height(SettingsState *st);
+void settings_clamp_scroll(SettingsState *st);
+void settings_scroll_drag(SettingsState *st, int cursor_y);
 
 #define SET_MAX_ITEMS 512
 

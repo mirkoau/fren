@@ -253,11 +253,92 @@ static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max)
         px += w + SET_PILL_GAP;
     }
 }
-static void build_dirs(SettingsState *s, SettingsItem *o, int *n, int m)     { (void)s;(void)o;(void)n;(void)m; }
+static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
+{
+    int sc  = st->scroll[SET_PAGE_DIRS];
+    int top = SET_LIST_TOP;
+    int vb  = top + set_viewport_h(SET_PAGE_DIRS);
+
+    for (int i = 0; i < st->cfg->indexed_dir_count; i++) {
+        int ry = top - sc + i * SET_LISTROW_H;
+        if (ry < top || ry + SET_LISTROW_H > vb) continue;   /* row-snapped window */
+        push_item(o, n, max, SI_LIST_ROW, i, false,
+                  SET_CONTENT_X, ry, SET_CONTENT_RIGHT, ry + SET_LISTROW_H);
+    }
+
+    int vh = set_viewport_h(SET_PAGE_DIRS);
+    int ch = st->cfg->indexed_dir_count * SET_LISTROW_H;
+    if (ch > vh) {
+        int thumb_h = vh * vh / ch; if (thumb_h < 20) thumb_h = 20;
+        int maxs = ch - vh;
+        int ty = top + (maxs > 0 ? sc * (vh - thumb_h) / maxs : 0);
+        push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
+                  SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
+    }
+
+    int bh = 19 + SET_BTN_PY * 2;
+    int aw = set_measure(st->hFontBody, L"Add New") + SET_BTN_PX * 2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
+    int rw = set_measure(st->hFontBody, L"Remove")  + SET_BTN_PX * 2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
+    push_item(o, n, max, SI_BUTTON, SET_BTN_ADD_DIR, false,
+              SET_BAR_X0, SET_BAR_Y, SET_BAR_X0 + aw, SET_BAR_Y + bh);
+    push_item(o, n, max, SI_BUTTON, SET_BTN_REMOVE_DIR, st->list_sel < 0,
+              SET_BAR_X1, SET_BAR_Y, SET_BAR_X1 + rw, SET_BAR_Y + bh);
+}
+
+/* Row text per page (Tasks 7-8 extend for aliases / blacklist). */
+static const wchar_t *list_row_text(SettingsState *st, int idx)
+{
+    if (st->page == SET_PAGE_DIRS) return st->cfg->indexed_directories[idx];
+    return L"";
+}
+
 static void build_aliases(SettingsState *s, SettingsItem *o, int *n, int m)  { (void)s;(void)o;(void)n;(void)m; }
 static void build_blacklist(SettingsState *s, SettingsItem *o, int *n, int m){ (void)s;(void)o;(void)n;(void)m; }
 
-int settings_content_height(SettingsState *st) { (void)st; return 0; }
+static int set_rows_per_page(void)
+{
+    return (SET_LIST_DIV_Y - SET_LIST_TOP) / SET_LISTROW_H;   /* 12 */
+}
+static int set_viewport_h(int page)
+{
+    if (page == SET_PAGE_GENERAL || page == SET_PAGE_THEME) return 0; /* no scroll */
+    return set_rows_per_page() * SET_LISTROW_H;               /* whole rows */
+}
+
+int settings_content_height(SettingsState *st)
+{
+    switch (st->page) {
+    case SET_PAGE_DIRS: return st->cfg->indexed_dir_count * SET_LISTROW_H;
+    default: return 0;   /* Tasks 7-8 add ALIASES / BLACKLIST */
+    }
+}
+
+void settings_clamp_scroll(SettingsState *st)
+{
+    int vh = set_viewport_h(st->page);
+    int ch = settings_content_height(st);
+    int maxs = (vh > 0 && ch > vh) ? ch - vh : 0;   /* both multiples of row h */
+    int *s = &st->scroll[st->page];
+    if (*s > maxs) *s = maxs;
+    if (*s < 0) *s = 0;
+}
+
+void settings_scroll_drag(SettingsState *st, int cursor_y)
+{
+    int vh = set_viewport_h(st->page);
+    int ch = settings_content_height(st);
+    if (vh <= 0 || ch <= vh) return;
+    int thumb_h = vh * vh / ch; if (thumb_h < 20) thumb_h = 20;
+    int maxs  = ch - vh;
+    int track = vh - thumb_h;
+    if (track <= 0) { st->scroll[st->page] = 0; return; }
+    int rel = (cursor_y - st->drag_offset) - SET_LIST_TOP;
+    int s = rel * maxs / track;
+    int H = SET_LISTROW_H;
+    s = ((s + H / 2) / H) * H;   /* snap to a whole row */
+    st->scroll[st->page] = s;
+    settings_clamp_scroll(st);
+}
 
 /* hover test: is item (kind,index) the hovered one? */
 static bool is_hover(SettingsState *st, SettingsItemKind k, int idx)
@@ -353,6 +434,82 @@ static void paint_general_text(SettingsState *st, HDC dc)
     }
 }
 
+static void draw_list_row(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
+                          const wchar_t *text, bool selected, bool hover)
+{
+    if (g) {
+        if (selected)
+            gp_fill_rr(g, (float)r->left, (float)r->top, (float)(r->right-r->left),
+                       (float)(r->bottom-r->top), SET_LISTROW_R, SET_ARGB_LISTROW_SEL);
+        else if (hover)
+            gp_fill_rr(g, (float)r->left, (float)r->top, (float)(r->right-r->left),
+                       (float)(r->bottom-r->top), SET_LISTROW_R, SET_ARGB_HOVER);
+    }
+    SelectObject(dc, f);
+    SetTextColor(dc, selected ? SET_TXT_WHITE : SET_TXT_80);
+    RECT t = { r->left + SET_LISTROW_PX, r->top, r->right - SET_LISTROW_PX, r->bottom };
+    DrawTextW(dc, text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+}
+
+static void draw_button(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
+                        const wchar_t *label, int icon, bool hover, bool disabled)
+{
+    /* icon: 0 none, 1 plus, 2 minus */
+    float x = (float)r->left, y = (float)r->top;
+    float w = (float)(r->right-r->left), h = (float)(r->bottom-r->top);
+    if (g) {
+        DWORD bg = disabled ? 0x14000000u : (hover ? 0x55000000u : SET_ARGB_REVERT_BG);
+        gp_fill_rr(g, x, y, w, h, SET_BTN_R, bg);
+        gp_draw_rr(g, x+0.5f, y+0.5f, w-1, h-1, SET_BTN_R, SET_ARGB_REVERT_BORDER, 1.0f);
+    }
+    int text_x = r->left + SET_BTN_PX;
+    if (icon && g) {
+        float cx = (float)(r->left + SET_BTN_PX + SET_BTN_ICON/2);
+        float cy = (float)(r->top + (r->bottom-r->top)/2);
+        float k = 6.0f;
+        GpPen *pen = NULL;
+        GdipCreatePen1(disabled ? 0x66FFFFFFu : 0xCCFFFFFFu, 1.5f, UnitPixel, &pen);
+        if (pen) {
+            GdipDrawLine(g, pen, cx-k, cy, cx+k, cy);                  /* h-bar */
+            if (icon == 1) GdipDrawLine(g, pen, cx, cy-k, cx, cy+k);   /* plus v-bar */
+            GdipDeletePen(pen);
+        }
+        text_x = r->left + SET_BTN_PX + SET_BTN_ICON + SET_BTN_ICON_GAP;
+    }
+    SelectObject(dc, f);
+    SetTextColor(dc, disabled ? SET_TXT_40 : SET_TXT_80);
+    RECT t = { text_x, r->top, r->right, r->bottom };
+    DrawTextW(dc, label, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+}
+
+static void draw_scroll(GpGraphics *g, const RECT *thumb)
+{
+    if (!g) return;
+    gp_fill_rr(g, (float)SET_SCROLL_X, (float)SET_LIST_TOP, (float)SET_SCROLL_TRACK_W,
+               (float)(SET_LIST_DIV_Y - SET_LIST_TOP), 0.0f, SET_ARGB_SCROLL_TRACK);
+    gp_fill_rr(g, (float)thumb->left, (float)thumb->top,
+               (float)(thumb->right-thumb->left), (float)(thumb->bottom-thumb->top),
+               SET_SCROLL_THUMB_R, SET_ARGB_SCROLL_THUMB);
+}
+
+static void paint_dirs_text(SettingsState *st, HDC dc, GpGraphics *g)
+{
+    SelectObject(dc, st->hFontBody);
+    SetTextColor(dc, SET_TXT_60);
+    RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + 20 };
+    DrawTextW(dc, L"Additional folders to keep indexed.", -1, &d,
+              DT_LEFT | DT_TOP | DT_SINGLELINE);
+    if (g) {
+        GpPen *pen = NULL;
+        GdipCreatePen1(SET_ARGB_DIVIDER, 1.0f, UnitPixel, &pen);
+        if (pen) {
+            GdipDrawLine(g, pen, (float)SET_BAR_X0, (float)SET_LIST_DIV_Y,
+                         (float)SET_CONTENT_RIGHT, (float)SET_LIST_DIV_Y);
+            GdipDeletePen(pen);
+        }
+    }
+}
+
 static void draw_close(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
 static void draw_nav(GpGraphics *g, HDC dc, SettingsState *st, const SettingsItem *it);
 static void draw_revert(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
@@ -408,13 +565,35 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
             draw_pill(g, memDC, st->hFontBody, &it->rect, pill_label(it->index),
                       pill_selected(st, it->index), is_hover(st, SI_PILL, it->index));
             break;
-        default: break; /* page widgets: Tasks 6-8 */
+        case SI_LIST_ROW:
+            draw_list_row(g, memDC, st->hFontBody, &it->rect, list_row_text(st, it->index),
+                          st->list_sel == it->index, is_hover(st, SI_LIST_ROW, it->index));
+            break;
+        case SI_SCROLL_THUMB:
+            draw_scroll(g, &it->rect);
+            break;
+        case SI_BUTTON: {
+            const wchar_t *lbl; int icon;
+            switch (it->index) {
+            case SET_BTN_ADD_DIR: case SET_BTN_ALIAS_ADD: lbl = L"Add New"; icon = 1; break;
+            case SET_BTN_REMOVE_DIR: case SET_BTN_ALIAS_REMOVE:
+            case SET_BTN_BLOCK_REMOVE: lbl = L"Remove"; icon = 2; break;
+            case SET_BTN_ALIAS_EDIT: lbl = L"Edit"; icon = 0; break;
+            case SET_BTN_CANCEL: lbl = L"Cancel"; icon = 0; break;
+            default: lbl = L""; icon = 0; break;
+            }
+            draw_button(g, memDC, st->hFontBody, &it->rect, lbl, icon,
+                        is_hover(st, SI_BUTTON, it->index), it->disabled);
+            break;
+        }
+        default: break;
         }
     }
 
     switch (st->page) {
     case SET_PAGE_GENERAL: paint_general_text(st, memDC); break;
     case SET_PAGE_THEME:   paint_theme_text(st, memDC);   break;
+    case SET_PAGE_DIRS:    paint_dirs_text(st, memDC, g); break;
     default: break;
     }
 

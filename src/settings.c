@@ -3,6 +3,9 @@
 #include <dwmapi.h>
 #include <wchar.h>
 #include <string.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <objbase.h>
 
 #pragma comment(lib, "dwmapi.lib")
 
@@ -58,6 +61,7 @@ static void settings_do_revert(SettingsState *st)
 /* Click dispatch for chrome items; page items handled in later tasks via
  * settings_dispatch_page (declared here, defined as a stub until Task 4). */
 static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it);
+static bool settings_dispatch_button(SettingsState *st, int id);
 
 static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
 {
@@ -99,6 +103,58 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
     return false;
 }
 
+static bool settings_add_directory(SettingsState *st)
+{
+    if (st->cfg->indexed_dir_count >= MAX_INDEXED_DIRS) return false;
+    IFileDialog *pfd = NULL;
+    HRESULT hr = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+                                  &IID_IFileOpenDialog, (void **)&pfd);
+    if (FAILED(hr)) return false;
+    bool added = false;
+    DWORD opt; pfd->lpVtbl->GetOptions(pfd, &opt);
+    pfd->lpVtbl->SetOptions(pfd, opt | FOS_PICKFOLDERS);
+    if (SUCCEEDED(pfd->lpVtbl->Show(pfd, st->hwnd))) {
+        IShellItem *psi = NULL;
+        if (SUCCEEDED(pfd->lpVtbl->GetResult(pfd, &psi))) {
+            wchar_t *path = NULL;
+            psi->lpVtbl->GetDisplayName(psi, SIGDN_FILESYSPATH, &path);
+            if (path) {
+                int i = st->cfg->indexed_dir_count;
+                wcsncpy(st->cfg->indexed_directories[i], path, MAX_PATH);
+                st->cfg->indexed_directories[i][MAX_PATH - 1] = L'\0';
+                st->cfg->indexed_dir_count++;
+                added = true;
+                CoTaskMemFree(path);
+            }
+            psi->lpVtbl->Release(psi);
+        }
+    }
+    pfd->lpVtbl->Release(pfd);
+    return added;
+}
+
+static bool settings_remove_directory(SettingsState *st)
+{
+    int sel = st->list_sel;
+    if (sel < 0 || sel >= st->cfg->indexed_dir_count) return false;
+    for (int j = sel; j < st->cfg->indexed_dir_count - 1; j++)
+        memcpy(st->cfg->indexed_directories[j], st->cfg->indexed_directories[j + 1],
+               sizeof(st->cfg->indexed_directories[j]));
+    st->cfg->indexed_dir_count--;
+    st->list_sel = -1;
+    settings_clamp_scroll(st);
+    return true;
+}
+
+static bool settings_dispatch_button(SettingsState *st, int id)
+{
+    switch (id) {
+    case SET_BTN_ADD_DIR:    return settings_add_directory(st);
+    case SET_BTN_REMOVE_DIR: return settings_remove_directory(st);
+    default: return false;   /* Tasks 7-8 add alias / blocklist / cancel */
+    }
+}
+
 static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     SettingsState *st = (SettingsState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -125,6 +181,11 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         break;
     case WM_MOUSEMOVE: {
         if (!st) break;
+        if (st->dragging) {
+            settings_scroll_drag(st, (int)(short)HIWORD(lParam));
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
         SettingsItem items[SET_MAX_ITEMS];
         int n = settings_build_items(st, items, SET_MAX_ITEMS);
         int hit = settings_hit_test(st, (int)(short)LOWORD(lParam),
@@ -145,6 +206,16 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             return TRUE;
         }
         break;
+    case WM_MOUSEWHEEL:
+        if (!st) break;
+        st->scroll[st->page] += (GET_WHEEL_DELTA_WPARAM(wParam) < 0)
+                                ? SET_LISTROW_H : -SET_LISTROW_H;
+        settings_clamp_scroll(st);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case WM_LBUTTONUP:
+        if (st && st->dragging) { st->dragging = false; ReleaseCapture(); }
+        return 0;
     case WM_LBUTTONDOWN: {
         if (!st) break;
         SettingsItem items[SET_MAX_ITEMS];
@@ -164,6 +235,19 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             return 0;
         case SI_REVERT: settings_do_revert(st); return 0;
+        case SI_LIST_ROW:
+            st->list_sel = it->index;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        case SI_SCROLL_THUMB:
+            st->dragging = true;
+            st->drag_offset = (int)(short)HIWORD(lParam) - it->rect.top;
+            SetCapture(hwnd);
+            return 0;
+        case SI_BUTTON:
+            if (settings_dispatch_button(st, it->index))
+                InvalidateRect(hwnd, NULL, TRUE);
+            return 0;
         default:
             if (settings_dispatch_page(st, it))
                 InvalidateRect(hwnd, NULL, TRUE);
