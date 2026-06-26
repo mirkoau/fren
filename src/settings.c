@@ -61,8 +61,30 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it);
 
 static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
 {
-    (void)st; (void)it;
-    return false; /* not handled */
+    if (it->kind == SI_TOGGLE) {
+        switch (it->index) {
+        case SET_TOG_STARTUP:
+            st->cfg->open_on_startup = !st->cfg->open_on_startup; return true;
+        case SET_TOG_FULLSCREEN:
+            st->cfg->block_on_fullscreen = !st->cfg->block_on_fullscreen; return true;
+        case SET_TOG_STEAM:
+            st->cfg->index_steam = !st->cfg->index_steam; return true;
+        case SET_TOG_PF:
+            st->cfg->index_program_files = !st->cfg->index_program_files; return true;
+        default: return false;   /* SET_TOG_POPULAR (also blocked by it->disabled) */
+        }
+    }
+    if (it->kind == SI_PILL) {
+        int grp = SET_PILL_GROUP(it->index), o = SET_PILL_OPTION(it->index);
+        if (grp == SET_PG_FREQ) {
+            static const IndexFrequency ord[5] = {
+                FREQ_ON_STARTUP, FREQ_EVERY_4_HOURS, FREQ_EVERY_HOUR,
+                FREQ_EVERY_30_MIN, FREQ_EVERY_15_MIN };
+            st->cfg->index_frequency = ord[o];
+            return true;
+        }
+    }
+    return false;
 }
 
 static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)

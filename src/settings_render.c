@@ -85,6 +85,39 @@ static int set_text_w(HDC ref, HFONT f, const wchar_t *s, int len)
     return sz.cx;
 }
 
+static int set_measure(HFONT f, const wchar_t *s)
+{
+    HDC screen = GetDC(NULL);
+    int w = set_text_w(screen, f, s, (int)wcslen(s));
+    ReleaseDC(NULL, screen);
+    return w;
+}
+
+#define GEN_ROW_H 44
+#define GEN_ROW_Y(i, sc) (SET_CONTENT_Y - (sc) + (i) * (GEN_ROW_H + SET_ROW_GAP))
+
+static const wchar_t *GEN_TITLES[6] = {
+    L"Open on start-up", L"Index frequency", L"Block on fullscreen",
+    L"Show Popular Shortcuts", L"Index Steam", L"Index Program Files"
+};
+static const wchar_t *GEN_DESCS[6] = {
+    L"Opens when you login to Windows. This should have very low impact to start-up time.",
+    L"Change search indexation frequency. Once on start-up should cover most use-cases for most users.",
+    L"App cannot be opened while a fullscreen application is detected to be open.",
+    L"Show most popular and frequently used apps and files under search bar.",
+    L"Custom Steam indexation to search for Steam games.",
+    L"Custom Program Files indexation to search for stray or poorly installed applications. Can include potentially unwanted applications to search."
+};
+
+static const wchar_t *FREQ_PILL_LABELS[5] = {
+    L"On start-up", L"Every 4 hours", L"Every hour",
+    L"Every 30 minutes", L"Every 15 minutes"
+};
+static const IndexFrequency FREQ_PILL_ORDER[5] = {
+    FREQ_ON_STARTUP, FREQ_EVERY_4_HOURS, FREQ_EVERY_HOUR,
+    FREQ_EVERY_30_MIN, FREQ_EVERY_15_MIN
+};
+
 static SettingsItem *push_item(SettingsItem *out, int *n, int max,
                                SettingsItemKind k, int idx, bool dis,
                                int l, int t, int r, int b)
@@ -143,7 +176,47 @@ int settings_build_items(SettingsState *st, SettingsItem *out, int max)
 }
 
 /* Stubs for Tasks 4-8. */
-static void build_general(SettingsState *s, SettingsItem *o, int *n, int m)  { (void)s;(void)o;(void)n;(void)m; }
+static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
+{
+    int sc = st->scroll[SET_PAGE_GENERAL];
+    int th = SET_TOGGLE_H;
+    int pill_h = 19 + SET_PILL_PY * 2;
+
+    /* helper to drop a right-aligned toggle for row i */
+    #define GEN_TOGGLE(i, id, dis) do {                                   \
+        int ry = GEN_ROW_Y(i, sc);                                        \
+        int ty = ry + (GEN_ROW_H - th) / 2;                               \
+        push_item(o, n, max, SI_TOGGLE, (id), (dis),                      \
+                  SET_CONTENT_RIGHT - SET_TOGGLE_W, ty,                   \
+                  SET_CONTENT_RIGHT, ty + th);                            \
+    } while (0)
+
+    GEN_TOGGLE(0, SET_TOG_STARTUP, false);
+
+    /* row 1: frequency pills, right-aligned group */
+    {
+        int widths[5], total = 0;
+        for (int i = 0; i < 5; i++) {
+            widths[i] = set_measure(st->hFontBody, FREQ_PILL_LABELS[i]) + SET_PILL_PX * 2;
+            total += widths[i];
+        }
+        total += SET_PILL_GAP * 4;
+        int ry = GEN_ROW_Y(1, sc);
+        int px = SET_CONTENT_RIGHT - total;
+        int py = ry + (GEN_ROW_H - pill_h) / 2;
+        for (int i = 0; i < 5; i++) {
+            push_item(o, n, max, SI_PILL, SET_PILL_ENCODE(SET_PG_FREQ, i), false,
+                      px, py, px + widths[i], py + pill_h);
+            px += widths[i] + SET_PILL_GAP;
+        }
+    }
+
+    GEN_TOGGLE(2, SET_TOG_FULLSCREEN, false);
+    GEN_TOGGLE(3, SET_TOG_POPULAR, true);   /* disabled placeholder */
+    GEN_TOGGLE(4, SET_TOG_STEAM, false);
+    GEN_TOGGLE(5, SET_TOG_PF, false);
+    #undef GEN_TOGGLE
+}
 static void build_theme(SettingsState *s, SettingsItem *o, int *n, int m)    { (void)s;(void)o;(void)n;(void)m; }
 static void build_dirs(SettingsState *s, SettingsItem *o, int *n, int m)     { (void)s;(void)o;(void)n;(void)m; }
 static void build_aliases(SettingsState *s, SettingsItem *o, int *n, int m)  { (void)s;(void)o;(void)n;(void)m; }
@@ -155,6 +228,80 @@ int settings_content_height(SettingsState *st) { (void)st; return 0; }
 static bool is_hover(SettingsState *st, SettingsItemKind k, int idx)
 {
     return st->has_hover && st->hover_kind == k && st->hover_index == idx;
+}
+
+static void draw_toggle(GpGraphics *g, const RECT *r, bool on, bool disabled)
+{
+    if (!g) return;
+    float x = (float)r->left, y = (float)r->top;
+    float w = (float)(r->right - r->left), h = (float)(r->bottom - r->top);
+    DWORD track = on ? SET_ARGB_TOG_ON_TRACK : SET_ARGB_TOG_OFF_TRACK;
+    DWORD knob  = on ? SET_ARGB_TOG_ON_KNOB  : SET_ARGB_TOG_OFF_KNOB;
+    if (disabled) { track = 0x14000000u; knob = 0x66DFDFDFu; on = false; }
+    gp_fill_rr(g, x, y, w, h, SET_TOGGLE_R, track);
+    float ks = (float)SET_TOGGLE_KNOB;
+    float ky = y + SET_TOGGLE_INSET;
+    float kx = on ? (x + w - SET_TOGGLE_INSET - ks) : (x + SET_TOGGLE_INSET);
+    gp_fill_rr(g, kx, ky, ks, ks, SET_TOGGLE_KNOB_R, knob);
+}
+
+static void draw_pill(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
+                      const wchar_t *label, bool selected, bool hover)
+{
+    float x = (float)r->left, y = (float)r->top;
+    float w = (float)(r->right - r->left), h = (float)(r->bottom - r->top);
+    if (g) {
+        DWORD bg = selected ? SET_ARGB_PILL_SEL_BG
+                            : (hover ? 0x26000000u : SET_ARGB_PILL_UNSEL_BG);
+        gp_fill_rr(g, x, y, w, h, SET_PILL_R, bg);
+        gp_draw_rr(g, x + 0.5f, y + 0.5f, w - 1, h - 1, SET_PILL_R,
+                   SET_ARGB_PILL_BORDER, 1.0f);
+    }
+    SelectObject(dc, f);
+    SetTextColor(dc, selected ? SET_TXT_PILL_SEL : SET_TXT_80);
+    RECT t = *r;
+    DrawTextW(dc, label, -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+static bool toggle_on(SettingsState *st, int id)
+{
+    switch (id) {
+    case SET_TOG_STARTUP:    return st->cfg->open_on_startup;
+    case SET_TOG_FULLSCREEN: return st->cfg->block_on_fullscreen;
+    case SET_TOG_STEAM:      return st->cfg->index_steam;
+    case SET_TOG_PF:         return st->cfg->index_program_files;
+    default:                 return false; /* SET_TOG_POPULAR */
+    }
+}
+
+/* pill_label / pill_selected handle the FREQ group now; Task 5 extends them. */
+static const wchar_t *pill_label(int idx)
+{
+    int grp = SET_PILL_GROUP(idx), o = SET_PILL_OPTION(idx);
+    if (grp == SET_PG_FREQ) return FREQ_PILL_LABELS[o];
+    return L"";
+}
+static bool pill_selected(SettingsState *st, int idx)
+{
+    int grp = SET_PILL_GROUP(idx), o = SET_PILL_OPTION(idx);
+    if (grp == SET_PG_FREQ) return st->cfg->index_frequency == FREQ_PILL_ORDER[o];
+    return false;
+}
+
+static void paint_general_text(SettingsState *st, HDC dc)
+{
+    int sc = st->scroll[SET_PAGE_GENERAL];
+    SelectObject(dc, st->hFontBody);
+    for (int i = 0; i < 6; i++) {
+        int ry = GEN_ROW_Y(i, sc);
+        bool dim = (i == 3);   /* Show Popular Shortcuts placeholder */
+        SetTextColor(dc, dim ? SET_TXT_40 : SET_TXT_WHITE);
+        RECT t = { SET_CONTENT_X, ry, SET_CONTENT_RIGHT, ry + 20 };
+        DrawTextW(dc, GEN_TITLES[i], -1, &t, DT_LEFT | DT_TOP | DT_SINGLELINE);
+        SetTextColor(dc, dim ? SET_TXT_40 : SET_TXT_60);
+        RECT d = { SET_CONTENT_X, ry + 20, SET_CONTENT_RIGHT, ry + 40 };
+        DrawTextW(dc, GEN_DESCS[i], -1, &d, DT_LEFT | DT_TOP | DT_SINGLELINE);
+    }
 }
 
 static void draw_close(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
@@ -205,8 +352,20 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
         case SI_CLOSE:  draw_close(g, memDC, st, &it->rect); break;
         case SI_NAV:    draw_nav(g, memDC, st, it); break;
         case SI_REVERT: draw_revert(g, memDC, st, &it->rect); break;
-        default: break; /* page widgets: Tasks 4-8 */
+        case SI_TOGGLE:
+            draw_toggle(g, &it->rect, toggle_on(st, it->index), it->disabled);
+            break;
+        case SI_PILL:
+            draw_pill(g, memDC, st->hFontBody, &it->rect, pill_label(it->index),
+                      pill_selected(st, it->index), is_hover(st, SI_PILL, it->index));
+            break;
+        default: break; /* page widgets: Tasks 6-8 */
         }
+    }
+
+    switch (st->page) {
+    case SET_PAGE_GENERAL: paint_general_text(st, memDC); break;
+    default: break;
     }
 
     /* Panel border last so it sits above content. */
