@@ -1022,8 +1022,14 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
      * also hides the 1-bit region seam. Radius tracks the *rendered* fill edge
      * (effective_corner_radius): the exact themed radius when opaque, DWM's
      * ~8px when acrylic-rounded, 0 for square. Inset ~1px so the AA stroke sits
-     * just inside the (possibly region-clipped) edge. */
-    if (g) {
+     * just inside the (possibly region-clipped) edge.
+     *
+     * Glass+Default is drawn borderless by request: Default rounds via DWM (no
+     * region), so the outline there is purely decorative — not the seam-hider
+     * the Soft region shapes still rely on. */
+    bool borderless = win->color == theme_color(COLOR_THEME_GLASS) &&
+                      win->shape == theme_shape(SHAPE_THEME_DEFAULT);
+    if (g && !borderless) {
         float inset = 1.0f;
         gdip_draw_round_rect(g, inset, inset,
                              (float)w - 2.0f * inset, (float)h - 2.0f * inset,
