@@ -230,9 +230,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
 
     RegisterHotKey(hMsg, HOTKEY_ID, MOD_ALT, VK_SPACE);
 
-    if (g_config.show_tray_icon) {
-        tray_create(hMsg, hInstance);
-    }
+    /* Tray is always created: show_tray_icon is retired from the Settings UI
+     * and the tray menu is the only way to quit, so never gate creation on it
+     * (a legacy config.json with show_tray_icon=false would otherwise strand
+     * the user with no tray and no way to exit). */
+    tray_create(hMsg, hInstance);
 
     set_startup_registry(g_config.open_on_startup);
 
