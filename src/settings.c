@@ -425,10 +425,20 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         return 0;
     case WM_LBUTTONDOWN: {
         if (!st) break;
+        int my = (int)(short)HIWORD(lParam);
         SettingsItem items[SET_MAX_ITEMS];
         int n = settings_build_items(st, items, SET_MAX_ITEMS);
         int hit = settings_hit_test(st, (int)(short)LOWORD(lParam),
-                                    (int)(short)HIWORD(lParam), items, n);
+                                    my, items, n);
+        /* Drag the window by its header strip (everything above the divider,
+           except the close button). WS_POPUP has no system caption, so hand
+           Windows a synthetic one and let it run the native move loop. */
+        if (my < SET_HEADER_DIV_Y &&
+            !(hit >= 0 && items[hit].kind == SI_CLOSE)) {
+            ReleaseCapture();
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+            return 0;
+        }
         if (st->editing) {
             if (hit >= 0 && items[hit].kind == SI_TEXT_SLOT) {
                 st->edit_slot = items[hit].index; st->caret_on = true;
