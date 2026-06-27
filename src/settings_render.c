@@ -551,7 +551,7 @@ static void draw_pill(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
     float w = (float)(r->right - r->left), h = (float)(r->bottom - r->top);
     if (g) {
         DWORD bg = selected ? SET_ARGB_PILL_SEL_BG
-                            : (hover ? 0x26000000u : SET_ARGB_PILL_UNSEL_BG);
+                            : (hover ? SET_ARGB_HOVER_DARK : SET_ARGB_PILL_UNSEL_BG);
         gp_fill_rr(g, x, y, w, h, SET_PILL_R, bg);
         gp_draw_rr(g, x + 0.5f, y + 0.5f, w - 1, h - 1, SET_PILL_R,
                    SET_ARGB_PILL_BORDER, 1.0f);
@@ -689,7 +689,7 @@ static void draw_button(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
     float x = (float)r->left, y = (float)r->top;
     float w = (float)(r->right-r->left), h = (float)(r->bottom-r->top);
     if (g) {
-        DWORD bg = disabled ? 0x14000000u : (hover ? 0x55000000u : SET_ARGB_REVERT_BG);
+        DWORD bg = disabled ? 0x14000000u : (hover ? SET_ARGB_HOVER_DARK : SET_ARGB_REVERT_BG);
         gp_fill_rr(g, x, y, w, h, SET_BTN_R, bg);
         gp_draw_rr(g, x+0.5f, y+0.5f, w-1, h-1, SET_BTN_R, SET_ARGB_REVERT_BORDER, 1.0f);
     }
@@ -987,7 +987,7 @@ static void draw_close(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r)
     float x = (float)r->left, y = (float)r->top;
     float ww = (float)(r->right - r->left), hh = (float)(r->bottom - r->top);
     gp_fill_rr(g, x, y, ww, hh, SET_CLOSE_R,
-               is_hover(st, SI_CLOSE, 0) ? 0x55000000u : SET_ARGB_CLOSE_BG);
+               is_hover(st, SI_CLOSE, 0) ? SET_ARGB_HOVER_DARK : SET_ARGB_CLOSE_BG);
     /* 14px X centered. */
     float cx = x + ww/2, cy = y + hh/2, k = 7.0f;
     GpPen *pen = NULL;
@@ -1026,7 +1026,7 @@ static void draw_revert(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r)
     float ww = (float)(r->right-r->left), hh = (float)(r->bottom-r->top);
     if (g) {
         gp_fill_rr(g, x, y, ww, hh, SET_BTN_R,
-                   is_hover(st, SI_REVERT, 0) ? 0x55000000u : SET_ARGB_REVERT_BG);
+                   is_hover(st, SI_REVERT, 0) ? SET_ARGB_HOVER_DARK : SET_ARGB_REVERT_BG);
         gp_draw_rr(g, x+0.5f, y+0.5f, ww-1, hh-1, SET_BTN_R, SET_ARGB_REVERT_BORDER, 1.0f);
     }
     SelectObject(dc, st->hFontBody);

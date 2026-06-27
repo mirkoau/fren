@@ -87,7 +87,10 @@
 #define SET_ARGB_PANEL_BORDER 0x33FFFFFFu
 #define SET_ARGB_DIVIDER     0x1AFFFFFFu
 #define SET_ARGB_NAV_SEL     0x1AFFFFFFu
-#define SET_ARGB_HOVER       0x0DFFFFFFu
+#define SET_ARGB_HOVER       0x0DFFFFFFu   /* light overlay: nav + list rows */
+/* Unified dark hover for pill/button surfaces (pills, action buttons, Revert,
+ * Close). Darkens on hover; slightly heavier than the old 0x55 so it reads. */
+#define SET_ARGB_HOVER_DARK  0x66000000u
 #define SET_ARGB_CLOSE_BG    0x33000000u
 #define SET_ARGB_REVERT_BG   0x33000000u
 #define SET_ARGB_REVERT_BORDER 0x33FFFFFFu
