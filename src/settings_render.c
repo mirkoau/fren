@@ -114,7 +114,9 @@ static const wchar_t *FREQ_PILL_LABELS[5] = {
     L"On start-up", L"Every 4 hours", L"Every hour",
     L"Every 30 minutes", L"Every 15 minutes"
 };
-static const IndexFrequency FREQ_PILL_ORDER[5] = {
+/* External linkage: shared with settings.c's dispatch (declared in
+ * settings_widgets.h) so the pill encode/decode pair has one source. */
+const IndexFrequency FREQ_PILL_ORDER[5] = {
     FREQ_ON_STARTUP, FREQ_EVERY_4_HOURS, FREQ_EVERY_HOUR,
     FREQ_EVERY_30_MIN, FREQ_EVERY_15_MIN
 };
@@ -122,13 +124,13 @@ static const IndexFrequency FREQ_PILL_ORDER[5] = {
 static const wchar_t *COLOR_PILL_LABELS[3] = {
     L"Default Glass", L"Charcoal Dark", L"Cream Light"
 };
-static const ColorThemeId COLOR_PILL_ORDER[3] = {
+const ColorThemeId COLOR_PILL_ORDER[3] = {
     COLOR_THEME_GLASS, COLOR_THEME_CHARCOAL, COLOR_THEME_CREAM
 };
 static const wchar_t *SHAPE_PILL_LABELS[3] = {
     L"Default Round", L"Rock Sharp", L"Cloud Soft"   /* mock order */
 };
-static const ShapeThemeId SHAPE_PILL_ORDER[3] = {
+const ShapeThemeId SHAPE_PILL_ORDER[3] = {
     SHAPE_THEME_DEFAULT, SHAPE_THEME_SHARP, SHAPE_THEME_SOFT
 };
 

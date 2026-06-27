@@ -83,25 +83,11 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
     }
     if (it->kind == SI_PILL) {
         int grp = SET_PILL_GROUP(it->index), o = SET_PILL_OPTION(it->index);
-        if (grp == SET_PG_FREQ) {
-            static const IndexFrequency ord[5] = {
-                FREQ_ON_STARTUP, FREQ_EVERY_4_HOURS, FREQ_EVERY_HOUR,
-                FREQ_EVERY_30_MIN, FREQ_EVERY_15_MIN };
-            st->cfg->index_frequency = ord[o];
-            return true;
-        }
-        if (grp == SET_PG_COLOR) {
-            static const ColorThemeId c[3] = {
-                COLOR_THEME_GLASS, COLOR_THEME_CHARCOAL, COLOR_THEME_CREAM };
-            st->cfg->color_theme = c[o];
-            return true;
-        }
-        if (grp == SET_PG_SHAPE) {
-            static const ShapeThemeId s[3] = {
-                SHAPE_THEME_DEFAULT, SHAPE_THEME_SHARP, SHAPE_THEME_SOFT };
-            st->cfg->shape_theme = s[o];
-            return true;
-        }
+        /* Shared order tables (settings_widgets.h) — same arrays the render
+         * side uses for pill selection, so click value == drawn-selected value. */
+        if (grp == SET_PG_FREQ)  { st->cfg->index_frequency = FREQ_PILL_ORDER[o];  return true; }
+        if (grp == SET_PG_COLOR) { st->cfg->color_theme     = COLOR_PILL_ORDER[o]; return true; }
+        if (grp == SET_PG_SHAPE) { st->cfg->shape_theme     = SHAPE_PILL_ORDER[o]; return true; }
     }
     return false;
 }

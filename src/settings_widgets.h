@@ -130,6 +130,14 @@ typedef struct {
 #define SET_PILL_OPTION(i) ((i) % 100)
 #define SET_PILL_ENCODE(g,o) ((g) * 100 + (o))
 
+/* Pill option -> value maps, one per group. Single definition lives in
+ * settings_render.c; both the render side (pill_selected) and the dispatch
+ * side (settings_dispatch_page) reference these so the encode/decode pair
+ * can never drift out of sync. Order is the on-screen pill order. */
+extern const IndexFrequency FREQ_PILL_ORDER[5];
+extern const ColorThemeId   COLOR_PILL_ORDER[3];
+extern const ShapeThemeId   SHAPE_PILL_ORDER[3];
+
 /* Toggle ids (SI_TOGGLE.index). */
 enum { SET_TOG_STARTUP, SET_TOG_FULLSCREEN, SET_TOG_POPULAR,
        SET_TOG_STEAM, SET_TOG_PF };
