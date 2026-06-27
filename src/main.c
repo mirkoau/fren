@@ -90,7 +90,6 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
         switch (LOWORD(wParam)) {
         case IDM_SETTINGS: {
             bool old_startup = g_config.open_on_startup;
-            bool old_tray = g_config.show_tray_icon;
             bool old_steam = g_config.index_steam;
             bool old_pf = g_config.index_program_files;
             IndexFrequency old_freq = g_config.index_frequency;
@@ -105,8 +104,6 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
 
             if (g_config.open_on_startup != old_startup)
                 set_startup_registry(g_config.open_on_startup);
-            if (g_config.show_tray_icon != old_tray)
-                tray_set_visible(g_config.show_tray_icon);
             if (g_config.index_frequency != old_freq)
                 indexer_update_config(&g_indexer, &g_config);
 

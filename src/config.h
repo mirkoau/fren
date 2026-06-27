@@ -9,7 +9,7 @@
 #define FREQ_COUNT 6
 
 typedef enum {
-    FREQ_EVERY_5_MIN = 0,
+    FREQ_EVERY_5_MIN = 0,   /* retained for back-compat; not offered in Settings UI */
     FREQ_EVERY_15_MIN,
     FREQ_EVERY_30_MIN,
     FREQ_EVERY_HOUR,
