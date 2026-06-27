@@ -969,11 +969,6 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
     default: break;
     }
 
-    /* Panel border last so it sits above content. */
-    if (g)
-        gp_draw_rr(g, 1.0f, 1.0f, (float)w - 2.0f, (float)h - 2.0f,
-                   SET_CORNER_R, SET_ARGB_PANEL_BORDER, 1.0f);
-
     if (g) GdipDeleteGraphics(g);
 
     /* Repair washed-out dark pill text (Get/SetDIBits needs memBmp deselected). */
