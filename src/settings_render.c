@@ -537,10 +537,12 @@ static void draw_toggle(GpGraphics *g, const RECT *r, float t, bool disabled, bo
         knob  = lerp_argb(SET_ARGB_TOG_OFF_KNOB,  SET_ARGB_TOG_ON_KNOB,  t);
     }
     gp_fill_rr(g, x, y, w, h, SET_TOGGLE_R, track);
-    /* Same dark hover as pills/buttons, over the track only (before the knob)
-     * so it darkens identically whether the toggle is on or off. */
+    /* Hover over the track only (before the knob). Off toggles preview the
+     * accent with a slight orange tint; on toggles keep the unified dark
+     * hover. Lerp by t so the hue tracks the knob through the on/off slide. */
     if (hover && !disabled)
-        gp_fill_rr(g, x, y, w, h, SET_TOGGLE_R, SET_ARGB_HOVER_DARK);
+        gp_fill_rr(g, x, y, w, h, SET_TOGGLE_R,
+                   lerp_argb(SET_ARGB_TOG_OFF_HOVER, SET_ARGB_HOVER_DARK, t));
     float ks = (float)SET_TOGGLE_KNOB;
     float ky = y + SET_TOGGLE_INSET;
     float travel = w - 2.0f * SET_TOGGLE_INSET - ks;

@@ -98,6 +98,7 @@
 #define SET_ARGB_TOG_OFF_KNOB  0xFFFFFFFFu   /* pure opaque white knob (no grey/alpha bleed) */
 #define SET_ARGB_TOG_ON_TRACK  0xFFE3713Fu
 #define SET_ARGB_TOG_ON_KNOB   0xCC303030u
+#define SET_ARGB_TOG_OFF_HOVER 0x40E3713Fu   /* slight accent tint when hovering an off toggle */
 #define SET_ARGB_PILL_SEL_BG   0xFFE3713Fu
 #define SET_ARGB_PILL_BORDER   0x33FFFFFFu
 #define SET_ARGB_PILL_UNSEL_BG 0x33000000u
