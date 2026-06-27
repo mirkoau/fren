@@ -32,6 +32,10 @@ static void settings_apply_acrylic(HWND hwnd)
 static const wchar_t SETTINGS_CLASS[] = L"FrenSettings";
 #define SET_CARET_TIMER 1
 
+/* Defined further down; settings_do_revert resets edit state and stops the
+ * caret timer for consistency even though revert is unreachable mid-edit. */
+static void settings_caret_stop(SettingsState *st);
+
 static int settings_hit_test(SettingsState *st, int mx, int my,
                              SettingsItem *items, int n)
 {
@@ -56,6 +60,7 @@ static void settings_do_revert(SettingsState *st)
     if (st->blocklist) st->blocklist->count = 0;
     st->list_sel = -1;
     st->editing = false;
+    settings_caret_stop(st);
     InvalidateRect(st->hwnd, NULL, TRUE);
 }
 
@@ -412,6 +417,11 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         return 0;
     case WM_LBUTTONUP:
         if (st && st->dragging) { st->dragging = false; ReleaseCapture(); }
+        return 0;
+    case WM_CAPTURECHANGED:
+        /* Capture stolen mid thumb-drag: clear the flag so the next mouse-move
+         * doesn't keep scrolling without capture. */
+        if (st) st->dragging = false;
         return 0;
     case WM_LBUTTONDOWN: {
         if (!st) break;

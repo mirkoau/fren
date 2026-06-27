@@ -26,17 +26,6 @@ void tray_destroy(void)
     }
 }
 
-void tray_set_visible(bool visible)
-{
-    if (visible && !tray_exists) {
-        Shell_NotifyIconW(NIM_ADD, &nid);
-        tray_exists = true;
-    } else if (!visible && tray_exists) {
-        Shell_NotifyIconW(NIM_DELETE, &nid);
-        tray_exists = false;
-    }
-}
-
 void tray_show_menu(HWND hwnd)
 {
     HMENU hMenu = CreatePopupMenu();
