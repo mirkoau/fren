@@ -291,6 +291,16 @@ static bool settings_dispatch_button(SettingsState *st, int id)
     case SET_BTN_ALIAS_EDIT:     settings_alias_begin_edit(st); return true;
     case SET_BTN_ALIAS_REMOVE:   return settings_alias_remove(st);
     case SET_BTN_CANCEL:         settings_alias_cancel(st);     return true;
+    case SET_BTN_BLOCK_REMOVE: {
+        int sel = st->list_sel;
+        if (st->blocklist && sel >= 0 && sel < st->blocklist->count &&
+            blocklist_remove_at(st->blocklist, sel)) {
+            st->list_sel = -1;
+            settings_clamp_scroll(st);
+            return true;
+        }
+        return false;
+    }
     default: return false;
     }
 }

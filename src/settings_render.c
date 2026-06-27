@@ -300,6 +300,10 @@ static const wchar_t *list_row_text(SettingsState *st, int idx)
         buf[ARRAYSIZE(buf) - 1] = L'\0';
         return buf;
     }
+    if (st->page == SET_PAGE_BLACKLIST && st->blocklist) {
+        const BlockEntry *e = &st->blocklist->entries[idx];
+        return e->name[0] ? e->name : e->path;
+    }
     return L"";
 }
 
@@ -378,7 +382,36 @@ static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max)
                   SET_BAR_X2, SET_BAR_Y, SET_BAR_X2 + ew, SET_BAR_Y + bh);
     }
 }
-static void build_blacklist(SettingsState *s, SettingsItem *o, int *n, int m){ (void)s;(void)o;(void)n;(void)m; }
+static void build_blacklist(SettingsState *st, SettingsItem *o, int *n, int max)
+{
+    BlockList *bl = st->blocklist;
+    int sc  = st->scroll[SET_PAGE_BLACKLIST];
+    int top = SET_LIST_TOP;
+    int vb  = top + set_viewport_h(SET_PAGE_BLACKLIST);
+    int count = bl ? bl->count : 0;
+
+    for (int i = 0; i < count; i++) {
+        int ry = top - sc + i * SET_LISTROW_H;
+        if (ry < top || ry + SET_LISTROW_H > vb) continue;
+        push_item(o, n, max, SI_LIST_ROW, i, false,
+                  SET_CONTENT_X, ry, SET_CONTENT_RIGHT, ry + SET_LISTROW_H);
+    }
+
+    int vh = set_viewport_h(SET_PAGE_BLACKLIST);
+    int ch = count * SET_LISTROW_H;
+    if (ch > vh) {
+        int thumb_h = vh * vh / ch; if (thumb_h < 20) thumb_h = 20;
+        int maxs = ch - vh;
+        int ty = top + (maxs > 0 ? sc * (vh - thumb_h) / maxs : 0);
+        push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
+                  SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
+    }
+
+    int bh = 19 + SET_BTN_PY * 2;
+    int rw = set_measure(st->hFontBody, L"Remove") + SET_BTN_PX*2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
+    push_item(o, n, max, SI_BUTTON, SET_BTN_BLOCK_REMOVE, st->list_sel < 0,
+              SET_BAR_X0, SET_BAR_Y, SET_BAR_X0 + rw, SET_BAR_Y + bh);
+}
 
 static int set_rows_per_page(void)
 {
@@ -399,7 +432,9 @@ int settings_content_height(SettingsState *st)
         if (st->editing && st->edit_index < 0) c += 1;
         return c * SET_LISTROW_H;
     }
-    default: return 0;   /* Task 8 adds BLACKLIST */
+    case SET_PAGE_BLACKLIST:
+        return st->blocklist ? st->blocklist->count * SET_LISTROW_H : 0;
+    default: return 0;
     }
 }
 
@@ -649,6 +684,24 @@ static void paint_aliases_text(SettingsState *st, HDC dc, GpGraphics *g)
     }
 }
 
+static void paint_blacklist_text(SettingsState *st, HDC dc, GpGraphics *g)
+{
+    SelectObject(dc, st->hFontBody);
+    SetTextColor(dc, SET_TXT_60);
+    RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + 20 };
+    DrawTextW(dc, L"Entries blacklisted with Shift + Del shortcut appear here.",
+              -1, &d, DT_LEFT | DT_TOP | DT_SINGLELINE);
+    if (g) {
+        GpPen *pen = NULL;
+        GdipCreatePen1(SET_ARGB_DIVIDER, 1.0f, UnitPixel, &pen);
+        if (pen) {
+            GdipDrawLine(g, pen, (float)SET_BAR_X0, (float)SET_LIST_DIV_Y,
+                         (float)SET_CONTENT_RIGHT, (float)SET_LIST_DIV_Y);
+            GdipDeletePen(pen);
+        }
+    }
+}
+
 static void draw_close(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
 static void draw_nav(GpGraphics *g, HDC dc, SettingsState *st, const SettingsItem *it);
 static void draw_revert(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
@@ -746,8 +799,9 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
     switch (st->page) {
     case SET_PAGE_GENERAL: paint_general_text(st, memDC); break;
     case SET_PAGE_THEME:   paint_theme_text(st, memDC);   break;
-    case SET_PAGE_DIRS:    paint_dirs_text(st, memDC, g); break;
-    case SET_PAGE_ALIASES: paint_aliases_text(st, memDC, g); break;
+    case SET_PAGE_DIRS:      paint_dirs_text(st, memDC, g);       break;
+    case SET_PAGE_ALIASES:   paint_aliases_text(st, memDC, g);   break;
+    case SET_PAGE_BLACKLIST: paint_blacklist_text(st, memDC, g); break;
     default: break;
     }
 
