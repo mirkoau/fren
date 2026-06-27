@@ -44,6 +44,8 @@
 #define SET_TOGGLE_KNOB  20
 #define SET_TOGGLE_KNOB_R 2.0f
 #define SET_TOGGLE_INSET  3
+#define SET_TOG_ANIM_MS  150   /* knob slide duration on state change */
+#define SET_TOG_ANIM_TICK  8   /* anim timer interval (ms); motion is time-based */
 
 #define SET_PILL_PX      10
 #define SET_PILL_PY       5
@@ -88,7 +90,7 @@
 #define SET_ARGB_CLOSE_BG    0x33000000u
 #define SET_ARGB_REVERT_BG   0x33000000u
 #define SET_ARGB_REVERT_BORDER 0x33FFFFFFu
-#define SET_ARGB_TOG_OFF_TRACK 0x33000000u
+#define SET_ARGB_TOG_OFF_TRACK 0x66000000u
 #define SET_ARGB_TOG_OFF_KNOB  0xCCDFDFDFu
 #define SET_ARGB_TOG_ON_TRACK  0xFFE3713Fu
 #define SET_ARGB_TOG_ON_KNOB   0xCC303030u
@@ -141,6 +143,7 @@ extern const ShapeThemeId   SHAPE_PILL_ORDER[3];
 /* Toggle ids (SI_TOGGLE.index). */
 enum { SET_TOG_STARTUP, SET_TOG_FULLSCREEN, SET_TOG_POPULAR,
        SET_TOG_STEAM, SET_TOG_PF };
+#define SET_TOG_COUNT (SET_TOG_PF + 1)
 
 /* Button ids (SI_BUTTON.index). */
 enum { SET_BTN_ADD_DIR, SET_BTN_REMOVE_DIR,
@@ -178,6 +181,14 @@ typedef struct {
     bool caret_on;                 /* blink state for focused slot */
     bool done;                     /* close requested */
 
+    /* Toggle knob animation (per toggle id). tog_pos is the eased 0..1 slide
+     * position the renderer draws; an animation eases it from tog_from toward
+     * the current bool state over SET_TOG_ANIM_MS starting at tog_t0. */
+    float tog_pos[SET_TOG_COUNT];
+    float tog_from[SET_TOG_COUNT];
+    DWORD tog_t0[SET_TOG_COUNT];
+    bool  tog_anim[SET_TOG_COUNT];
+
     HFONT hFontTitle;              /* Segoe UI 24 */
     HFONT hFontBody;               /* Segoe UI 14 */
 } SettingsState;
@@ -188,6 +199,13 @@ int  settings_build_items(SettingsState *st, SettingsItem *out, int max);
 int  settings_content_height(SettingsState *st);
 void settings_clamp_scroll(SettingsState *st);
 void settings_scroll_drag(SettingsState *st, int cursor_y);
+
+/* Toggle knob animation. _init seeds positions to the current bool state with
+ * no animation; _kick starts an ease toward a toggle's (already-flipped) state;
+ * _tick advances all active animations and returns true while any is running. */
+void settings_anim_init(SettingsState *st);
+void settings_anim_kick(SettingsState *st, int id);
+bool settings_anim_tick(SettingsState *st);
 
 #define SET_MAX_ITEMS 512
 

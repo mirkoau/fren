@@ -473,18 +473,46 @@ static bool is_hover(SettingsState *st, SettingsItemKind k, int idx)
     return st->has_hover && st->hover_kind == k && st->hover_index == idx;
 }
 
-static void draw_toggle(GpGraphics *g, const RECT *r, bool on, bool disabled)
+/* Channel-wise lerp of two straight-ARGB colors (t in [0,1]). */
+static DWORD lerp_argb(DWORD a, DWORD b, float t)
+{
+    if (t <= 0.0f) return a;
+    if (t >= 1.0f) return b;
+    DWORD out = 0;
+    for (int s = 0; s < 32; s += 8) {
+        int ca = (int)((a >> s) & 0xFF), cb = (int)((b >> s) & 0xFF);
+        int c = (int)(ca + (cb - ca) * t + 0.5f);
+        out |= (DWORD)c << s;
+    }
+    return out;
+}
+
+/* Ease-in-out cubic: accelerate from rest, settle into the new state. */
+static float ease_io_cubic(float t)
+{
+    if (t < 0.5f) return 4.0f * t * t * t;
+    float u = -2.0f * t + 2.0f;
+    return 1.0f - (u * u * u) * 0.5f;
+}
+
+/* t is the eased slide position: 0 = off (knob left), 1 = on (knob right). */
+static void draw_toggle(GpGraphics *g, const RECT *r, float t, bool disabled)
 {
     if (!g) return;
     float x = (float)r->left, y = (float)r->top;
     float w = (float)(r->right - r->left), h = (float)(r->bottom - r->top);
-    DWORD track = on ? SET_ARGB_TOG_ON_TRACK : SET_ARGB_TOG_OFF_TRACK;
-    DWORD knob  = on ? SET_ARGB_TOG_ON_KNOB  : SET_ARGB_TOG_OFF_KNOB;
-    if (disabled) { track = 0x14000000u; knob = 0x66DFDFDFu; on = false; }
+    DWORD track, knob;
+    if (disabled) {
+        track = 0x14000000u; knob = 0x66DFDFDFu; t = 0.0f;
+    } else {
+        track = lerp_argb(SET_ARGB_TOG_OFF_TRACK, SET_ARGB_TOG_ON_TRACK, t);
+        knob  = lerp_argb(SET_ARGB_TOG_OFF_KNOB,  SET_ARGB_TOG_ON_KNOB,  t);
+    }
     gp_fill_rr(g, x, y, w, h, SET_TOGGLE_R, track);
     float ks = (float)SET_TOGGLE_KNOB;
     float ky = y + SET_TOGGLE_INSET;
-    float kx = on ? (x + w - SET_TOGGLE_INSET - ks) : (x + SET_TOGGLE_INSET);
+    float travel = w - 2.0f * SET_TOGGLE_INSET - ks;
+    float kx = x + SET_TOGGLE_INSET + t * travel;
     gp_fill_rr(g, kx, ky, ks, ks, SET_TOGGLE_KNOB_R, knob);
 }
 
@@ -515,6 +543,43 @@ static bool toggle_on(SettingsState *st, int id)
     case SET_TOG_PF:         return st->cfg->index_program_files;
     default:                 return false; /* SET_TOG_POPULAR */
     }
+}
+
+void settings_anim_init(SettingsState *st)
+{
+    for (int id = 0; id < SET_TOG_COUNT; id++) {
+        st->tog_pos[id] = toggle_on(st, id) ? 1.0f : 0.0f;
+        st->tog_anim[id] = false;
+        st->tog_t0[id] = 0;
+    }
+}
+
+void settings_anim_kick(SettingsState *st, int id)
+{
+    if (id < 0 || id >= SET_TOG_COUNT) return;
+    st->tog_from[id] = st->tog_pos[id];   /* ease from wherever it sits now */
+    st->tog_t0[id] = GetTickCount();
+    st->tog_anim[id] = true;
+}
+
+bool settings_anim_tick(SettingsState *st)
+{
+    DWORD now = GetTickCount();
+    bool active = false;
+    for (int id = 0; id < SET_TOG_COUNT; id++) {
+        if (!st->tog_anim[id]) continue;
+        float target = toggle_on(st, id) ? 1.0f : 0.0f;
+        float lin = (float)(now - st->tog_t0[id]) / (float)SET_TOG_ANIM_MS;
+        if (lin >= 1.0f) {
+            st->tog_pos[id] = target;
+            st->tog_anim[id] = false;
+        } else {
+            float e = ease_io_cubic(lin);
+            st->tog_pos[id] = st->tog_from[id] + (target - st->tog_from[id]) * e;
+            active = true;
+        }
+    }
+    return active;
 }
 
 /* pill_label / pill_selected: FREQ + COLOR + SHAPE groups. */
@@ -753,7 +818,7 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
         case SI_NAV:    draw_nav(g, memDC, st, it); break;
         case SI_REVERT: draw_revert(g, memDC, st, &it->rect); break;
         case SI_TOGGLE:
-            draw_toggle(g, &it->rect, toggle_on(st, it->index), it->disabled);
+            draw_toggle(g, &it->rect, st->tog_pos[it->index], it->disabled);
             break;
         case SI_PILL:
             draw_pill(g, memDC, st->hFontBody, &it->rect, pill_label(it->index),

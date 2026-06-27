@@ -31,6 +31,7 @@ static void settings_apply_acrylic(HWND hwnd)
 
 static const wchar_t SETTINGS_CLASS[] = L"FrenSettings";
 #define SET_CARET_TIMER 1
+#define SET_ANIM_TIMER  2
 
 /* Defined further down; settings_do_revert resets edit state and stops the
  * caret timer for consistency even though revert is unreachable mid-edit. */
@@ -366,6 +367,9 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (st && wParam == SET_CARET_TIMER) {
             st->caret_on = !st->caret_on;
             InvalidateRect(hwnd, NULL, FALSE);
+        } else if (st && wParam == SET_ANIM_TIMER) {
+            if (!settings_anim_tick(st)) KillTimer(hwnd, SET_ANIM_TIMER);
+            InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
     case WM_LBUTTONDBLCLK: {
@@ -479,8 +483,13 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 InvalidateRect(hwnd, NULL, TRUE);
             return 0;
         default:
-            if (settings_dispatch_page(st, it))
+            if (settings_dispatch_page(st, it)) {
+                if (it->kind == SI_TOGGLE) {
+                    settings_anim_kick(st, it->index);
+                    SetTimer(hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
+                }
                 InvalidateRect(hwnd, NULL, TRUE);
+            }
             return 0;
         }
     }
@@ -536,6 +545,7 @@ void settings_show(HWND parent, HINSTANCE hInstance,
         parent, NULL, hInstance, &st);
     if (!hwnd) goto cleanup_fonts;
     st.hwnd = hwnd;
+    settings_anim_init(&st);   /* knobs start at their saved state, no animation */
 
     settings_apply_acrylic(hwnd);
     INT pref = SET_DWM_RADIUS > 0 ? 2 /* DWMWCP_ROUND */ : 1;
