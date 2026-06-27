@@ -147,11 +147,11 @@ static const wchar_t *COLOR_PILL_LABELS[3] = {
 const ColorThemeId COLOR_PILL_ORDER[3] = {
     COLOR_THEME_GLASS, COLOR_THEME_CHARCOAL, COLOR_THEME_CREAM
 };
-static const wchar_t *SHAPE_PILL_LABELS[3] = {
-    L"Default Round", L"Rock Sharp", L"Cloud Soft"   /* mock order */
+static const wchar_t *SHAPE_PILL_LABELS[2] = {
+    L"Default Round", L"Rock Sharp"
 };
-const ShapeThemeId SHAPE_PILL_ORDER[3] = {
-    SHAPE_THEME_DEFAULT, SHAPE_THEME_SHARP, SHAPE_THEME_SOFT
+const ShapeThemeId SHAPE_PILL_ORDER[2] = {
+    SHAPE_THEME_DEFAULT, SHAPE_THEME_SHARP
 };
 
 #define THEME_COLOR_LABEL_Y  78
@@ -280,7 +280,7 @@ static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max)
         px += w + SET_PILL_GAP;
     }
     px = SET_CONTENT_X;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         int w = set_measure(st->hFontBody, SHAPE_PILL_LABELS[i]) + SET_PILL_PX * 2;
         push_item(o, n, max, SI_PILL, SET_PILL_ENCODE(SET_PG_SHAPE, i), false,
                   px, THEME_SHAPE_PILLS_Y, px + w, THEME_SHAPE_PILLS_Y + pill_h);

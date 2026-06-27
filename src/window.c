@@ -128,26 +128,13 @@ static void set_window_accent(HWND hwnd, ACCENT_STATE state, DWORD tint)
 /*
  * Whether the window paints solid (no acrylic blur). Follows the COLOR theme
  * alone — the shape never overrides it. Cream/Charcoal are opaque; Glass is the
- * only translucent theme and stays acrylic under EVERY shape (the user expects
- * glass to look like glass). The acrylic blur washes out GDI dark text, so dark
- * text (Cream) requires opaque; the blur also can't be clipped by SetWindowRgn,
- * but that only affects the blur backdrop, not the painted content the region
- * clips (see window_uses_region) — so Glass can still be region-rounded.
+ * only translucent theme and stays acrylic (the user expects glass to look like
+ * glass). The acrylic blur washes out GDI dark text, so dark text (Cream)
+ * requires opaque.
  */
 static bool window_is_opaque(const LauncherWindow *win)
 {
     return win->color->opaque;
-}
-
-/* Whether the shape is rounded by a SetWindowRgn region (Soft) rather than DWM.
- * The region clips the window's painted content (fill, border, text) to the exact
- * radius on EVERY color, including acrylic Glass. SetWindowRgn does not clip the
- * acrylic blur itself, so the blur keeps square corners — but Glass's 20% tint
- * makes that artifact invisible, and Charcoal/Cream are fully opaque (no blur),
- * so the region rounds all three cleanly at the exact 32px. */
-static bool window_uses_region(const LauncherWindow *win)
-{
-    return win->shape->use_region && win->shape->window_radius > 0;
 }
 
 /* The color the window is actually cleared to. Opaque themes paint their solid
@@ -195,53 +182,26 @@ static int measure_text_width(HDC ref_dc, HFONT hFont,
 }
 
 /* DWM's fixed corner radius for DWMWCP_ROUND on Win11 (~8px at 100% scale).
- * Acrylic windows can only be rounded by DWM, so a rounded acrylic shape
- * collapses to this regardless of the theme's larger window_radius. */
+ * Every rounded shape rounds via DWM, so the rendered radius is always this. */
 #define DWM_ROUND_RADIUS 8
 
-/* The corner radius actually rendered. Region-clipped shapes (Soft) cut the
- * exact themed radius; every other shape is DWM-rounded, which collapses any
- * rounded radius to DWM_ROUND_RADIUS (square stays 0). Used for the border
- * stroke so it always traces the real fill edge. */
+/* The corner radius actually rendered. DWM-rounded shapes (Default) collapse to
+ * DWM_ROUND_RADIUS (~8px); square (Sharp) stays 0. Used for the border stroke so
+ * it always traces the real fill edge. */
 static int effective_corner_radius(const LauncherWindow *win)
 {
-    if (window_uses_region(win))
-        return win->shape->window_radius;
     return win->shape->dwm_pref == THEME_DWMWCP_ROUND ? DWM_ROUND_RADIUS : 0;
 }
 
-/* Apply the active shape theme. Two rounding mechanisms:
- *   - Region (Soft, every color): its 32px radius is beyond DWM's reach, so a
- *     self-cut rounded SetWindowRgn clips the painted window to the exact radius
- *     and DWM must not also round (DONOTROUND). The 1-bit region seam is hidden
- *     by the AA border stroke in paint_window. This runs for Glass too: the
- *     region clips the acrylic window's content to 32px, and although the blur
- *     backdrop stays square, Glass's 20% tint makes that invisible (see
- *     window_uses_region). So Glass+Soft is acrylic AND 32px-rounded.
- *   - DWM (Default/Sharp, every color): DWM rounds natively (ROUND ≈ 8px, or
- *     DONOTROUND for square) and the compositor antialiases the corners — which
- *     a 1-bit region can't, so the smaller radii avoid the region's stair-step.
- * Region size depends on the window size, so this MUST run at every resize
- * point (see set_dropdown_visible / update_results / window_show). */
+/* Apply the active shape theme. DWM rounds the corners natively (ROUND ≈ 8px for
+ * Default, DONOTROUND/square for Sharp) and the compositor antialiases them, so
+ * Glass/Charcoal/Cream all get identical smooth corners. The radius is size-
+ * independent, so this only needs to run when the shape theme changes. */
 static void apply_window_shape(LauncherWindow *win)
 {
-    bool region = window_uses_region(win);
-
-    INT pref = region ? THEME_DWMWCP_DONOTROUND : win->shape->dwm_pref;
+    INT pref = win->shape->dwm_pref;
     DwmSetWindowAttribute(win->hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
                           &pref, sizeof(pref));
-
-    if (region) {
-        RECT wr;
-        GetWindowRect(win->hwnd, &wr);
-        int w = wr.right - wr.left;
-        int h = wr.bottom - wr.top;
-        int r = win->shape->window_radius;
-        HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 2 * r, 2 * r);
-        SetWindowRgn(win->hwnd, rgn, TRUE);  /* window takes ownership of rgn */
-    } else {
-        SetWindowRgn(win->hwnd, NULL, TRUE);
-    }
 }
 
 /* -----------------------------------------------------------------------
@@ -319,7 +279,6 @@ static void set_dropdown_visible(LauncherWindow *win, bool visible)
                          : WINDOW_HEIGHT_BASE;
     SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    apply_window_shape(win);
     InvalidateRect(win->hwnd, NULL, TRUE);
 }
 
@@ -468,7 +427,6 @@ static void update_results(LauncherWindow *win)
         int height = calc_window_height(win->result_count);
         SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        apply_window_shape(win);
         InvalidateRect(win->hwnd, NULL, TRUE);
     } else {
         /* Dropdown hidden — decide whether/when to show */
@@ -769,9 +727,8 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
     HBITMAP memBmp = CreateCompatibleBitmap(hdc_screen, w, h);
     HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, memBmp);
 
-    /* window_bg_color: acrylic themes clear to black so the blur shows through;
-     * opaque themes (and any theme under the Soft shape, which disables acrylic
-     * via apply_acrylic) clear to the solid prime surface. */
+    /* window_bg_color: acrylic (Glass) clears to black so the blur shows through;
+     * opaque themes (Charcoal/Cream) clear to the solid prime surface. */
     HBRUSH clearBrush = CreateSolidBrush(window_bg_color(win));
     RECT   allRc      = {0, 0, w, h};
     FillRect(memDC, &allRc, clearBrush);
@@ -1018,15 +975,12 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
     } /* dropdown_visible */
 
     /* --- window outline ----------------------------------------------
-     * Realizes the Figma 1px border on every theme; on opaque region shapes it
-     * also hides the 1-bit region seam. Radius tracks the *rendered* fill edge
-     * (effective_corner_radius): the exact themed radius when opaque, DWM's
-     * ~8px when acrylic-rounded, 0 for square. Inset ~1px so the AA stroke sits
-     * just inside the (possibly region-clipped) edge.
+     * Realizes the Figma 1px border on every theme. Radius tracks the *rendered*
+     * fill edge (effective_corner_radius): DWM's ~8px when rounded, 0 for square.
+     * Inset ~1px so the AA stroke sits just inside the DWM-rounded edge.
      *
-     * Glass+Default is drawn borderless by request: Default rounds via DWM (no
-     * region), so the outline there is purely decorative — not the seam-hider
-     * the Soft region shapes still rely on. */
+     * Glass+Default is drawn borderless by request — there the outline is purely
+     * decorative, so it's skipped. */
     bool borderless = win->color == theme_color(COLOR_THEME_GLASS) &&
                       win->shape == theme_shape(SHAPE_THEME_DEFAULT);
     if (g && !borderless) {
