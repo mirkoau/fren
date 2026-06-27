@@ -84,7 +84,6 @@
 
 /* ---- GDI+ fills: ARGB 0xAARRGGBB --------------------------------------- */
 #define SET_ARGB_ACCENT      0xFFE3713Fu
-#define SET_ARGB_PANEL_BORDER 0x33FFFFFFu
 #define SET_ARGB_DIVIDER     0x1AFFFFFFu
 #define SET_ARGB_NAV_SEL     0x1AFFFFFFu
 #define SET_ARGB_HOVER       0x0DFFFFFFu   /* light overlay: nav + list rows */
