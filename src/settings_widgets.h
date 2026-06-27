@@ -71,6 +71,7 @@
 #define SET_SCROLL_TRACK_W 1
 #define SET_SCROLL_THUMB_W 5
 #define SET_SCROLL_THUMB_R 1.0f
+#define SET_SCROLL_BOTTOM_GAP 12   /* keep the scrollbar clear of the action-bar divider */
 
 /* Action-bar button x positions (spec: left-242 / left-364 / left-478). */
 #define SET_BAR_X0      242

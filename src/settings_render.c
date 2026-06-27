@@ -181,6 +181,18 @@ static void build_blacklist(SettingsState *st, SettingsItem *o, int *n, int max)
 
 /* Defined further down; the list-page builders call it before its definition. */
 static int set_viewport_h(int page);
+static int set_text_w_dc(HDC dc, const wchar_t *s);
+
+/* Scroll-thumb sizing shared by the list-page builders and the drag handler so
+ * they never disagree. The thumb rides a track that stops SET_SCROLL_BOTTOM_GAP
+ * short of the action-bar divider (draw_scroll shortens the painted track to
+ * match) so the bar never butts against the bottom breaker. */
+static int set_scroll_track_len(int vh) { return vh - SET_SCROLL_BOTTOM_GAP; }
+static int set_scroll_thumb_h(int vh, int ch)
+{
+    int t = set_scroll_track_len(vh) * vh / ch;
+    return t < 20 ? 20 : t;
+}
 
 int settings_build_items(SettingsState *st, SettingsItem *out, int max)
 {
@@ -291,9 +303,9 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
     int vh = set_viewport_h(SET_PAGE_DIRS);
     int ch = st->cfg->indexed_dir_count * SET_LISTROW_H;
     if (ch > vh) {
-        int thumb_h = vh * vh / ch; if (thumb_h < 20) thumb_h = 20;
+        int thumb_h = set_scroll_thumb_h(vh, ch);
         int maxs = ch - vh;
-        int ty = top + (maxs > 0 ? sc * (vh - thumb_h) / maxs : 0);
+        int ty = top + (maxs > 0 ? sc * (set_scroll_track_len(vh) - thumb_h) / maxs : 0);
         push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
                   SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
     }
@@ -376,9 +388,9 @@ static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max)
     int vh = set_viewport_h(SET_PAGE_ALIASES);
     int ch = vis * SET_LISTROW_H;
     if (ch > vh) {
-        int thumb_h = vh * vh / ch; if (thumb_h < 20) thumb_h = 20;
+        int thumb_h = set_scroll_thumb_h(vh, ch);
         int maxs = ch - vh;
-        int ty = top + (maxs > 0 ? sc * (vh - thumb_h) / maxs : 0);
+        int ty = top + (maxs > 0 ? sc * (set_scroll_track_len(vh) - thumb_h) / maxs : 0);
         push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
                   SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
     }
@@ -418,9 +430,9 @@ static void build_blacklist(SettingsState *st, SettingsItem *o, int *n, int max)
     int vh = set_viewport_h(SET_PAGE_BLACKLIST);
     int ch = count * SET_LISTROW_H;
     if (ch > vh) {
-        int thumb_h = vh * vh / ch; if (thumb_h < 20) thumb_h = 20;
+        int thumb_h = set_scroll_thumb_h(vh, ch);
         int maxs = ch - vh;
-        int ty = top + (maxs > 0 ? sc * (vh - thumb_h) / maxs : 0);
+        int ty = top + (maxs > 0 ? sc * (set_scroll_track_len(vh) - thumb_h) / maxs : 0);
         push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
                   SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
     }
@@ -471,9 +483,9 @@ void settings_scroll_drag(SettingsState *st, int cursor_y)
     int vh = set_viewport_h(st->page);
     int ch = settings_content_height(st);
     if (vh <= 0 || ch <= vh) return;
-    int thumb_h = vh * vh / ch; if (thumb_h < 20) thumb_h = 20;
+    int thumb_h = set_scroll_thumb_h(vh, ch);
     int maxs  = ch - vh;
-    int track = vh - thumb_h;
+    int track = set_scroll_track_len(vh) - thumb_h;
     if (track <= 0) { st->scroll[st->page] = 0; return; }
     int rel = (cursor_y - st->drag_offset) - SET_LIST_TOP;
     int s = rel * maxs / track;
@@ -650,17 +662,21 @@ static void paint_general_text(SettingsState *st, HDC dc)
 }
 
 static void draw_list_row(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
-                          const wchar_t *text, bool selected, bool hover)
+                          const wchar_t *text, bool selected, bool hover, bool hug)
 {
-    if (g) {
-        if (selected)
-            gp_fill_rr(g, (float)r->left, (float)r->top, (float)(r->right-r->left),
-                       (float)(r->bottom-r->top), SET_LISTROW_R, SET_ARGB_LISTROW_SEL);
-        else if (hover)
-            gp_fill_rr(g, (float)r->left, (float)r->top, (float)(r->right-r->left),
-                       (float)(r->bottom-r->top), SET_LISTROW_R, SET_ARGB_HOVER);
-    }
     SelectObject(dc, f);
+    if (g && (selected || hover)) {
+        /* Default fills the whole row; `hug` (Aliases) shrinks the highlight to
+         * the text width + symmetric SET_LISTROW_PX padding so short entries
+         * like "ff - Firefox" don't get a row-spanning bar. */
+        float bw = (float)(r->right - r->left);
+        if (hug) {
+            int hw = SET_LISTROW_PX + set_text_w_dc(dc, text) + SET_LISTROW_PX;
+            if ((float)hw < bw) bw = (float)hw;
+        }
+        gp_fill_rr(g, (float)r->left, (float)r->top, bw, (float)(r->bottom-r->top),
+                   SET_LISTROW_R, selected ? SET_ARGB_LISTROW_SEL : SET_ARGB_HOVER);
+    }
     SetTextColor(dc, selected ? SET_TXT_WHITE : SET_TXT_80);
     RECT t = { r->left + SET_LISTROW_PX, r->top, r->right - SET_LISTROW_PX, r->bottom };
     DrawTextW(dc, text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -701,7 +717,8 @@ static void draw_scroll(GpGraphics *g, const RECT *thumb)
 {
     if (!g) return;
     gp_fill_rr(g, (float)SET_SCROLL_X, (float)SET_LIST_TOP, (float)SET_SCROLL_TRACK_W,
-               (float)(SET_LIST_DIV_Y - SET_LIST_TOP), 0.0f, SET_ARGB_SCROLL_TRACK);
+               (float)(SET_LIST_DIV_Y - SET_LIST_TOP - SET_SCROLL_BOTTOM_GAP), 0.0f,
+               SET_ARGB_SCROLL_TRACK);
     gp_fill_rr(g, (float)thumb->left, (float)thumb->top,
                (float)(thumb->right-thumb->left), (float)(thumb->bottom-thumb->top),
                SET_SCROLL_THUMB_R, SET_ARGB_SCROLL_THUMB);
@@ -898,7 +915,8 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
             break;
         case SI_LIST_ROW:
             draw_list_row(g, memDC, st->hFontBody, &it->rect, list_row_text(st, it->index),
-                          st->list_sel == it->index, is_hover(st, SI_LIST_ROW, it->index));
+                          st->list_sel == it->index, is_hover(st, SI_LIST_ROW, it->index),
+                          st->page == SET_PAGE_ALIASES);
             break;
         case SI_SCROLL_THUMB:
             draw_scroll(g, &it->rect);
