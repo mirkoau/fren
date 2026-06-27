@@ -181,18 +181,6 @@ static int measure_text_width(HDC ref_dc, HFONT hFont,
     return sz.cx;
 }
 
-/* DWM's fixed corner radius for DWMWCP_ROUND on Win11 (~8px at 100% scale).
- * Every rounded shape rounds via DWM, so the rendered radius is always this. */
-#define DWM_ROUND_RADIUS 8
-
-/* The corner radius actually rendered. DWM-rounded shapes (Default) collapse to
- * DWM_ROUND_RADIUS (~8px); square (Sharp) stays 0. Used for the border stroke so
- * it always traces the real fill edge. */
-static int effective_corner_radius(const LauncherWindow *win)
-{
-    return win->shape->dwm_pref == THEME_DWMWCP_ROUND ? DWM_ROUND_RADIUS : 0;
-}
-
 /* Apply the active shape theme. DWM rounds the corners natively (ROUND ≈ 8px for
  * Default, DONOTROUND/square for Sharp) and the compositor antialiases them, so
  * Glass/Charcoal/Cream all get identical smooth corners. The radius is size-
@@ -974,22 +962,8 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
     indexer_unlock_read(win->indexer);
     } /* dropdown_visible */
 
-    /* --- window outline ----------------------------------------------
-     * Realizes the Figma 1px border on every theme. Radius tracks the *rendered*
-     * fill edge (effective_corner_radius): DWM's ~8px when rounded, 0 for square.
-     * Inset ~1px so the AA stroke sits just inside the DWM-rounded edge.
-     *
-     * Glass+Default is drawn borderless by request — there the outline is purely
-     * decorative, so it's skipped. */
-    bool borderless = win->color == theme_color(COLOR_THEME_GLASS) &&
-                      win->shape == theme_shape(SHAPE_THEME_DEFAULT);
-    if (g && !borderless) {
-        float inset = 1.0f;
-        gdip_draw_round_rect(g, inset, inset,
-                             (float)w - 2.0f * inset, (float)h - 2.0f * inset,
-                             (float)effective_corner_radius(win),
-                             win->color->border, 1.0f);
-    }
+    /* No window outline on any theme — the fill (or DWM-rounded edge) defines
+     * the panel; a stroke is no longer drawn. */
 
     /* --- Enter-key hint pill -----------------------------------------
      * When dropdown is hidden: anchor to the search-bar vertical center.
