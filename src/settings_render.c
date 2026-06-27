@@ -524,7 +524,7 @@ static float ease_io_cubic(float t)
 }
 
 /* t is the eased slide position: 0 = off (knob left), 1 = on (knob right). */
-static void draw_toggle(GpGraphics *g, const RECT *r, float t, bool disabled)
+static void draw_toggle(GpGraphics *g, const RECT *r, float t, bool disabled, bool hover)
 {
     if (!g) return;
     float x = (float)r->left, y = (float)r->top;
@@ -537,6 +537,10 @@ static void draw_toggle(GpGraphics *g, const RECT *r, float t, bool disabled)
         knob  = lerp_argb(SET_ARGB_TOG_OFF_KNOB,  SET_ARGB_TOG_ON_KNOB,  t);
     }
     gp_fill_rr(g, x, y, w, h, SET_TOGGLE_R, track);
+    /* Same dark hover as pills/buttons, over the track only (before the knob)
+     * so it darkens identically whether the toggle is on or off. */
+    if (hover && !disabled)
+        gp_fill_rr(g, x, y, w, h, SET_TOGGLE_R, SET_ARGB_HOVER_DARK);
     float ks = (float)SET_TOGGLE_KNOB;
     float ky = y + SET_TOGGLE_INSET;
     float travel = w - 2.0f * SET_TOGGLE_INSET - ks;
@@ -907,7 +911,8 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
         case SI_NAV:    draw_nav(g, memDC, st, it); break;
         case SI_REVERT: draw_revert(g, memDC, st, &it->rect); break;
         case SI_TOGGLE:
-            draw_toggle(g, &it->rect, st->tog_pos[it->index], it->disabled);
+            draw_toggle(g, &it->rect, st->tog_pos[it->index], it->disabled,
+                        is_hover(st, SI_TOGGLE, it->index));
             break;
         case SI_PILL:
             draw_pill(g, memDC, st->hFontBody, &it->rect, pill_label(it->index),
