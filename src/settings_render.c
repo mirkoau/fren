@@ -2,6 +2,7 @@
 #include <wchar.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 /* ---- GDI+ flat C API (subset; mirror of window.c:27-71) ---------------- */
 typedef int GpStatus;
@@ -795,6 +796,55 @@ static void draw_close(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
 static void draw_nav(GpGraphics *g, HDC dc, SettingsState *st, const SettingsItem *it);
 static void draw_revert(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
 
+/* GDI ClearType *dark* text drawn over the acrylic memDC zeroes the per-pixel
+ * alpha at the glyphs, so DWM composites them against the blurred backdrop and
+ * the text washes out to light. The only dark
+ * text on this window is the selected (orange) pill label, so re-assert opaque
+ * alpha over each selected pill's rect after drawing — the orange fill stays
+ * solid and the dark glyphs render true. `bmp` must be deselected from `dc`
+ * (Get/SetDIBits forbid an in-DC bitmap). */
+static void settings_pills_opaque_fixup(SettingsState *st, HDC dc, HBITMAP bmp,
+                                        const SettingsItem *items, int n,
+                                        int w, int h)
+{
+    bool any = false;
+    for (int i = 0; i < n; i++)
+        if (items[i].kind == SI_PILL && pill_selected(st, items[i].index)) { any = true; break; }
+    if (!any || w <= 0 || h <= 0) return;
+
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth       = w;
+    bi.bmiHeader.biHeight      = -h;          /* top-down */
+    bi.bmiHeader.biPlanes      = 1;
+    bi.bmiHeader.biBitCount    = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    DWORD *px = (DWORD *)malloc((size_t)w * h * 4);
+    if (!px) return;
+    if (GetDIBits(dc, bmp, 0, h, px, &bi, DIB_RGB_COLORS)) {
+        for (int i = 0; i < n; i++) {
+            const SettingsItem *it = &items[i];
+            if (it->kind != SI_PILL || !pill_selected(st, it->index)) continue;
+            int l = it->rect.left, t = it->rect.top, r = it->rect.right, b = it->rect.bottom;
+            if (l < 0) l = 0; if (t < 0) t = 0; if (r > w) r = w; if (b > h) b = h;
+            /* Skip the rounded-corner squares: forcing the transparent backdrop
+             * there opaque renders as black corners. The orange fill already
+             * left those quarter-circles opaque, and the text never reaches
+             * them, so excluding the corner bands loses nothing. */
+            int R = (int)SET_PILL_R + 1;
+            for (int y = t; y < b; y++) {
+                int inset = (y < t + R || y >= b - R) ? R : 0;
+                DWORD *row = px + (size_t)y * w;
+                for (int x = l + inset; x < r - inset; x++) row[x] |= 0xFF000000u;
+            }
+        }
+        SetDIBits(dc, bmp, 0, h, px, &bi, DIB_RGB_COLORS);
+    }
+    free(px);
+}
+
 void settings_paint(SettingsState *st, HDC hdc_screen)
 {
     RECT rc; GetClientRect(st->hwnd, &rc);
@@ -900,6 +950,12 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
                    SET_CORNER_R, SET_ARGB_PANEL_BORDER, 1.0f);
 
     if (g) GdipDeleteGraphics(g);
+
+    /* Repair washed-out dark pill text (Get/SetDIBits needs memBmp deselected). */
+    SelectObject(memDC, oldBmp);
+    settings_pills_opaque_fixup(st, memDC, memBmp, items, n, w, h);
+    SelectObject(memDC, memBmp);
+
     BitBlt(hdc_screen, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
     SelectObject(memDC, oldBmp);
     DeleteObject(memBmp);
