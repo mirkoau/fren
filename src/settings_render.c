@@ -94,8 +94,27 @@ static int set_measure(HFONT f, const wchar_t *s)
     return w;
 }
 
-#define GEN_ROW_H 44
-#define GEN_ROW_Y(i, sc) (SET_CONTENT_Y - (sc) + (i) * (GEN_ROW_H + SET_ROW_GAP))
+#define GEN_ROW_H        44
+#define GEN_ROW_GAP      16               /* vertical gap between General rows */
+#define GEN_TITLE_H      20
+#define GEN_DESC_LH      18               /* description line height */
+#define GEN_FREQ_ROW      1               /* the "Index frequency" row */
+#define GEN_FREQ_PILL_GAP 6               /* gap from description to pill line */
+/* The frequency row is taller than a normal row: its 5 option pills are too
+ * wide to sit beside the description, so they get their own line below a
+ * two-line description (title + 2 desc lines + gap + pill line). */
+#define GEN_FREQ_ROW_H   (GEN_TITLE_H + 2 * GEN_DESC_LH + GEN_FREQ_PILL_GAP \
+                          + (19 + SET_PILL_PY * 2))
+
+/* Top Y of General row i, shared by build (hit rects) and paint (text) so they
+ * never drift. Rows below the frequency row are pushed down by its pill line. */
+static int gen_row_top(int i, int sc)
+{
+    int y = SET_CONTENT_Y - sc;
+    for (int r = 0; r < i; r++)
+        y += ((r == GEN_FREQ_ROW) ? GEN_FREQ_ROW_H : GEN_ROW_H) + GEN_ROW_GAP;
+    return y;
+}
 
 static const wchar_t *GEN_TITLES[6] = {
     L"Open on start-up", L"Index frequency", L"Block on fullscreen",
@@ -208,7 +227,7 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
 
     /* helper to drop a right-aligned toggle for row i */
     #define GEN_TOGGLE(i, id, dis) do {                                   \
-        int ry = GEN_ROW_Y(i, sc);                                        \
+        int ry = gen_row_top(i, sc);                                      \
         int ty = ry + (GEN_ROW_H - th) / 2;                               \
         push_item(o, n, max, SI_TOGGLE, (id), (dis),                      \
                   SET_CONTENT_RIGHT - SET_TOGGLE_W, ty,                   \
@@ -217,21 +236,17 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
 
     GEN_TOGGLE(0, SET_TOG_STARTUP, false);
 
-    /* row 1: frequency pills, right-aligned group */
+    /* row 1: frequency pills on their own line, left-aligned below the
+     * (two-line) description — the 5 labels are far too wide to sit beside it. */
     {
-        int widths[5], total = 0;
+        int ry = gen_row_top(GEN_FREQ_ROW, sc);
+        int py = ry + GEN_TITLE_H + 2 * GEN_DESC_LH + GEN_FREQ_PILL_GAP;
+        int px = SET_CONTENT_X;
         for (int i = 0; i < 5; i++) {
-            widths[i] = set_measure(st->hFontBody, FREQ_PILL_LABELS[i]) + SET_PILL_PX * 2;
-            total += widths[i];
-        }
-        total += SET_PILL_GAP * 4;
-        int ry = GEN_ROW_Y(1, sc);
-        int px = SET_CONTENT_RIGHT - total;
-        int py = ry + (GEN_ROW_H - pill_h) / 2;
-        for (int i = 0; i < 5; i++) {
+            int w = set_measure(st->hFontBody, FREQ_PILL_LABELS[i]) + SET_PILL_PX * 2;
             push_item(o, n, max, SI_PILL, SET_PILL_ENCODE(SET_PG_FREQ, i), false,
-                      px, py, px + widths[i], py + pill_h);
-            px += widths[i] + SET_PILL_GAP;
+                      px, py, px + w, py + pill_h);
+            px += w + SET_PILL_GAP;
         }
     }
 
@@ -615,14 +630,21 @@ static void paint_general_text(SettingsState *st, HDC dc)
     int sc = st->scroll[SET_PAGE_GENERAL];
     SelectObject(dc, st->hFontBody);
     for (int i = 0; i < 6; i++) {
-        int ry = GEN_ROW_Y(i, sc);
+        int ry = gen_row_top(i, sc);
         bool dim = (i == 3);   /* Show Popular Shortcuts placeholder */
+        bool freq = (i == GEN_FREQ_ROW);
+        /* Descriptions wrap and stop short of the right-edge control: full
+         * width on the frequency row (pills sit below it), else clear the
+         * toggle so long text never runs under it. */
+        int desc_r = freq ? SET_CONTENT_RIGHT
+                          : (SET_CONTENT_RIGHT - SET_TOGGLE_W - 12);
         SetTextColor(dc, dim ? SET_TXT_40 : SET_TXT_WHITE);
-        RECT t = { SET_CONTENT_X, ry, SET_CONTENT_RIGHT, ry + 20 };
+        RECT t = { SET_CONTENT_X, ry, desc_r, ry + GEN_TITLE_H };
         DrawTextW(dc, GEN_TITLES[i], -1, &t, DT_LEFT | DT_TOP | DT_SINGLELINE);
         SetTextColor(dc, dim ? SET_TXT_40 : SET_TXT_60);
-        RECT d = { SET_CONTENT_X, ry + 20, SET_CONTENT_RIGHT, ry + 40 };
-        DrawTextW(dc, GEN_DESCS[i], -1, &d, DT_LEFT | DT_TOP | DT_SINGLELINE);
+        RECT d = { SET_CONTENT_X, ry + GEN_TITLE_H, desc_r,
+                   ry + GEN_TITLE_H + 2 * GEN_DESC_LH + 2 };
+        DrawTextW(dc, GEN_DESCS[i], -1, &d, DT_LEFT | DT_TOP | DT_WORDBREAK);
     }
 }
 
