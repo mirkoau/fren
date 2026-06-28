@@ -1185,13 +1185,11 @@ static void paint_chip(FrenChip *chip, HDC hdc_screen)
 
     float radius = (win->shape->dwm_pref == THEME_DWMWCP_ROUND) ? 8.0f : 0.0f;
 
-    /* chip background (hover -> hot) + 1px border, matching the DWM corner */
+    /* chip background (hover -> hot). No outline — the fill defines the chip,
+     * matching the search bar (a stroke is no longer drawn). */
     DWORD fill = chip->hot ? win->color->chip_bg_hot : win->color->chip_bg;
-    if (g) {
+    if (g)
         gdip_fill_round_rect(g, 0, 0, (float)w, (float)h, radius, fill);
-        gdip_draw_round_rect(g, 0.5f, 0.5f, (float)(w - 1), (float)(h - 1),
-                             radius, win->color->chip_border, 1.0f);
-    }
 
     /* icon: 16x16, downscaled from the stored 48x48 HICON */
     if (chip->icon) {
@@ -1281,7 +1279,7 @@ static void chips_create(LauncherWindow *win)
         c->icon = NULL;
         c->hot  = false;
         c->hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
             CHIP_CLASS, L"", WS_POPUP,
             0, 0, 10, CHIP_HEIGHT,
             win->hwnd, NULL, win->hInstance, c);
@@ -1348,6 +1346,18 @@ static void chips_build_snapshot(LauncherWindow *win)
     win->chip_count = n;
 }
 
+/* Apply a constant layered-window alpha to every populated chip so the row
+ * fades in lockstep with the launcher (driven off the same FADE_TIMER tick). */
+static void chips_set_alpha(LauncherWindow *win, BYTE alpha)
+{
+    if (!win->chips_created) return;
+    for (int i = 0; i < win->chip_count; i++) {
+        HWND h = win->chips[i].hwnd;
+        if (h && IsWindowVisible(h))
+            SetLayeredWindowAttributes(h, 0, alpha, LWA_ALPHA);
+    }
+}
+
 static void chips_show(LauncherWindow *win)
 {
     chips_create(win);
@@ -1359,9 +1369,10 @@ static void chips_show(LauncherWindow *win)
     int key_w   = digit_w + CHIP_KEY_PAD_X * 2;
 
     RECT lr; GetWindowRect(win->hwnd, &lr);
-    int x = lr.left;                        /* row left edge = launcher left edge */
     int y = lr.bottom + CHIP_ROW_GAP;
 
+    /* Measure every chip first so the row can be centered under the launcher. */
+    int total = 0;
     for (int i = 0; i < win->chip_count; i++) {
         FrenChip *c = &win->chips[i];
         int npx = measure_text_width(ref, win->hFontChip, c->name,
@@ -1370,7 +1381,17 @@ static void chips_show(LauncherWindow *win)
         c->name_area = c->truncated ? CHIP_NAME_MAX : npx;
         c->width = CHIP_PAD_X * 2 + CHIP_ICON_SIZE + CHIP_ICON_NAME_GAP
                    + c->name_area + CHIP_NAME_KEY_GAP + key_w;
+        total += c->width + (i ? CHIP_GAP : 0);
+    }
+
+    /* Centered under the launcher; start at the launcher's current fade alpha
+     * when a fade is in flight (0 on first show) so the row fades in with it. */
+    int x = lr.left + ((lr.right - lr.left) - total) / 2;
+    BYTE a = win->fade_timer ? (BYTE)win->fade_alpha : 255;
+    for (int i = 0; i < win->chip_count; i++) {
+        FrenChip *c = &win->chips[i];
         MoveWindow(c->hwnd, x, y, c->width, CHIP_HEIGHT, FALSE);
+        SetLayeredWindowAttributes(c->hwnd, 0, a, LWA_ALPHA);
         ShowWindow(c->hwnd, SW_SHOWNOACTIVATE);
         InvalidateRect(c->hwnd, NULL, TRUE);
         x += c->width + CHIP_GAP;
@@ -1574,25 +1595,30 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                     KillTimer(hwnd, FADE_TIMER_ID);
                     win->fade_timer = 0;
                     ShowWindow(hwnd, SW_HIDE);
+                    chips_hide(win);   /* row fades with the window, then drops */
                     win->fading_out = false;
                 } else {
                     SetLayeredWindowAttributes(hwnd, 0, (BYTE)win->fade_alpha, LWA_ALPHA);
+                    chips_set_alpha(win, (BYTE)win->fade_alpha);
                 }
             } else {
                 win->fade_alpha += FADE_STEP;
                 if (win->fade_alpha >= 255) {
                     win->fade_alpha = 255;
                     SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                    chips_set_alpha(win, 255);
                     KillTimer(hwnd, FADE_TIMER_ID);
                     win->fade_timer = 0;
                     /* Drop WS_EX_LAYERED so ClearType subpixel AA works —
-                     * layered windows force grayscale/color-fringed text. */
+                     * layered windows force grayscale/color-fringed text.
+                     * (Chips paint via per-pixel-alpha, so they stay layered.) */
                     LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                     if (ex & WS_EX_LAYERED)
                         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
                     InvalidateRect(hwnd, NULL, TRUE);
                 } else {
                     SetLayeredWindowAttributes(hwnd, 0, (BYTE)win->fade_alpha, LWA_ALPHA);
+                    chips_set_alpha(win, (BYTE)win->fade_alpha);
                 }
             }
         }
@@ -1772,7 +1798,8 @@ void window_hide(LauncherWindow *win)
 {
     if (!IsWindowVisible(win->hwnd)) return;
 
-    chips_hide(win);   /* hide the row immediately, before the fade-out */
+    /* The chip row fades out in lockstep with the window (driven by the
+     * FADE_TIMER tick) and is hidden when the fade-out completes. */
 
     if (win->cursor_timer) {
         KillTimer(win->hwnd, win->cursor_timer);
