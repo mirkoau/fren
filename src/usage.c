@@ -96,6 +96,21 @@ static ULONGLONG filetime_100ns_to_unix_seconds(double legacy_last)
 /*  boost math                                                        */
 /* ------------------------------------------------------------------ */
 
+/* Raw decayed launch weight Σ 0.5^(age/14d) — shared by the boost (which then
+ * applies log2 + clamp) and by usage_frecency_score (which returns it raw). */
+static double frecency_weighted_sum(const ULONGLONG *timestamps, int count,
+                                    ULONGLONG now_unix)
+{
+    const double HALF_LIFE_SEC = 14.0 * 86400.0;
+    double weighted = 0.0;
+    for (int i = 0; i < count; i++) {
+        ULONGLONG ts = timestamps[i];
+        double age = (now_unix >= ts) ? (double)(now_unix - ts) : 0.0;
+        weighted += pow(0.5, age / HALF_LIFE_SEC);
+    }
+    return weighted;
+}
+
 double usage_compute_boost(const ULONGLONG *timestamps, int count, ULONGLONG now_unix)
 {
     if (count <= 0) return FRECENCY_COLD_MULT;
@@ -113,13 +128,7 @@ double usage_compute_boost(const ULONGLONG *timestamps, int count, ULONGLONG now
     }
     if (!has_warm) return FRECENCY_COLD_MULT;
 
-    const double HALF_LIFE_SEC = 14.0 * 86400.0;
-    double weighted = 0.0;
-    for (int i = 0; i < count; i++) {
-        ULONGLONG ts = timestamps[i];
-        double age = (now_unix >= ts) ? (double)(now_unix - ts) : 0.0;
-        weighted += pow(0.5, age / HALF_LIFE_SEC);
-    }
+    double weighted = frecency_weighted_sum(timestamps, count, now_unix);
     double boost = 1.0 + 0.15 * log2(1.0 + weighted);
     if (boost > 2.0) boost = 2.0;
     return boost;
@@ -337,6 +346,19 @@ double usage_get_boost(const UsageData *ud, const wchar_t *path)
                                       ud->entries[idx].count, now);
     else
         result = usage_compute_boost(NULL, 0, now);
+    ReleaseSRWLockShared((PSRWLOCK)&ud->lock);
+    return result;
+}
+
+double usage_frecency_score(const UsageData *ud, const wchar_t *path,
+                            ULONGLONG now_unix)
+{
+    AcquireSRWLockShared((PSRWLOCK)&ud->lock);
+    int idx = usage_binary_search(ud, path);
+    double result = (idx >= 0)
+        ? frecency_weighted_sum(ud->entries[idx].timestamps,
+                                ud->entries[idx].count, now_unix)
+        : 0.0;
     ReleaseSRWLockShared((PSRWLOCK)&ud->lock);
     return result;
 }

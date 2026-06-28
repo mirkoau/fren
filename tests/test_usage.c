@@ -298,6 +298,40 @@ static int test_legacy_load_migrates(void)
     return fails;
 }
 
+static int test_frecency_score(void)
+{
+    int fails = 0;
+    printf("  test_frecency_score...\n");
+
+    /* UsageData is large — heap-allocate. Populate manually in path order so
+     * the binary search works; no usage_save() / disk I/O. */
+    UsageData *ud = (UsageData *)malloc(sizeof(UsageData));
+    ASSERT(ud != NULL, "alloc UsageData");
+    if (!ud) return fails;
+    usage_init(ud);
+
+    wcscpy_s(ud->entries[0].path, MAX_PATH, L"C:\\a.exe");
+    ud->entries[0].timestamps[0] = FAKE_NOW;                    /* fresh */
+    ud->entries[0].count = 1;
+    wcscpy_s(ud->entries[1].path, MAX_PATH, L"C:\\e.exe");
+    ud->entries[1].timestamps[0] = FAKE_NOW - 14ULL * 86400ULL; /* one half-life */
+    ud->entries[1].count = 1;
+    ud->count = 2;
+
+    ASSERT_NEAR(usage_frecency_score(ud, L"C:\\a.exe", FAKE_NOW), 1.0, 1e-6,
+                "fresh single launch -> weighted sum 1.0");
+    ASSERT_NEAR(usage_frecency_score(ud, L"C:\\e.exe", FAKE_NOW), 0.5, 1e-6,
+                "14d old single launch -> 0.5");
+    ASSERT_NEAR(usage_frecency_score(ud, L"C:\\missing.exe", FAKE_NOW), 0.0, 1e-9,
+                "unknown path -> 0.0");
+    ASSERT(usage_frecency_score(ud, L"C:\\a.exe", FAKE_NOW) >
+           usage_frecency_score(ud, L"C:\\e.exe", FAKE_NOW),
+           "fresher launch scores higher (recency beats age)");
+
+    free(ud);
+    return fails;
+}
+
 int test_usage_run(void)
 {
     int fails = 0;
@@ -314,6 +348,7 @@ int test_usage_run(void)
     fails += test_cap_at_2x();
     fails += test_record_launch_evicts_oldest();
     fails += test_legacy_load_migrates();
+    fails += test_frecency_score();
 
     printf("[usage] %d failures\n\n", fails);
     return fails;

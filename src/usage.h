@@ -31,4 +31,9 @@ double usage_get_boost(const UsageData *ud, const wchar_t *path);
 /* Pure helper, exposed for testing. */
 double usage_compute_boost(const ULONGLONG *timestamps, int count, ULONGLONG now_unix);
 
+/* Raw unclamped decayed launch weight Σ 0.5^(age_days/14) for *path*, the
+ * ranking key for the frequent-apps row. 0.0 if the path has no history.
+ * Acquires the usage lock shared. */
+double usage_frecency_score(const UsageData *ud, const wchar_t *path, ULONGLONG now_unix);
+
 #endif
