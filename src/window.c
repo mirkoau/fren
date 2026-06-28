@@ -1142,8 +1142,25 @@ static void chip_apply_visual(LauncherWindow *win, HWND h)
                           &pref, sizeof(pref));
 }
 
-/* chip_launch is stubbed until Task 9 (launch); paint_chip is defined below. */
-static void chip_launch(FrenChip *chip) { (void)chip; }
+/* Open an app path and record the launch (frequent list self-reinforces).
+ * Chips are always INDEX_TYPE_APP, so this opens the target directly; no
+ * query-memory recording (there is no query). */
+static void launch_path(LauncherWindow *win, const wchar_t *path)
+{
+    ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL);
+    if (win->usage)
+        usage_record_launch(win->usage, path);
+}
+
+static void chip_launch(FrenChip *chip)
+{
+    LauncherWindow *win = chip->win;
+    if (chip->slot >= win->chip_count) return;   /* slot not currently populated */
+    wchar_t path[MAX_PATH];
+    wcsncpy_s(path, MAX_PATH, chip->path, _TRUNCATE);
+    launch_path(win, path);
+    window_hide(win);
+}
 
 static void paint_chip(FrenChip *chip, HDC hdc_screen)
 {
@@ -1412,6 +1429,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
 
     case WM_CHAR: {
         if (!win) break;
+        if (win->fading_out) return 0;   /* swallow Shift+digit's synthesized symbol */
         wchar_t ch = (wchar_t)wParam;
         /* ignore control characters handled via WM_KEYDOWN */
         if (ch == L'\r' || ch == L'\n' || ch == L'\t' || ch == 27) break;
@@ -1435,6 +1453,16 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
 
     case WM_KEYDOWN: {
         if (!win) break;
+        /* Shift+1..4 launches a visible frequent chip. chip_count > 0 implies
+         * the row is currently shown (it is reset to 0 whenever chips hide). */
+        if (wParam >= '1' && wParam <= '4' &&
+            (GetKeyState(VK_SHIFT) & 0x8000) && win->chip_count > 0) {
+            int slot = (int)wParam - '1';
+            if (slot < win->chip_count) {
+                chip_launch(&win->chips[slot]);
+                return 0;
+            }
+        }
         switch (wParam) {
         case VK_ESCAPE:
             window_hide(win);
