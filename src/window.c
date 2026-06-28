@@ -1189,7 +1189,8 @@ static void paint_chip(FrenChip *chip, HDC hdc_screen)
     DWORD nameArgb = chip->hot ? win->color->chip_name_hot : win->color->chip_name;
     draw_text_alpha(memDC, name_x, 0, chip->name_area, h, win->hFontChip,
                     chip->name, argb_to_colorref(nameArgb), argb_alpha(nameArgb),
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, false);
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                    chip->truncated);
 
     /* key-hint: bordered rounded box + the slot number (Shift+N) */
     int digit_w = measure_text_width(hdc_screen, win->hFontEnter, L"4", 1);
