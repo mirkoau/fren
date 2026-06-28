@@ -1063,6 +1063,74 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
  * Frequent-results chips
  * --------------------------------------------------------------------- */
 
+/* Render `text` into a (w x h) box at (x,y) with true per-pixel alpha. Alpha is
+ * synthesized from white-on-black glyph coverage (so it is independent of the
+ * text color), scaled by global_alpha, recolored to `color`, premultiplied, and
+ * AlphaBlended. With ramp=true the alpha additionally fades to 0 across the
+ * right 40% of the box (the long-name mask). This avoids GDI SetTextColor
+ * dropping the ARGB alpha, and works identically on light and dark themes. */
+static void draw_text_alpha(HDC dst, int x, int y, int w, int h, HFONT font,
+                            const wchar_t *text, COLORREF color,
+                            int global_alpha, UINT dt_flags, bool ramp)
+{
+    if (w <= 0 || h <= 0) return;
+    HDC dc = CreateCompatibleDC(dst);
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = w;
+    bmi.bmiHeader.biHeight      = -h;       /* top-down */
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = NULL;
+    HBITMAP bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    HBITMAP oldb = (HBITMAP)SelectObject(dc, bmp);
+    memset(bits, 0, (size_t)w * h * 4);     /* transparent black */
+
+    SetBkMode(dc, TRANSPARENT);
+    SelectObject(dc, font);
+    SetTextColor(dc, RGB(255, 255, 255));   /* white coverage on black */
+    RECT tr = { 0, 0, w, h };
+    DrawTextW(dc, text, -1, &tr, dt_flags);
+
+    int rampStart = ramp ? (w * 60) / 100 : w;
+    int nr = GetRValue(color), ng = GetGValue(color), nb = GetBValue(color);
+    unsigned char *base = (unsigned char *)bits;
+    for (int row = 0; row < h; row++) {
+        unsigned char *p = base + (size_t)row * w * 4;
+        for (int col = 0; col < w; col++, p += 4) {
+            int cov = p[0];                 /* B, G, R — grayscale-ish */
+            if (p[1] > cov) cov = p[1];
+            if (p[2] > cov) cov = p[2];
+            int a = cov * global_alpha / 255;
+            if (ramp && col >= rampStart) {
+                int denom = w - rampStart; if (denom < 1) denom = 1;
+                a = a * (255 - 255 * (col - rampStart) / denom) / 255;
+            }
+            p[0] = (unsigned char)(nb * a / 255);
+            p[1] = (unsigned char)(ng * a / 255);
+            p[2] = (unsigned char)(nr * a / 255);
+            p[3] = (unsigned char)a;
+        }
+    }
+
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    AlphaBlend(dst, x, y, w, h, dc, 0, 0, w, h, bf);
+
+    SelectObject(dc, oldb);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+}
+
+/* ARGB (0xAARRGGBB) -> COLORREF / alpha for the per-pixel-alpha text path. */
+static COLORREF argb_to_colorref(DWORD argb)
+{
+    return RGB((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
+}
+static int argb_alpha(DWORD argb) { return (int)((argb >> 24) & 0xFF); }
+
 static void chip_apply_visual(LauncherWindow *win, HWND h)
 {
     if (window_is_opaque(win))
@@ -1074,10 +1142,78 @@ static void chip_apply_visual(LauncherWindow *win, HWND h)
                           &pref, sizeof(pref));
 }
 
-/* Stubs until Tasks 7 (paint) and 9 (launch) flesh them out — keeps the chip
- * pool building and showing blank acrylic pills in the meantime. */
-static void paint_chip(FrenChip *chip, HDC hdc_screen) { (void)chip; (void)hdc_screen; }
+/* chip_launch is stubbed until Task 9 (launch); paint_chip is defined below. */
 static void chip_launch(FrenChip *chip) { (void)chip; }
+
+static void paint_chip(FrenChip *chip, HDC hdc_screen)
+{
+    LauncherWindow *win = chip->win;
+    RECT rc; GetClientRect(chip->hwnd, &rc);
+    int w = rc.right, h = rc.bottom;
+
+    HDC     memDC  = CreateCompatibleDC(hdc_screen);
+    HBITMAP memBmp = CreateCompatibleBitmap(hdc_screen, w, h);
+    HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, memBmp);
+
+    /* Glass clears to black (acrylic composites over it); opaque themes clear
+     * to their solid prime surface. Same rule as the launcher. */
+    HBRUSH clearBrush = CreateSolidBrush(window_bg_color(win));
+    RECT   allRc      = { 0, 0, w, h };
+    FillRect(memDC, &allRc, clearBrush);
+    DeleteObject(clearBrush);
+
+    GpGraphics *g = NULL;
+    GdipCreateFromHDC(memDC, &g);
+    if (g) GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+
+    float radius = (win->shape->dwm_pref == THEME_DWMWCP_ROUND) ? 8.0f : 0.0f;
+
+    /* chip background (hover -> hot) + 1px border, matching the DWM corner */
+    DWORD fill = chip->hot ? win->color->chip_bg_hot : win->color->chip_bg;
+    if (g) {
+        gdip_fill_round_rect(g, 0, 0, (float)w, (float)h, radius, fill);
+        gdip_draw_round_rect(g, 0.5f, 0.5f, (float)(w - 1), (float)(h - 1),
+                             radius, win->color->chip_border, 1.0f);
+    }
+
+    /* icon: 16x16, downscaled from the stored 48x48 HICON */
+    if (chip->icon) {
+        int icon_y = (h - CHIP_ICON_SIZE) / 2;
+        DrawIconEx(memDC, CHIP_PAD_X, icon_y, chip->icon,
+                   CHIP_ICON_SIZE, CHIP_ICON_SIZE, 0, NULL, DI_NORMAL);
+    }
+
+    int name_x = CHIP_PAD_X + CHIP_ICON_SIZE + CHIP_ICON_NAME_GAP;
+
+    /* name — honors the theme's chip_name alpha (0.8 rest / 1.0 hot) */
+    DWORD nameArgb = chip->hot ? win->color->chip_name_hot : win->color->chip_name;
+    draw_text_alpha(memDC, name_x, 0, chip->name_area, h, win->hFontChip,
+                    chip->name, argb_to_colorref(nameArgb), argb_alpha(nameArgb),
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, false);
+
+    /* key-hint: bordered rounded box + the slot number (Shift+N) */
+    int digit_w = measure_text_width(hdc_screen, win->hFontEnter, L"4", 1);
+    int key_w   = digit_w + CHIP_KEY_PAD_X * 2;
+    int key_h   = 10 + CHIP_KEY_PAD_Y * 2;
+    int key_x   = name_x + chip->name_area + CHIP_NAME_KEY_GAP;
+    int key_y   = (h - key_h) / 2;
+    if (g)
+        gdip_draw_round_rect(g, (float)key_x + 0.5f, (float)key_y + 0.5f,
+                             (float)(key_w - 1), (float)(key_h - 1),
+                             CHIP_KEY_RADIUS, win->color->chip_key_border, 1.0f);
+
+    wchar_t digit[2] = { (wchar_t)(L'1' + chip->slot), 0 };
+    DWORD keyArgb = win->color->chip_key_text;
+    draw_text_alpha(memDC, key_x, key_y, key_w, key_h, win->hFontEnter,
+                    digit, argb_to_colorref(keyArgb), argb_alpha(keyArgb),
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+
+    if (g) GdipDeleteGraphics(g);
+    BitBlt(hdc_screen, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
+    SelectObject(memDC, oldBmp);
+    DeleteObject(memBmp);
+    DeleteDC(memDC);
+}
 
 static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
