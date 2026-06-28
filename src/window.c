@@ -9,6 +9,7 @@
 #include "resource.h"
 #include "calc.h"
 #include "blocklist.h"
+#include "frequent.h"
 
 #include <objbase.h>
 #include <dwmapi.h>
@@ -16,6 +17,7 @@
 #include <wchar.h>
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
 
 /* AlphaBlend — pull in wingdi.h declaration via pragma */
 #pragma comment(lib, "msimg32.lib")
@@ -256,6 +258,11 @@ static void gdip_draw_round_rect(GpGraphics *g,
     GdipDeletePath(path);
 }
 
+/* Chip visibility helpers — forward-declared here so set_dropdown_visible (the
+ * dropdown chokepoint, just below) can refresh the row. Defined far later. */
+static void chips_update_visibility(LauncherWindow *win);
+static void chips_hide(LauncherWindow *win);
+
 /* -----------------------------------------------------------------------
  * Results / search
  * --------------------------------------------------------------------- */
@@ -268,6 +275,7 @@ static void set_dropdown_visible(LauncherWindow *win, bool visible)
     SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(win->hwnd, NULL, TRUE);
+    chips_update_visibility(win);   /* dropdown open -> hide chips; close -> show */
 }
 
 #define DROPDOWN_TIMER_ID   2
@@ -608,6 +616,24 @@ static void draw_search_icon(GpGraphics *g, int x, int y, int size)
 #define PILL_RIGHT_MARGIN   15
 #define SELECTION_INSET     7.0f  /* left inset of selection pill */
 #define SELECTION_HMARGIN   14    /* total horizontal margin (2 * inset) */
+
+/* --- Frequent-results chips --------------------------------------------- */
+#define CHIP_ROW_GAP        18    /* px of wallpaper between bar bottom and row */
+#define CHIP_GAP            10    /* px between adjacent chips */
+#define CHIP_PAD_X          10
+#define CHIP_PAD_Y           5
+#define CHIP_ICON_SIZE      16
+#define CHIP_ICON_NAME_GAP   5
+#define CHIP_NAME_KEY_GAP   10
+#define CHIP_KEY_PAD_X       5
+#define CHIP_KEY_PAD_Y       3
+#define CHIP_KEY_RADIUS      4.0f
+#define CHIP_HEIGHT         29    /* CHIP_PAD_Y*2 + 19 content */
+/* Max name-box width before truncation. Tunable. The spec suggests sizing so
+ * four max-width chips fit within WINDOW_WIDTH (~74px); 120 favors readability
+ * since chips are independent popups not clipped to the launcher. */
+#define CHIP_NAME_MAX      120
+static const wchar_t CHIP_CLASS[] = L"FrenChip";
 
 /* Draw an HICON with global alpha onto a DC via AlphaBlend. */
 static void draw_hicon_alpha(HDC hdc, int x, int y, int size,
@@ -1034,6 +1060,190 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
 }
 
 /* -----------------------------------------------------------------------
+ * Frequent-results chips
+ * --------------------------------------------------------------------- */
+
+static void chip_apply_visual(LauncherWindow *win, HWND h)
+{
+    if (window_is_opaque(win))
+        set_window_accent(h, ACCENT_DISABLED, 0);
+    else
+        set_window_accent(h, ACCENT_ENABLE_ACRYLICBLURBEHIND, win->color->acrylic_tint);
+    INT pref = win->shape->dwm_pref;
+    DwmSetWindowAttribute(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
+                          &pref, sizeof(pref));
+}
+
+/* Stubs until Tasks 7 (paint) and 9 (launch) flesh them out — keeps the chip
+ * pool building and showing blank acrylic pills in the meantime. */
+static void paint_chip(FrenChip *chip, HDC hdc_screen) { (void)chip; (void)hdc_screen; }
+static void chip_launch(FrenChip *chip) { (void)chip; }
+
+static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    FrenChip *chip = (FrenChip *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    switch (msg) {
+    case WM_CREATE: {
+        CREATESTRUCTW *cs = (CREATESTRUCTW *)lParam;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+        return 0;
+    }
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;        /* a click never steals the launcher's focus */
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        if (chip) paint_chip(chip, hdc);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (chip && !chip->hot) {
+            chip->hot = true;
+            InvalidateRect(hwnd, NULL, FALSE);
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
+        }
+        return 0;
+    case WM_MOUSELEAVE:
+        if (chip && chip->hot) { chip->hot = false; InvalidateRect(hwnd, NULL, FALSE); }
+        return 0;
+    case WM_LBUTTONUP:
+        if (chip) chip_launch(chip);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+static void chips_create(LauncherWindow *win)
+{
+    if (win->chips_created) return;
+    for (int i = 0; i < CHIP_MAX; i++) {
+        FrenChip *c = &win->chips[i];
+        c->win  = win;
+        c->slot = i;
+        c->icon = NULL;
+        c->hot  = false;
+        c->hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            CHIP_CLASS, L"", WS_POPUP,
+            0, 0, 10, CHIP_HEIGHT,
+            win->hwnd, NULL, win->hInstance, c);
+        if (c->hwnd) chip_apply_visual(win, c->hwnd);
+    }
+    win->chips_created = true;
+}
+
+static void chips_hide(LauncherWindow *win)
+{
+    if (!win->chips_created) return;
+    for (int i = 0; i < CHIP_MAX; i++) {
+        if (win->chips[i].hwnd) ShowWindow(win->chips[i].hwnd, SW_HIDE);
+        win->chips[i].hot = false;
+        if (win->chips[i].icon) {
+            DestroyIcon(win->chips[i].icon);
+            win->chips[i].icon = NULL;
+        }
+    }
+    win->chip_count = 0;
+}
+
+static void chips_destroy(LauncherWindow *win)
+{
+    if (!win->chips_created) return;
+    for (int i = 0; i < CHIP_MAX; i++) {
+        if (win->chips[i].icon) {
+            DestroyIcon(win->chips[i].icon);
+            win->chips[i].icon = NULL;
+        }
+        if (win->chips[i].hwnd) {
+            DestroyWindow(win->chips[i].hwnd);
+            win->chips[i].hwnd = NULL;
+        }
+    }
+    win->chips_created = false;
+    win->chip_count = 0;
+}
+
+/* Build name/path/icon snapshot for the top <=4 frequent apps under a brief
+ * indexer read lock; CopyIcon so the chip owns the handle independent of the
+ * indexer's swap-and-destroy. Sets win->chip_count. */
+static void chips_build_snapshot(LauncherWindow *win)
+{
+    for (int i = 0; i < CHIP_MAX; i++) {
+        if (win->chips[i].icon) {
+            DestroyIcon(win->chips[i].icon);
+            win->chips[i].icon = NULL;
+        }
+    }
+
+    int idxs[FREQUENT_MAX];
+    const Index *idx = indexer_lock_read(win->indexer);
+    int n = frequent_select(idx->entries, idx->count, win->usage,
+                            (ULONGLONG)time(NULL), idxs);
+    for (int i = 0; i < n; i++) {
+        const IndexEntry *e = &idx->entries[idxs[i]];
+        wcsncpy_s(win->chips[i].name, 260, e->name, _TRUNCATE);
+        wcsncpy_s(win->chips[i].path, MAX_PATH, e->path, _TRUNCATE);
+        win->chips[i].icon = e->icon ? CopyIcon(e->icon) : NULL;
+        win->chips[i].hot  = false;
+    }
+    indexer_unlock_read(win->indexer);
+    win->chip_count = n;
+}
+
+static void chips_show(LauncherWindow *win)
+{
+    chips_create(win);
+    chips_build_snapshot(win);
+    if (win->chip_count == 0) { chips_hide(win); return; }
+
+    HDC ref = GetDC(NULL);
+    int digit_w = measure_text_width(ref, win->hFontEnter, L"4", 1);
+    int key_w   = digit_w + CHIP_KEY_PAD_X * 2;
+
+    RECT lr; GetWindowRect(win->hwnd, &lr);
+    int x = lr.left;                        /* row left edge = launcher left edge */
+    int y = lr.bottom + CHIP_ROW_GAP;
+
+    for (int i = 0; i < win->chip_count; i++) {
+        FrenChip *c = &win->chips[i];
+        int npx = measure_text_width(ref, win->hFontChip, c->name,
+                                     (int)wcslen(c->name));
+        c->truncated = npx > CHIP_NAME_MAX;
+        c->name_area = c->truncated ? CHIP_NAME_MAX : npx;
+        c->width = CHIP_PAD_X * 2 + CHIP_ICON_SIZE + CHIP_ICON_NAME_GAP
+                   + c->name_area + CHIP_NAME_KEY_GAP + key_w;
+        MoveWindow(c->hwnd, x, y, c->width, CHIP_HEIGHT, FALSE);
+        ShowWindow(c->hwnd, SW_SHOWNOACTIVATE);
+        InvalidateRect(c->hwnd, NULL, TRUE);
+        x += c->width + CHIP_GAP;
+    }
+    for (int i = win->chip_count; i < CHIP_MAX; i++)
+        if (win->chips[i].hwnd) ShowWindow(win->chips[i].hwnd, SW_HIDE);
+
+    ReleaseDC(NULL, ref);
+}
+
+/* Central predicate: chips show iff the launcher is visible and not fading,
+ * the feature is on, the dropdown is closed, and >=1 frequent app exists. */
+static void chips_update_visibility(LauncherWindow *win)
+{
+    bool want = IsWindowVisible(win->hwnd) && !win->fading_out
+                && win->config && win->config->show_popular
+                && !win->dropdown_visible;
+    if (want) chips_show(win);
+    else      chips_hide(win);
+}
+
+void window_update_chips(LauncherWindow *win)
+{
+    chips_update_visibility(win);
+}
+
+/* -----------------------------------------------------------------------
  * Window procedure
  * --------------------------------------------------------------------- */
 
@@ -1275,6 +1485,11 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
 
+    win->hFontChip = CreateFontW(
+        -14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+
     /* register window class */
     WNDCLASSEXW wc;
     memset(&wc, 0, sizeof(wc));
@@ -1285,6 +1500,15 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
     wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
     wc.lpszClassName = WINDOW_CLASS;
     RegisterClassExW(&wc);
+
+    WNDCLASSEXW cc;
+    memset(&cc, 0, sizeof(cc));
+    cc.cbSize        = sizeof(WNDCLASSEXW);
+    cc.lpfnWndProc   = chip_proc;
+    cc.hInstance     = hInstance;
+    cc.hCursor       = LoadCursorW(NULL, IDC_HAND);
+    cc.lpszClassName = CHIP_CLASS;
+    RegisterClassExW(&cc);
 
     /*
      * WS_EX_TOOLWINDOW  — no taskbar button
@@ -1376,11 +1600,14 @@ void window_show(LauncherWindow *win)
     win->fade_timer = SetTimer(win->hwnd, FADE_TIMER_ID, FADE_INTERVAL, NULL);
     win->cursor_timer = SetTimer(win->hwnd, 1, 500, NULL);
     InvalidateRect(win->hwnd, NULL, TRUE);
+    chips_update_visibility(win);
 }
 
 void window_hide(LauncherWindow *win)
 {
     if (!IsWindowVisible(win->hwnd)) return;
+
+    chips_hide(win);   /* hide the row immediately, before the fade-out */
 
     if (win->cursor_timer) {
         KillTimer(win->hwnd, win->cursor_timer);
@@ -1418,6 +1645,7 @@ void window_set_theme(LauncherWindow *win, ColorThemeId color, ShapeThemeId shap
     win->shape = theme_shape(shape);
     apply_acrylic(win);
     apply_window_shape(win);
+    chips_destroy(win);   /* recreate with new acrylic/corner on next show */
     InvalidateRect(win->hwnd, NULL, TRUE);
 }
 
@@ -1437,12 +1665,14 @@ bool window_is_visible(LauncherWindow *win)
 void window_destroy(LauncherWindow *win)
 {
     window_hide(win);
+    chips_destroy(win);
 
     if (win->hFontName)        { DeleteObject(win->hFontName);        win->hFontName        = NULL; }
     if (win->hFontNameBold)    { DeleteObject(win->hFontNameBold);    win->hFontNameBold    = NULL; }
     if (win->hFontType)        { DeleteObject(win->hFontType);        win->hFontType        = NULL; }
     if (win->hFontPlaceholder) { DeleteObject(win->hFontPlaceholder); win->hFontPlaceholder = NULL; }
     if (win->hFontEnter)       { DeleteObject(win->hFontEnter);       win->hFontEnter       = NULL; }
+    if (win->hFontChip)        { DeleteObject(win->hFontChip);        win->hFontChip        = NULL; }
 
     if (win->hwnd) {
         DestroyWindow(win->hwnd);

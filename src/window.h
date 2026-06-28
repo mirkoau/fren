@@ -16,8 +16,27 @@ typedef struct BlockList BlockList;
 #define WINDOW_HEIGHT_BASE   70
 #define RESULT_HEIGHT        62
 #define MAX_QUERY_LEN       256
+#define CHIP_MAX              4
 
+typedef struct LauncherWindow LauncherWindow;
+
+/* One frequent-results chip = one owned WS_POPUP child window. The snapshot
+ * (name/path/icon) is copied under the indexer read lock at show time; `icon`
+ * is an owned CopyIcon, DestroyIcon'd on hide/rebuild. */
 typedef struct {
+    HWND     hwnd;
+    LauncherWindow *win;     /* back-pointer (GWLP_USERDATA points here) */
+    int      slot;           /* 0..3 */
+    wchar_t  name[260];
+    wchar_t  path[MAX_PATH];
+    HICON    icon;
+    bool     hot;            /* hover highlight */
+    int      name_area;      /* px of the name box (<= CHIP_NAME_MAX) */
+    bool     truncated;      /* name overflowed name_area */
+    int      width;          /* full chip width in px */
+} FrenChip;
+
+struct LauncherWindow {
     HWND       hwnd;
     HINSTANCE  hInstance;
 
@@ -64,7 +83,13 @@ typedef struct {
 
     const ColorTheme *color;
     const ShapeTheme *shape;
-} LauncherWindow;
+
+    const FrenConfig *config;   /* for show_popular; set by main.c after create */
+    HFONT     hFontChip;        /* Segoe UI 14px, chip names */
+    FrenChip  chips[CHIP_MAX];
+    int       chip_count;       /* chips currently shown (0 = none) */
+    bool      chips_created;    /* the window pool exists */
+};
 
 bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer);
 void window_show(LauncherWindow *win);
@@ -73,5 +98,6 @@ void window_toggle(LauncherWindow *win);
 bool window_is_visible(LauncherWindow *win);
 void window_destroy(LauncherWindow *win);
 void window_set_theme(LauncherWindow *win, ColorThemeId color, ShapeThemeId shape);
+void window_update_chips(LauncherWindow *win);
 
 #endif /* WINDOW_H */

@@ -214,6 +214,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     g_launcher.query_memory = &g_query_memory;
     g_launcher.aliases = &g_aliases;
     g_launcher.blocklist = &g_blocklist;
+    g_launcher.config = &g_config;
     window_set_theme(&g_launcher, g_config.color_theme, g_config.shape_theme);
 
     // Create hidden message window for tray and hotkey
