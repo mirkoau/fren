@@ -30,7 +30,12 @@ typedef struct {
     wchar_t  name[260];
     wchar_t  path[MAX_PATH];
     HICON    icon;
-    bool     hot;            /* hover highlight */
+    bool     hot;            /* hover state: pointer currently inside */
+    float    hot_t;          /* animated hover amount, 0 (rest) .. 1 (hot) */
+    float    anim_from;      /* hot_t captured at the current animation's start */
+    float    anim_to;        /* hover target the animation eases toward (0 or 1) */
+    DWORD    anim_start;     /* GetTickCount() at anim start; 0 = idle */
+    UINT_PTR anim_timer;     /* per-chip hover-animation timer (0 = none) */
     int      name_area;      /* px of the name box (<= CHIP_NAME_MAX) */
     bool     truncated;      /* name overflowed name_area */
     int      width;          /* full chip width in px */

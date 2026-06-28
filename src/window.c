@@ -633,6 +633,11 @@ static void draw_search_icon(GpGraphics *g, int x, int y, int size)
  * four max-width chips fit within WINDOW_WIDTH (~74px); 120 favors readability
  * since chips are independent popups not clipped to the launcher. */
 #define CHIP_NAME_MAX      120
+/* Hover highlight ease: hot_t glides 0<->1 over 250ms on pointer enter/exit.
+ * Each chip is its own window, so the timer id is local to the chip's proc. */
+#define CHIP_HOVER_TIMER_ID 7
+#define CHIP_HOVER_INTERVAL 8     /* ms — ~120fps, matches the icon-swap anim */
+#define CHIP_HOVER_DURATION 250   /* ms — total enter/exit length */
 static const wchar_t CHIP_CLASS[] = L"FrenChip";
 
 /* Draw an HICON with global alpha onto a DC via AlphaBlend. */
@@ -1131,6 +1136,37 @@ static COLORREF argb_to_colorref(DWORD argb)
 }
 static int argb_alpha(DWORD argb) { return (int)((argb >> 24) & 0xFF); }
 
+/* Per-channel linear blend between two ARGB colors. t<=0 -> a, t>=1 -> b. */
+static DWORD argb_lerp(DWORD a, DWORD b, float t)
+{
+    if (t <= 0.0f) return a;
+    if (t >= 1.0f) return b;
+    DWORD out = 0;
+    for (int sh = 0; sh < 32; sh += 8) {
+        int ca = (a >> sh) & 0xFF, cb = (b >> sh) & 0xFF;
+        float v = ca + (cb - ca) * t;
+        int   c = (int)(v + 0.5f);
+        if (c < 0) c = 0; else if (c > 255) c = 255;
+        out |= (DWORD)c << sh;
+    }
+    return out;
+}
+
+/* Kick off (or redirect) a chip's hover ease toward `target` (0 or 1). The ease
+ * starts from the current hot_t, so interrupting a partway enter/exit continues
+ * smoothly instead of snapping. */
+static void chip_animate_hot(FrenChip *chip, float target)
+{
+    chip->anim_from  = chip->hot_t;
+    chip->anim_to    = target;
+    chip->anim_start = GetTickCount();
+    if (chip->anim_start == 0) chip->anim_start = 1;  /* 0 reserved for idle */
+    if (!chip->anim_timer)
+        chip->anim_timer = SetCoalescableTimer(chip->hwnd, CHIP_HOVER_TIMER_ID,
+                                               CHIP_HOVER_INTERVAL, NULL,
+                                               TIMERV_NO_COALESCING);
+}
+
 static void chip_apply_visual(LauncherWindow *win, HWND h)
 {
     if (window_is_opaque(win))
@@ -1185,9 +1221,10 @@ static void paint_chip(FrenChip *chip, HDC hdc_screen)
 
     float radius = (win->shape->dwm_pref == THEME_DWMWCP_ROUND) ? 8.0f : 0.0f;
 
-    /* chip background (hover -> hot). No outline — the fill defines the chip,
-     * matching the search bar (a stroke is no longer drawn). */
-    DWORD fill = chip->hot ? win->color->chip_bg_hot : win->color->chip_bg;
+    /* chip background, eased between rest and hot by hot_t. No outline — the
+     * fill defines the chip, matching the search bar (no stroke is drawn). */
+    DWORD fill = argb_lerp(win->color->chip_bg, win->color->chip_bg_hot,
+                           chip->hot_t);
     if (g)
         gdip_fill_round_rect(g, 0, 0, (float)w, (float)h, radius, fill);
 
@@ -1200,8 +1237,9 @@ static void paint_chip(FrenChip *chip, HDC hdc_screen)
 
     int name_x = CHIP_PAD_X + CHIP_ICON_SIZE + CHIP_ICON_NAME_GAP;
 
-    /* name — honors the theme's chip_name alpha (0.8 rest / 1.0 hot) */
-    DWORD nameArgb = chip->hot ? win->color->chip_name_hot : win->color->chip_name;
+    /* name — eased between the theme's chip_name (0.8 rest) and chip_name_hot */
+    DWORD nameArgb = argb_lerp(win->color->chip_name, win->color->chip_name_hot,
+                               chip->hot_t);
     draw_text_alpha(memDC, name_x, 0, chip->name_area, h, win->hFontChip,
                     chip->name, argb_to_colorref(nameArgb), argb_alpha(nameArgb),
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
@@ -1254,14 +1292,34 @@ static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
     case WM_MOUSEMOVE:
         if (chip && !chip->hot) {
             chip->hot = true;
-            InvalidateRect(hwnd, NULL, FALSE);
+            chip_animate_hot(chip, 1.0f);   /* ease into the hot highlight */
             TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tme);
         }
         return 0;
     case WM_MOUSELEAVE:
-        if (chip && chip->hot) { chip->hot = false; InvalidateRect(hwnd, NULL, FALSE); }
+        if (chip && chip->hot) {
+            chip->hot = false;
+            chip_animate_hot(chip, 0.0f);   /* ease back to rest */
+        }
         return 0;
+    case WM_TIMER:
+        if (chip && wParam == CHIP_HOVER_TIMER_ID) {
+            float t = (float)(GetTickCount() - chip->anim_start)
+                      / (float)CHIP_HOVER_DURATION;
+            if (t >= 1.0f) {
+                chip->hot_t = chip->anim_to;
+                KillTimer(hwnd, CHIP_HOVER_TIMER_ID);
+                chip->anim_timer = 0;
+            } else {
+                float e = 1.0f - (1.0f - t) * (1.0f - t);   /* ease-out */
+                chip->hot_t = chip->anim_from
+                              + (chip->anim_to - chip->anim_from) * e;
+            }
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        break;
     case WM_LBUTTONUP:
         if (chip) chip_launch(chip);
         return 0;
@@ -1292,11 +1350,16 @@ static void chips_hide(LauncherWindow *win)
 {
     if (!win->chips_created) return;
     for (int i = 0; i < CHIP_MAX; i++) {
-        if (win->chips[i].hwnd) ShowWindow(win->chips[i].hwnd, SW_HIDE);
-        win->chips[i].hot = false;
-        if (win->chips[i].icon) {
-            DestroyIcon(win->chips[i].icon);
-            win->chips[i].icon = NULL;
+        FrenChip *c = &win->chips[i];
+        if (c->hwnd) ShowWindow(c->hwnd, SW_HIDE);
+        c->hot = false;
+        /* Drop any in-flight hover ease so the chip reopens cleanly at rest. */
+        if (c->anim_timer) { KillTimer(c->hwnd, CHIP_HOVER_TIMER_ID); c->anim_timer = 0; }
+        c->hot_t = 0.0f;
+        c->anim_start = 0;
+        if (c->icon) {
+            DestroyIcon(c->icon);
+            c->icon = NULL;
         }
     }
     win->chip_count = 0;
@@ -1341,6 +1404,7 @@ static void chips_build_snapshot(LauncherWindow *win)
         wcsncpy_s(win->chips[i].path, MAX_PATH, e->path, _TRUNCATE);
         win->chips[i].icon = e->icon ? CopyIcon(e->icon) : NULL;
         win->chips[i].hot  = false;
+        win->chips[i].hot_t = 0.0f;
     }
     indexer_unlock_read(win->indexer);
     win->chip_count = n;
