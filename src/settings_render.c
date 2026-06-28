@@ -264,7 +264,7 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
     }
 
     GEN_TOGGLE(2, SET_TOG_FULLSCREEN, false);
-    GEN_TOGGLE(3, SET_TOG_POPULAR, true);   /* disabled placeholder */
+    GEN_TOGGLE(3, SET_TOG_POPULAR, false);
     GEN_TOGGLE(4, SET_TOG_STEAM, false);
     GEN_TOGGLE(5, SET_TOG_PF, false);
     #undef GEN_TOGGLE
@@ -575,7 +575,8 @@ static bool toggle_on(SettingsState *st, int id)
     case SET_TOG_FULLSCREEN: return st->cfg->block_on_fullscreen;
     case SET_TOG_STEAM:      return st->cfg->index_steam;
     case SET_TOG_PF:         return st->cfg->index_program_files;
-    default:                 return false; /* SET_TOG_POPULAR */
+    case SET_TOG_POPULAR:    return st->cfg->show_popular;
+    default:                 return false;
     }
 }
 
@@ -650,7 +651,7 @@ static void paint_general_text(SettingsState *st, HDC dc)
     SelectObject(dc, st->hFontBody);
     for (int i = 0; i < 6; i++) {
         int ry = gen_row_top(i, sc);
-        bool dim = (i == 3);   /* Show Popular Shortcuts placeholder */
+        bool dim = false;      /* all General rows are live */
         bool freq = (i == GEN_FREQ_ROW);
         /* Descriptions wrap and stop short of the right-edge control: full
          * width on the frequency row (pills sit below it), else clear the

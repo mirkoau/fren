@@ -84,7 +84,9 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
             st->cfg->index_steam = !st->cfg->index_steam; return true;
         case SET_TOG_PF:
             st->cfg->index_program_files = !st->cfg->index_program_files; return true;
-        default: return false;   /* SET_TOG_POPULAR (also blocked by it->disabled) */
+        case SET_TOG_POPULAR:
+            st->cfg->show_popular = !st->cfg->show_popular; return true;
+        default: return false;
         }
     }
     if (it->kind == SI_PILL) {
