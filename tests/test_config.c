@@ -94,13 +94,13 @@ static int test_theme_roundtrip(void)
     ASSERT(cfg.shape_theme == SHAPE_THEME_DEFAULT, "default shape = Default");
 
     cfg.color_theme = COLOR_THEME_CREAM;
-    cfg.shape_theme = SHAPE_THEME_SOFT;
+    cfg.shape_theme = SHAPE_THEME_SHARP;
     ASSERT(config_save(&cfg), "save should succeed");
 
     FrenConfig loaded;
     ASSERT(config_load(&loaded), "load should succeed");
     ASSERT(loaded.color_theme == COLOR_THEME_CREAM, "roundtrip color_theme");
-    ASSERT(loaded.shape_theme == SHAPE_THEME_SOFT,  "roundtrip shape_theme");
+    ASSERT(loaded.shape_theme == SHAPE_THEME_SHARP, "roundtrip shape_theme");
 
     return fails;
 }

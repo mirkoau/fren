@@ -61,16 +61,15 @@ static int test_glass_parity(void)
     const ShapeTheme *d = theme_shape(SHAPE_THEME_DEFAULT);
     ASSERT(d->selection_radius == 10.0f, "default selection_radius");
     ASSERT(d->pill_radius      == 4.0f,  "default pill_radius");
-    /* Default rounds via DWM (no region) on every color, so Charcoal/Cream get
-     * the same antialiased ~8px as Glass. window_radius documents that 8px. */
-    ASSERT(d->use_region       == false, "default does not use region");
-    ASSERT(d->window_radius    == 8,     "default window_radius");
+    /* Default rounds via DWM (ROUND ~8px) on every color, so Charcoal/Cream get
+     * the same antialiased corners as Glass. */
+    ASSERT(d->dwm_pref         == THEME_DWMWCP_ROUND, "default rounds via DWM");
 
-    const ShapeTheme *soft = theme_shape(SHAPE_THEME_SOFT);
-    ASSERT(soft->use_region    == true, "soft uses region");
-    ASSERT(soft->window_radius == 32,   "soft window_radius");
+    const ShapeTheme *sharp = theme_shape(SHAPE_THEME_SHARP);
+    ASSERT(sharp->dwm_pref      == THEME_DWMWCP_DONOTROUND, "sharp is square");
+    ASSERT(sharp->selection_radius == 0.0f, "sharp selection_radius");
 
-    /* Cream and Charcoal render opaque; Glass keeps its acrylic on every shape. */
+    /* Cream and Charcoal render opaque; Glass keeps its acrylic. */
     ASSERT(theme_color(COLOR_THEME_CREAM)->opaque    == true,  "cream opaque");
     ASSERT(theme_color(COLOR_THEME_CHARCOAL)->opaque == true,  "charcoal opaque");
     ASSERT(theme_color(COLOR_THEME_GLASS)->opaque    == false, "glass translucent");

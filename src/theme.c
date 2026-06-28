@@ -43,8 +43,8 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
         .pill_text      = RGB(77,77,77),
         .calc_glyph     = RGB(125,165,205),
         /* Charcoal renders OPAQUE: prime is the solid window background (the
-         * tint's RGB 0x1D1C1B). Acrylic would wash out region rounding and pick
-         * up the wallpaper, which looked broken with Soft's 32px corners. */
+         * tint's RGB 0x1D1C1B). It's a flat dark theme — acrylic would pick up
+         * the wallpaper instead of staying a uniform charcoal surface. */
         .prime          = RGB(29,28,27),
         .selection_fill = 0x4DFFFFFF,
         .border         = 0x33FFFFFF,
@@ -74,24 +74,14 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
 static const ShapeTheme SHAPE_THEMES[SHAPE_THEME_COUNT] = {
     [SHAPE_THEME_DEFAULT] = {
         /* DWM rounds every color natively at ~8px (window.c's DWM_ROUND_RADIUS)
-         * and the compositor antialiases the corners. No SetWindowRgn: its 1-bit
-         * mask would stair-step the opaque themes. Glass always rounded this way;
-         * now Charcoal/Cream match it exactly. window_radius is documentary here
-         * (effective_corner_radius derives the rendered 8px from DWM). */
-        .window_radius = 8, .dwm_pref = THEME_DWMWCP_ROUND, .use_region = false,
+         * and the compositor antialiases the corners, so Glass/Charcoal/Cream all
+         * get identical smooth corners — no SetWindowRgn, whose 1-bit mask would
+         * stair-step the opaque themes. */
+        .dwm_pref = THEME_DWMWCP_ROUND,
         .selection_radius = 10.0f, .pill_radius = 4.0f,
     },
-    [SHAPE_THEME_SOFT] = {
-        /* 32px exceeds DWM's fixed rounding, so every color rounds via a
-         * SetWindowRgn region (DWM must not also round -> DONOTROUND). The region
-         * clips painted content on all three colors — including acrylic Glass,
-         * whose square blur corners are hidden by its 20% tint — so Glass+Soft
-         * stays translucent yet matches Charcoal/Cream's exact 32px shape. */
-        .window_radius = 32, .dwm_pref = THEME_DWMWCP_DONOTROUND, .use_region = true,
-        .selection_radius = 31.0f, .pill_radius = 10.0f,
-    },
     [SHAPE_THEME_SHARP] = {
-        .window_radius = 0, .dwm_pref = THEME_DWMWCP_DONOTROUND, .use_region = false,
+        .dwm_pref = THEME_DWMWCP_DONOTROUND,
         .selection_radius = 0.0f, .pill_radius = 0.0f,
     },
 };
@@ -106,7 +96,6 @@ COLOR_TABLE[COLOR_THEME_COUNT] = {
 static const struct { const char *key; const wchar_t *label; }
 SHAPE_TABLE[SHAPE_THEME_COUNT] = {
     [SHAPE_THEME_DEFAULT] = {"default", L"Default"},
-    [SHAPE_THEME_SOFT]    = {"soft",    L"Soft"},
     [SHAPE_THEME_SHARP]   = {"sharp",   L"Sharp"},
 };
 

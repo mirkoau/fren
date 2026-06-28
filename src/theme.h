@@ -32,7 +32,6 @@ typedef enum {
 
 typedef enum {
     SHAPE_THEME_DEFAULT = 0,
-    SHAPE_THEME_SOFT,
     SHAPE_THEME_SHARP,
     SHAPE_THEME_COUNT
 } ShapeThemeId;
@@ -44,21 +43,16 @@ typedef struct {
     COLORREF calc_glyph, prime;     /* prime = opaque base for ClearType priming AND
                                      * the solid window background when opaque */
     DWORD    selection_fill, border, pill_border; /* ARGB (0xAARRGGBB) for GDI+ */
-    bool     opaque;                /* render solid (no acrylic). Acrylic blur washes
-                                     * out GDI text and ignores SetWindowRgn, so opaque
-                                     * is required for dark text (Cream) and for exact
-                                     * region rounding. Glass is the only translucent one. */
+    bool     opaque;                /* render solid (no acrylic). The acrylic blur washes
+                                     * out dark GDI text, so opaque is required for the
+                                     * dark-on-light Cream theme. Glass is the only
+                                     * translucent theme; Charcoal/Cream are opaque. */
 } ColorTheme;
 
 typedef struct {
-    int   window_radius;            /* px; 0 = square */
-    int   dwm_pref;                 /* THEME_DWMWCP_*: how DWM rounds when NOT region-clipped
-                                     * (Default/Sharp). Region shapes force DONOTROUND. */
-    bool  use_region;               /* clip via SetWindowRgn (Soft only — its 32px radius is
-                                     * beyond DWM's reach; 1-bit edge). Applied on every color:
-                                     * it clips painted content even on acrylic Glass (the blur
-                                     * stays square but Glass's 20% tint hides that). Default/
-                                     * Sharp use DWM rounding instead (antialiased). */
+    int   dwm_pref;                 /* THEME_DWMWCP_*: how DWM rounds the corners — ROUND
+                                     * (~8px) for Default, DONOTROUND (square) for Sharp.
+                                     * DWM antialiases the corners on every color. */
     float selection_radius;
     float pill_radius;
 } ShapeTheme;

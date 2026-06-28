@@ -142,7 +142,7 @@ typedef struct {
  * can never drift out of sync. Order is the on-screen pill order. */
 extern const IndexFrequency FREQ_PILL_ORDER[5];
 extern const ColorThemeId   COLOR_PILL_ORDER[3];
-extern const ShapeThemeId   SHAPE_PILL_ORDER[3];
+extern const ShapeThemeId   SHAPE_PILL_ORDER[2];
 
 /* Toggle ids (SI_TOGGLE.index). */
 enum { SET_TOG_STARTUP, SET_TOG_FULLSCREEN, SET_TOG_POPULAR,
