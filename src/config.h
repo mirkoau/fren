@@ -23,6 +23,7 @@ typedef struct {
     bool block_on_fullscreen;
     bool index_steam;
     bool index_program_files;
+    bool show_popular;
     IndexFrequency index_frequency;
     wchar_t indexed_directories[MAX_INDEXED_DIRS][MAX_PATH];
     int indexed_dir_count;

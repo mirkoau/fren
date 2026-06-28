@@ -24,6 +24,7 @@ void config_defaults(FrenConfig *cfg)
     cfg->block_on_fullscreen = true;
     cfg->index_steam = true;
     cfg->index_program_files = true;
+    cfg->show_popular = true;
     cfg->index_frequency = FREQ_ON_STARTUP;
     cfg->indexed_dir_count = 0;
     memset(cfg->indexed_directories, 0, sizeof(cfg->indexed_directories));
@@ -85,6 +86,7 @@ bool config_save(const FrenConfig *cfg)
     cJSON_AddBoolToObject(root, "block_on_fullscreen", cfg->block_on_fullscreen);
     cJSON_AddBoolToObject(root, "index_steam", cfg->index_steam);
     cJSON_AddBoolToObject(root, "index_program_files", cfg->index_program_files);
+    cJSON_AddBoolToObject(root, "show_popular", cfg->show_popular);
     cJSON_AddStringToObject(root, "index_frequency",
                             config_frequency_key(cfg->index_frequency));
     cJSON_AddStringToObject(root, "color_theme",
@@ -152,6 +154,9 @@ bool config_load(FrenConfig *cfg)
 
     item = cJSON_GetObjectItem(root, "index_program_files");
     if (cJSON_IsBool(item)) cfg->index_program_files = cJSON_IsTrue(item);
+
+    item = cJSON_GetObjectItem(root, "show_popular");
+    if (cJSON_IsBool(item)) cfg->show_popular = cJSON_IsTrue(item);
 
     item = cJSON_GetObjectItem(root, "index_frequency");
     if (cJSON_IsString(item))

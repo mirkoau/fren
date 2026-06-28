@@ -128,6 +128,25 @@ static int test_theme_missing_keys_default(void)
     return fails;
 }
 
+static int test_show_popular(void)
+{
+    int fails = 0;
+    printf("  test_show_popular...\n");
+
+    FrenConfig cfg;
+    config_defaults(&cfg);
+    ASSERT(cfg.show_popular == true, "default show_popular = true");
+
+    /* Explicit false must round-trip. */
+    cfg.show_popular = false;
+    ASSERT(config_save(&cfg), "save should succeed");
+    FrenConfig loaded;
+    ASSERT(config_load(&loaded), "load should succeed");
+    ASSERT(loaded.show_popular == false, "explicit false preserved");
+
+    return fails;
+}
+
 int test_config_run(void)
 {
     int fails = 0;
@@ -139,6 +158,7 @@ int test_config_run(void)
     fails += test_save_load_roundtrip();
     fails += test_theme_roundtrip();
     fails += test_theme_missing_keys_default();
+    fails += test_show_popular();
 
     printf("[config] %d failures\n\n", fails);
     return fails;
