@@ -1450,7 +1450,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
 
     case WM_CHAR: {
         if (!win) break;
-        if (win->fading_out) return 0;   /* swallow Shift+digit's synthesized symbol */
+        if (win->swallow_char) {         /* one-shot: drop a Shift+digit chord's symbol */
+            win->swallow_char = false;
+            return 0;
+        }
+        if (win->fading_out) return 0;   /* swallow chars synthesized during fade-out */
         wchar_t ch = (wchar_t)wParam;
         /* ignore control characters handled via WM_KEYDOWN */
         if (ch == L'\r' || ch == L'\n' || ch == L'\t' || ch == 27) break;
@@ -1485,6 +1489,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             (GetKeyState(VK_SHIFT) & 0x8000) && win->chip_count > 0) {
             int slot = (int)wParam - '1';
             if (slot < win->chip_count) {
+                /* Drop the symbol this Shift+digit chord synthesizes. Set BEFORE
+                 * launching: ShellExecuteW can pump the queued WM_CHAR before
+                 * window_hide runs, so fading_out alone can't be relied on. */
+                win->swallow_char = true;
                 chip_launch(&win->chips[slot]);
                 return 0;
             }
@@ -1749,6 +1757,7 @@ void window_show(LauncherWindow *win)
     win->preview_entry_idx = -1;
     win->dropdown_visible  = false;
     win->typing_start_tick = 0;
+    win->swallow_char      = false;
     win->icon_shown        = -1;
     win->icon_anim_target  = -1;
     win->icon_anim_start_tick = 0;

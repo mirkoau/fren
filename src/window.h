@@ -89,6 +89,11 @@ struct LauncherWindow {
     FrenChip  chips[CHIP_MAX];
     int       chip_count;       /* chips currently shown (0 = none) */
     bool      chips_created;    /* the window pool exists */
+
+    /* One-shot: drop the very next WM_CHAR. Set when a Shift+digit chord fires a
+     * chip launch, so the symbol that chord synthesizes (! " # $) never reaches
+     * the query — even if ShellExecuteW pumps the WM_CHAR mid-launch. */
+    bool      swallow_char;
 };
 
 bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer);
