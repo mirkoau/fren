@@ -16,6 +16,13 @@ static int test_color_lookup(void)
         /* sentinel: every palette must populate query + tint; 0 = forgotten palette */
         ASSERT(t->query != 0, "color theme query populated");
         ASSERT(t->acrylic_tint != 0, "color theme acrylic_tint populated");
+        ASSERT(t->chip_bg != 0,        "chip_bg populated");
+        ASSERT(t->chip_bg_hot != 0,    "chip_bg_hot populated");
+        ASSERT(t->chip_border != 0,    "chip_border populated");
+        ASSERT(t->chip_name != 0,      "chip_name populated");
+        ASSERT(t->chip_name_hot != 0,  "chip_name_hot populated");
+        ASSERT(t->chip_key_border != 0,"chip_key_border populated");
+        ASSERT(t->chip_key_text != 0,  "chip_key_text populated");
         ASSERT(theme_color_label((ColorThemeId)i) != NULL, "color label non-NULL");
         const char *key = theme_color_key((ColorThemeId)i);
         ASSERT(key != NULL, "color key non-NULL");

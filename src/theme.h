@@ -43,6 +43,12 @@ typedef struct {
     COLORREF calc_glyph, prime;     /* prime = opaque base for ClearType priming AND
                                      * the solid window background when opaque */
     DWORD    selection_fill, border, pill_border; /* ARGB (0xAARRGGBB) for GDI+ */
+    /* Frequent-results chips (ARGB). chip_bg/chip_bg_hot are translucent fills
+     * over the chip surface (acrylic on Glass, opaque base on Charcoal/Cream).
+     * chip_name/chip_key_* alphas are honored via per-pixel alpha text in
+     * window.c (GDI SetTextColor would otherwise drop the alpha). */
+    DWORD    chip_bg, chip_bg_hot, chip_border;
+    DWORD    chip_name, chip_name_hot, chip_key_border, chip_key_text;
     bool     opaque;                /* render solid (no acrylic). The acrylic blur washes
                                      * out dark GDI text, so opaque is required for the
                                      * dark-on-light Cream theme. Glass is the only
