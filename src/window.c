@@ -1474,9 +1474,14 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
 
     case WM_KEYDOWN: {
         if (!win) break;
-        /* Shift+1..4 launches a visible frequent chip. chip_count > 0 implies
-         * the row is currently shown (it is reset to 0 whenever chips hide). */
-        if (wParam >= '1' && wParam <= '4' &&
+        /* Shift+1..4 launches a visible frequent chip — but only with an empty
+         * box. The chips are the empty-state quick-launch row; they linger
+         * (chip_count > 0) through the dropdown grace period after typing, so
+         * gating on chip_count alone would hijack Shift+digit mid-query. With any
+         * text present, Shift+digit must fall through to WM_CHAR and type its
+         * symbol (e.g. " ) instead of launching an app. */
+        if (win->query_len == 0 &&
+            wParam >= '1' && wParam <= '4' &&
             (GetKeyState(VK_SHIFT) & 0x8000) && win->chip_count > 0) {
             int slot = (int)wParam - '1';
             if (slot < win->chip_count) {
