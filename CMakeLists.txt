@@ -13,6 +13,7 @@ add_executable(fren WIN32
     src/settings.c
     src/settings_render.c
     src/usage.c
+    src/frequent.c
     src/fullscreen.c
     src/steam.c
     src/icon_util.c
@@ -59,9 +60,11 @@ add_executable(fren_tests
     tests/test_blocklist.c
     tests/test_calc.c
     tests/test_theme.c
+    tests/test_frequent.c
     src/search.c
     src/config.c
     src/usage.c
+    src/frequent.c
     src/dedup.c
     src/installed_apps.c
     src/uwp_apps.c
