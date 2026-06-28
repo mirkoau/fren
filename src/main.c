@@ -98,6 +98,7 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             memcpy(old_dirs, g_config.indexed_directories, sizeof(old_dirs));
             ColorThemeId old_color = g_config.color_theme;
             ShapeThemeId old_shape = g_config.shape_theme;
+            bool old_popular = g_config.show_popular;
 
             settings_show(hwnd, g_launcher.hInstance, &g_config, &g_aliases,
                           &g_blocklist);
@@ -119,6 +120,9 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
                 g_config.shape_theme != old_shape)
                 window_set_theme(&g_launcher, g_config.color_theme,
                                  g_config.shape_theme);
+
+            if (g_config.show_popular != old_popular)
+                window_update_chips(&g_launcher);   /* re-evaluates on next open */
             return 0;
         }
         case IDM_REINDEX:
