@@ -241,7 +241,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
      * the user with no tray and no way to exit). */
     tray_create(hMsg, hInstance);
 
-    set_startup_registry(g_config.open_on_startup);
+    /* At launch only (re)assert the Run-key entry when startup is enabled,
+     * which also refreshes the exe path if fren moved. Never DELETE here:
+     * open_on_startup only ever flips to false through the Settings dialog,
+     * which removes the entry itself (see IDM_SETTINGS above). Deleting based
+     * on the loaded value means a missing/corrupt config — or a config left
+     * with open_on_startup=false by some other writer — silently disables
+     * auto-start (cf. the show_tray_icon footgun above, and the test-clobber
+     * bug fixed in f8bc17c). Failing safe keeps the launcher always-on. */
+    if (g_config.open_on_startup)
+        set_startup_registry(true);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0)) {
