@@ -4,6 +4,7 @@
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <commoncontrols.h>
+#include <string.h>
 
 #ifndef SHIL_EXTRALARGE
 #define SHIL_EXTRALARGE 2
@@ -29,4 +30,42 @@ HICON icon_get_for_path(const wchar_t *path)
     sfi.hIcon = NULL;
     SHGetFileInfoW(path, 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON);
     return sfi.hIcon;
+}
+
+void icon_cache_init(IconCache *c)
+{
+    memset(c, 0, sizeof(*c));
+}
+
+HICON icon_cache_get(IconCache *c, const wchar_t *path)
+{
+    for (int i = 0; i < c->count; i++) {
+        if (_wcsicmp(c->slots[i].path, path) == 0)
+            return c->slots[i].icon;
+    }
+
+    HICON icon = icon_get_for_path(path);   /* NULL result is cached too */
+
+    int idx;
+    if (c->count < ICON_CACHE_CAP) {
+        idx = c->count++;
+    } else {
+        idx = c->cursor;
+        c->cursor = (c->cursor + 1) % ICON_CACHE_CAP;
+        if (c->slots[idx].icon) DestroyIcon(c->slots[idx].icon);
+    }
+    wcsncpy(c->slots[idx].path, path, MAX_PATH - 1);
+    c->slots[idx].path[MAX_PATH - 1] = L'\0';
+    c->slots[idx].icon = icon;
+    return icon;
+}
+
+void icon_cache_free(IconCache *c)
+{
+    for (int i = 0; i < c->count; i++) {
+        if (c->slots[i].icon) DestroyIcon(c->slots[i].icon);
+        c->slots[i].icon = NULL;
+    }
+    c->count = 0;
+    c->cursor = 0;
 }

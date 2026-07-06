@@ -678,6 +678,16 @@ static void draw_hicon_alpha(HDC hdc, int x, int y, int size,
     DeleteDC(tmpDC);
 }
 
+/* Icon to draw for an index entry. Freshly-built entries carry a live HICON;
+   entries loaded from the on-disk snapshot have icon == NULL and are rehydrated
+   lazily (per visible row) via the UI-thread icon cache — never mutating the
+   shared Index, so no race with the indexer swap. */
+static HICON window_entry_icon(LauncherWindow *win, const IndexEntry *e)
+{
+    if (e->icon) return e->icon;
+    return icon_cache_get(&win->icon_cache, e->path);
+}
+
 /* Draw the fren search-icon PNG with global alpha via a temp GDI+ surface. */
 static void draw_search_icon_alpha(HDC hdc, int x, int y, int size, BYTE alpha)
 {
@@ -787,7 +797,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
                 const Index *idx2 = indexer_lock_read(win->indexer);
                 if (win->icon_shown >= 0 && win->icon_shown < idx2->count)
                     draw_hicon_alpha(memDC, ICON_X, from_y, ICON_SIZE,
-                                    idx2->entries[win->icon_shown].icon, from_a);
+                                    window_entry_icon(win, &idx2->entries[win->icon_shown]), from_a);
                 indexer_unlock_read(win->indexer);
             }
 
@@ -798,7 +808,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
                 const Index *idx2 = indexer_lock_read(win->indexer);
                 if (win->icon_anim_target >= 0 && win->icon_anim_target < idx2->count)
                     draw_hicon_alpha(memDC, ICON_X, to_y, ICON_SIZE,
-                                    idx2->entries[win->icon_anim_target].icon, to_a);
+                                    window_entry_icon(win, &idx2->entries[win->icon_anim_target]), to_a);
                 indexer_unlock_read(win->indexer);
             }
         } else {
@@ -808,7 +818,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
             } else {
                 const Index *idx2 = indexer_lock_read(win->indexer);
                 if (win->icon_shown >= 0 && win->icon_shown < idx2->count) {
-                    HICON ic = idx2->entries[win->icon_shown].icon;
+                    HICON ic = window_entry_icon(win, &idx2->entries[win->icon_shown]);
                     if (ic)
                         DrawIconEx(memDC, ICON_X, ICON_Y, ic,
                                    ICON_SIZE, ICON_SIZE, 0, NULL, DI_NORMAL);
@@ -907,7 +917,7 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
         } else if (entry_idx >= 0 && entry_idx < idx->count) {
             entry = &idx->entries[entry_idx];
             display_name = entry->name;
-            display_icon = entry->icon;
+            display_icon = window_entry_icon(win, entry);
             type_label = (entry->type == INDEX_TYPE_APP) ? L"Application" : L"File";
         } else {
             continue;
@@ -1402,7 +1412,10 @@ static void chips_build_snapshot(LauncherWindow *win)
         const IndexEntry *e = &idx->entries[idxs[i]];
         wcsncpy_s(win->chips[i].name, 260, e->name, _TRUNCATE);
         wcsncpy_s(win->chips[i].path, MAX_PATH, e->path, _TRUNCATE);
-        win->chips[i].icon = e->icon ? CopyIcon(e->icon) : NULL;
+        /* Snapshot entries loaded from disk have no icon; rehydrate lazily so
+           boot-time chips aren't blank. The chip owns its own CopyIcon. */
+        HICON src = window_entry_icon(win, e);
+        win->chips[i].icon = src ? CopyIcon(src) : NULL;
         win->chips[i].hot  = false;
         win->chips[i].hot_t = 0.0f;
     }
@@ -1936,6 +1949,7 @@ void window_destroy(LauncherWindow *win)
 {
     window_hide(win);
     chips_destroy(win);
+    icon_cache_free(&win->icon_cache);
 
     if (win->hFontName)        { DeleteObject(win->hFontName);        win->hFontName        = NULL; }
     if (win->hFontNameBold)    { DeleteObject(win->hFontNameBold);    win->hFontNameBold    = NULL; }

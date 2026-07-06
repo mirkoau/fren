@@ -8,6 +8,7 @@
 #include "pe_metadata.h"
 #include "program_files.h"
 #include "lnk_parse.h"
+#include "index_cache.h"
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
@@ -204,6 +205,10 @@ static DWORD WINAPI indexer_thread_proc(LPVOID param)
 
     while (idx->running) {
         build_index(idx);
+        /* Persist the freshly-swapped index so the next cold start has full
+           results before this rebuild finishes. Reads idx->index between
+           builds on this thread only (no concurrent writer), so no lock. */
+        index_cache_save(&idx->index);
 
         DWORD interval = config_frequency_to_ms(idx->config.index_frequency);
         if (interval == 0) {
@@ -228,6 +233,11 @@ void indexer_init(Indexer *idx)
 void indexer_start(Indexer *idx, const FrenConfig *cfg)
 {
     idx->config = *cfg;
+    /* Load last session's snapshot synchronously (icons NULL, rehydrated
+       lazily by the UI) so the first Alt+Space searches real data before the
+       background thread's first build lands. Safe without the lock: the thread
+       isn't running yet. Fail-soft to an empty index on missing/corrupt. */
+    index_cache_load(&idx->index);
     idx->running = TRUE;
     idx->thread = CreateThread(NULL, 0, indexer_thread_proc, idx, 0, NULL);
 }

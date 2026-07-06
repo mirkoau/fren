@@ -8,6 +8,7 @@
 #include "usage.h"
 #include "query_memory.h"
 #include "theme.h"
+#include "icon_util.h"
 
 typedef struct AliasData AliasData;
 typedef struct BlockList BlockList;
@@ -94,6 +95,12 @@ struct LauncherWindow {
     FrenChip  chips[CHIP_MAX];
     int       chip_count;       /* chips currently shown (0 = none) */
     bool      chips_created;    /* the window pool exists */
+
+    /* Lazily rehydrates icons for entries loaded from the on-disk index
+     * snapshot (icon == NULL) until the first background build swaps in real
+     * icons. UI-thread only. Zero-init by window_create's memset; freed in
+     * window_destroy. */
+    IconCache icon_cache;
 
     /* One-shot: drop the very next WM_CHAR. Set when a Shift+digit chord fires a
      * chip launch, so the symbol that chord synthesizes (! " # $) never reaches
