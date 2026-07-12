@@ -1307,6 +1307,7 @@ static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         if (chip && !chip->hot) {
             chip->hot = true;
             chip_animate_hot(chip, 1.0f);   /* ease into the hot highlight */
+            sound_play(SOUND_TICK);
             TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tme);
         }
