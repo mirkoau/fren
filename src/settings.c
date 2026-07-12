@@ -1,6 +1,5 @@
 #include "settings.h"
 #include "settings_widgets.h"
-#include "sound.h"
 #include <dwmapi.h>
 #include <wchar.h>
 #include <string.h>
@@ -407,7 +406,6 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
         if (has != st->has_hover || hk != st->hover_kind || hi != st->hover_index) {
             st->has_hover = has; st->hover_kind = hk; st->hover_index = hi;
-            if (has) sound_play(SOUND_TICK);
             InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
@@ -468,7 +466,6 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case SI_CLOSE: DestroyWindow(hwnd); return 0;
         case SI_NAV:
             if (st->page != it->index) {
-                sound_play(SOUND_CLICK);
                 st->page = it->index;
                 st->list_sel = -1;
                 st->editing = false;
@@ -486,14 +483,11 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             SetCapture(hwnd);
             return 0;
         case SI_BUTTON:
-            if (settings_dispatch_button(st, it->index)) {
-                sound_play(SOUND_CLICK);
+            if (settings_dispatch_button(st, it->index))
                 InvalidateRect(hwnd, NULL, TRUE);
-            }
             return 0;
         default:
             if (settings_dispatch_page(st, it)) {
-                sound_play(SOUND_CLICK);
                 if (it->kind == SI_TOGGLE) {
                     settings_anim_kick(st, it->index);
                     SetTimer(hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
