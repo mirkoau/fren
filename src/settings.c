@@ -86,6 +86,8 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
             st->cfg->index_program_files = !st->cfg->index_program_files; return true;
         case SET_TOG_POPULAR:
             st->cfg->show_popular = !st->cfg->show_popular; return true;
+        case SET_TOG_SOUND:
+            st->cfg->sound_effects = !st->cfg->sound_effects; return true;
         default: return false;
         }
     }

@@ -117,17 +117,19 @@ static int gen_row_top(int i, int sc)
     return y;
 }
 
-static const wchar_t *GEN_TITLES[6] = {
+static const wchar_t *GEN_TITLES[7] = {
     L"Open on start-up", L"Index frequency", L"Block on fullscreen",
-    L"Show Popular Shortcuts", L"Index Steam", L"Index Program Files"
+    L"Show Popular Shortcuts", L"Index Steam", L"Index Program Files",
+    L"Sound effects"
 };
-static const wchar_t *GEN_DESCS[6] = {
+static const wchar_t *GEN_DESCS[7] = {
     L"Opens when you login to Windows. This should have very low impact to start-up time.",
     L"Change search indexation frequency. Once on start-up should cover most use-cases for most users.",
     L"App cannot be opened while a fullscreen application is detected to be open.",
     L"Show most popular and frequently used apps and files under search bar.",
     L"Custom Steam indexation to search for Steam games.",
-    L"Custom Program Files indexation to search for stray or poorly installed applications. Can include potentially unwanted applications to search."
+    L"Custom Program Files indexation to search for stray or poorly installed applications. Can include potentially unwanted applications to search.",
+    L"Play subtle blips on open, selection, launch, and settings changes."
 };
 
 static const wchar_t *FREQ_PILL_LABELS[5] = {
@@ -267,6 +269,7 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
     GEN_TOGGLE(3, SET_TOG_POPULAR, false);
     GEN_TOGGLE(4, SET_TOG_STEAM, false);
     GEN_TOGGLE(5, SET_TOG_PF, false);
+    GEN_TOGGLE(6, SET_TOG_SOUND, false);
     #undef GEN_TOGGLE
 }
 static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max)
@@ -576,6 +579,7 @@ static bool toggle_on(SettingsState *st, int id)
     case SET_TOG_STEAM:      return st->cfg->index_steam;
     case SET_TOG_PF:         return st->cfg->index_program_files;
     case SET_TOG_POPULAR:    return st->cfg->show_popular;
+    case SET_TOG_SOUND:      return st->cfg->sound_effects;
     default:                 return false;
     }
 }
@@ -649,7 +653,7 @@ static void paint_general_text(SettingsState *st, HDC dc)
 {
     int sc = st->scroll[SET_PAGE_GENERAL];
     SelectObject(dc, st->hFontBody);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         int ry = gen_row_top(i, sc);
         bool dim = false;      /* all General rows are live */
         bool freq = (i == GEN_FREQ_ROW);
