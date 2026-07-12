@@ -30,6 +30,7 @@ add_executable(fren WIN32
     src/blocklist.c
     src/calc.c
     src/theme.c
+    src/sound.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -38,7 +39,7 @@ target_include_directories(fren PRIVATE src vendor)
 
 target_link_libraries(fren PRIVATE
     user32 gdi32 shell32 ole32 uuid
-    dwmapi comctl32 shlwapi gdiplus version msimg32
+    dwmapi comctl32 shlwapi gdiplus version msimg32 winmm
 )
 
 target_compile_definitions(fren PRIVATE

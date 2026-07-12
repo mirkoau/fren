@@ -4,3 +4,7 @@
 IDI_FREN ICON "fren.ico"
 IDR_SEARCH_PNG RCDATA "fren.png"
 IDR_ALIASES_JSON RCDATA "aliases_defaults.json"
+IDR_SND_TICK   RCDATA "snd_tick.wav"
+IDR_SND_LAUNCH RCDATA "snd_launch.wav"
+IDR_SND_OPEN   RCDATA "snd_open.wav"
+IDR_SND_CLICK  RCDATA "snd_click.wav"

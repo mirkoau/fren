@@ -5,6 +5,10 @@
 #define IDI_FREN          101
 #define IDR_SEARCH_PNG    102
 #define IDR_ALIASES_JSON  103
+#define IDR_SND_TICK      104
+#define IDR_SND_LAUNCH    105
+#define IDR_SND_OPEN      106
+#define IDR_SND_CLICK     107
 
 // Tray menu
 #define IDM_SETTINGS      301
