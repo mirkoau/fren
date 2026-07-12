@@ -34,11 +34,14 @@ def render(dur_ms, peak, f0, f1, attack_ms):
     return bytes(out)
 
 # name -> (filename, dur_ms, peak, f0_hz, f1_hz, attack_ms)
+# Downward/flat glides read as a calm settle; upward glides read as an
+# excited "ta-da" — kept flat-to-falling and lower-register throughout for
+# a sleeker, less cheerful character than the original rising-pitch set.
 SOUNDS = {
-    'tick':   ('snd_tick.wav',    40, 0.13, 2100, 2100, 4),  # very soft high tick
-    'launch': ('snd_launch.wav', 120, 0.24,  620,  930, 5),  # rising confirm
-    'open':   ('snd_open.wav',   100, 0.20,  480,  560, 9),  # soft rising pop
-    'click':  ('snd_click.wav',   50, 0.16, 1300, 1300, 4),  # light click
+    'tick':   ('snd_tick.wav',    35, 0.10, 1800, 1800, 3),  # soft low tick, no glide
+    'launch': ('snd_launch.wav',  90, 0.16,  480,  430, 4),  # gentle downward settle
+    'open':   ('snd_open.wav',    80, 0.13,  400,  380, 8),  # near-flat, slight fall
+    'click':  ('snd_click.wav',   40, 0.10, 1000, 1000, 3),  # light, low click
 }
 
 def main():
