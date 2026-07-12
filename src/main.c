@@ -24,6 +24,7 @@ static ULONG_PTR g_gdip_token = 0;
 #include "fullscreen.h"
 #include "aliases.h"
 #include "blocklist.h"
+#include "sound.h"
 #include <shlobj.h>
 #include <stdlib.h>
 #include <string.h>
@@ -123,6 +124,8 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
 
             if (g_config.show_popular != old_popular)
                 window_update_chips(&g_launcher);   /* re-evaluates on next open */
+
+            sound_set_enabled(g_config.sound_effects);
             return 0;
         }
         case IDM_REINDEX:
@@ -220,6 +223,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     g_launcher.blocklist = &g_blocklist;
     g_launcher.config = &g_config;
     window_set_theme(&g_launcher, g_config.color_theme, g_config.shape_theme);
+
+    sound_init(hInstance);
+    sound_set_enabled(g_config.sound_effects);
 
     // Create hidden message window for tray and hotkey
     WNDCLASSEXW mc = {
