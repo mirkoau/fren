@@ -24,6 +24,7 @@ typedef struct {
     bool index_steam;
     bool index_program_files;
     bool show_popular;
+    bool sound_effects;
     IndexFrequency index_frequency;
     wchar_t indexed_directories[MAX_INDEXED_DIRS][MAX_PATH];
     int indexed_dir_count;

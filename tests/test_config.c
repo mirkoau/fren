@@ -147,6 +147,25 @@ static int test_show_popular(void)
     return fails;
 }
 
+static int test_sound_effects(void)
+{
+    int fails = 0;
+    printf("  test_sound_effects...\n");
+
+    FrenConfig cfg;
+    config_defaults(&cfg);
+    ASSERT(cfg.sound_effects == true, "default sound_effects = true");
+
+    /* Explicit false must round-trip. */
+    cfg.sound_effects = false;
+    ASSERT(config_save(&cfg), "save should succeed");
+    FrenConfig loaded;
+    ASSERT(config_load(&loaded), "load should succeed");
+    ASSERT(loaded.sound_effects == false, "explicit false preserved");
+
+    return fails;
+}
+
 int test_config_run(void)
 {
     int fails = 0;
@@ -159,6 +178,7 @@ int test_config_run(void)
     fails += test_theme_roundtrip();
     fails += test_theme_missing_keys_default();
     fails += test_show_popular();
+    fails += test_sound_effects();
 
     printf("[config] %d failures\n\n", fails);
     return fails;
