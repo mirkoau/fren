@@ -10,6 +10,7 @@
 #include "calc.h"
 #include "blocklist.h"
 #include "frequent.h"
+#include "sound.h"
 
 #include <objbase.h>
 #include <dwmapi.h>
@@ -448,6 +449,8 @@ static void update_results(LauncherWindow *win)
 static void execute_selected(LauncherWindow *win)
 {
     if (win->result_count == 0) return;
+
+    sound_play(SOUND_LAUNCH);
 
     int entry_idx = win->results[win->selected].index;
 
@@ -1202,6 +1205,7 @@ static void chip_launch(FrenChip *chip)
 {
     LauncherWindow *win = chip->win;
     if (chip->slot >= win->chip_count) return;   /* slot not currently populated */
+    sound_play(SOUND_LAUNCH);
     wchar_t path[MAX_PATH];
     wcsncpy_s(path, MAX_PATH, chip->path, _TRUNCATE);
     launch_path(win, path);
@@ -1602,6 +1606,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         case VK_DOWN:
             if (win->result_count > 0) {
                 win->selected = (win->selected + 1) % win->result_count;
+                sound_play(SOUND_TICK);
                 InvalidateRect(hwnd, NULL, TRUE);
             }
             return 0;
@@ -1609,6 +1614,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             if (win->result_count > 0) {
                 win->selected =
                     (win->selected - 1 + win->result_count) % win->result_count;
+                sound_play(SOUND_TICK);
                 InvalidateRect(hwnd, NULL, TRUE);
             }
             return 0;
@@ -1628,6 +1634,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             int i = (y - WINDOW_HEIGHT_BASE - 9) / RESULT_HEIGHT;
             if (i >= 0 && i < win->result_count && i != win->selected) {
                 win->selected = i;
+                sound_play(SOUND_TICK);
                 InvalidateRect(hwnd, NULL, TRUE);
             }
         }
@@ -1822,6 +1829,11 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
 
 void window_show(LauncherWindow *win)
 {
+    /* Open blip only when actually coming from hidden (window_show is entered
+     * from the hotkey only when not visible, but gate defensively). */
+    if (!IsWindowVisible(win->hwnd))
+        sound_play(SOUND_OPEN);
+
     /* reset state */
     win->query[0]         = L'\0';
     win->query_len        = 0;
