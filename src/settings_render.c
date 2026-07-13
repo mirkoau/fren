@@ -107,13 +107,26 @@ static int set_measure(HFONT f, const wchar_t *s)
 #define GEN_FREQ_ROW_H   (GEN_TITLE_H + 2 * GEN_DESC_LH + GEN_FREQ_PILL_GAP \
                           + (19 + SET_PILL_PY * 2))
 
+/* Description line count per row at the 539px desc width (Segoe UI 14px);
+ * two-line rows get an extra GEN_DESC_LH of height so the following row keeps
+ * the normal GEN_ROW_GAP instead of crowding the wrapped text. Keep in sync
+ * with GEN_DESCS (the freq row's entry is informational; GEN_FREQ_ROW_H
+ * already budgets its two lines). */
+static const unsigned char GEN_DESC_LINES[7] = { 1, 2, 1, 1, 1, 2, 1 };
+
+static int gen_row_h(int i)
+{
+    if (i == GEN_FREQ_ROW) return GEN_FREQ_ROW_H;
+    return GEN_ROW_H + (GEN_DESC_LINES[i] - 1) * GEN_DESC_LH;
+}
+
 /* Top Y of General row i, shared by build (hit rects) and paint (text) so they
  * never drift. Rows below the frequency row are pushed down by its pill line. */
 static int gen_row_top(int i, int sc)
 {
     int y = SET_CONTENT_Y - sc;
     for (int r = 0; r < i; r++)
-        y += ((r == GEN_FREQ_ROW) ? GEN_FREQ_ROW_H : GEN_ROW_H) + GEN_ROW_GAP;
+        y += gen_row_h(r) + GEN_ROW_GAP;
     return y;
 }
 
@@ -129,7 +142,7 @@ static const wchar_t *GEN_DESCS[7] = {
     L"Show most popular and frequently used apps and files under search bar.",
     L"Custom Steam indexation to search for Steam games.",
     L"Custom Program Files indexation to search for stray or poorly installed applications. Can include potentially unwanted applications to search.",
-    L"Play subtle blips on open, selection, launch, and settings changes."
+    L"Play subtle blips on open, selection, and launch."
 };
 
 static const wchar_t *FREQ_PILL_LABELS[5] = {
@@ -240,13 +253,17 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
     int th = SET_TOGGLE_H;
     int pill_h = 19 + SET_PILL_PY * 2;
 
-    /* helper to drop a right-aligned toggle for row i */
+    /* helper to drop a right-aligned toggle for row i; a control scrolled
+     * (partly) out of the content viewport is skipped so it can neither paint
+     * over the chrome nor be clicked while invisible — the same windowing the
+     * list pages apply to their rows */
     #define GEN_TOGGLE(i, id, dis) do {                                   \
         int ry = gen_row_top(i, sc);                                      \
         int ty = ry + (GEN_ROW_H - th) / 2;                               \
-        push_item(o, n, max, SI_TOGGLE, (id), (dis),                      \
-                  SET_CONTENT_RIGHT - SET_TOGGLE_W, ty,                   \
-                  SET_CONTENT_RIGHT, ty + th);                            \
+        if (ty >= SET_CONTENT_Y && ty + th <= SET_CONTENT_BOTTOM)         \
+            push_item(o, n, max, SI_TOGGLE, (id), (dis),                  \
+                      SET_ROW_RIGHT - SET_TOGGLE_W, ty,                   \
+                      SET_ROW_RIGHT, ty + th);                            \
     } while (0)
 
     GEN_TOGGLE(0, SET_TOG_STARTUP, false);
@@ -257,11 +274,13 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
         int ry = gen_row_top(GEN_FREQ_ROW, sc);
         int py = ry + GEN_TITLE_H + 2 * GEN_DESC_LH + GEN_FREQ_PILL_GAP;
         int px = SET_CONTENT_X;
-        for (int i = 0; i < 5; i++) {
-            int w = set_measure(st->hFontBody, FREQ_PILL_LABELS[i]) + SET_PILL_PX * 2;
-            push_item(o, n, max, SI_PILL, SET_PILL_ENCODE(SET_PG_FREQ, i), false,
-                      px, py, px + w, py + pill_h);
-            px += w + SET_PILL_GAP;
+        if (py >= SET_CONTENT_Y && py + pill_h <= SET_CONTENT_BOTTOM) {
+            for (int i = 0; i < 5; i++) {
+                int w = set_measure(st->hFontBody, FREQ_PILL_LABELS[i]) + SET_PILL_PX * 2;
+                push_item(o, n, max, SI_PILL, SET_PILL_ENCODE(SET_PG_FREQ, i), false,
+                          px, py, px + w, py + pill_h);
+                px += w + SET_PILL_GAP;
+            }
         }
     }
 
@@ -271,6 +290,19 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
     GEN_TOGGLE(5, SET_TOG_PF, false);
     GEN_TOGGLE(6, SET_TOG_SOUND, false);
     #undef GEN_TOGGLE
+
+    /* scroll thumb, same construction as the list pages but riding the
+     * General content viewport (top SET_CONTENT_Y, no action bar) */
+    int vh = set_viewport_h(SET_PAGE_GENERAL);
+    int ch = settings_content_height(st);
+    if (ch > vh) {
+        int thumb_h = set_scroll_thumb_h(vh, ch);
+        int maxs = ch - vh;
+        int ty = SET_CONTENT_Y
+                 + (maxs > 0 ? sc * (set_scroll_track_len(vh) - thumb_h) / maxs : 0);
+        push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
+                  SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
+    }
 }
 static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max)
 {
@@ -300,7 +332,7 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
         int ry = top - sc + i * SET_LISTROW_H;
         if (ry < top || ry + SET_LISTROW_H > vb) continue;   /* row-snapped window */
         push_item(o, n, max, SI_LIST_ROW, i, false,
-                  SET_CONTENT_X, ry, SET_CONTENT_RIGHT, ry + SET_LISTROW_H);
+                  SET_CONTENT_X, ry, SET_ROW_RIGHT, ry + SET_LISTROW_H);
     }
 
     int vh = set_viewport_h(SET_PAGE_DIRS);
@@ -356,7 +388,7 @@ static void emit_alias_editor(SettingsState *st, SettingsItem *o, int *n, int ma
     int sx = SET_CONTENT_X;
     push_item(o, n, max, SI_TEXT_SLOT, 0, false, sx, sy, sx + short_w, sy + sh);
     int nx = sx + short_w + 20;   /* 20px gap holds the " - " separator */
-    push_item(o, n, max, SI_TEXT_SLOT, 1, false, nx, sy, SET_CONTENT_RIGHT, sy + sh);
+    push_item(o, n, max, SI_TEXT_SLOT, 1, false, nx, sy, SET_ROW_RIGHT, sy + sh);
 }
 
 static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max)
@@ -376,7 +408,7 @@ static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max)
                     emit_alias_editor(st, o, n, max, ry);
                 else
                     push_item(o, n, max, SI_LIST_ROW, i, false,
-                              SET_CONTENT_X, ry, SET_CONTENT_RIGHT, ry + SET_LISTROW_H);
+                              SET_CONTENT_X, ry, SET_ROW_RIGHT, ry + SET_LISTROW_H);
             }
             vis++;
         }
@@ -427,7 +459,7 @@ static void build_blacklist(SettingsState *st, SettingsItem *o, int *n, int max)
         int ry = top - sc + i * SET_LISTROW_H;
         if (ry < top || ry + SET_LISTROW_H > vb) continue;
         push_item(o, n, max, SI_LIST_ROW, i, false,
-                  SET_CONTENT_X, ry, SET_CONTENT_RIGHT, ry + SET_LISTROW_H);
+                  SET_CONTENT_X, ry, SET_ROW_RIGHT, ry + SET_LISTROW_H);
     }
 
     int vh = set_viewport_h(SET_PAGE_BLACKLIST);
@@ -452,13 +484,17 @@ static int set_rows_per_page(void)
 }
 static int set_viewport_h(int page)
 {
-    if (page == SET_PAGE_GENERAL || page == SET_PAGE_THEME) return 0; /* no scroll */
+    if (page == SET_PAGE_GENERAL) return SET_CONTENT_BOTTOM - SET_CONTENT_Y;
+    if (page == SET_PAGE_THEME) return 0;                     /* fits, no scroll */
     return set_rows_per_page() * SET_LISTROW_H;               /* whole rows */
 }
 
 int settings_content_height(SettingsState *st)
 {
     switch (st->page) {
+    case SET_PAGE_GENERAL:
+        /* full row stack; the trailing row gap doubles as bottom padding */
+        return gen_row_top(7, 0) - SET_CONTENT_Y;
     case SET_PAGE_DIRS: return st->cfg->indexed_dir_count * SET_LISTROW_H;
     case SET_PAGE_ALIASES: {
         int c = alias_active_count(st->aliases);
@@ -475,7 +511,7 @@ void settings_clamp_scroll(SettingsState *st)
 {
     int vh = set_viewport_h(st->page);
     int ch = settings_content_height(st);
-    int maxs = (vh > 0 && ch > vh) ? ch - vh : 0;   /* both multiples of row h */
+    int maxs = (vh > 0 && ch > vh) ? ch - vh : 0;   /* row-multiples on list pages */
     int *s = &st->scroll[st->page];
     if (*s > maxs) *s = maxs;
     if (*s < 0) *s = 0;
@@ -490,10 +526,13 @@ void settings_scroll_drag(SettingsState *st, int cursor_y)
     int maxs  = ch - vh;
     int track = set_scroll_track_len(vh) - thumb_h;
     if (track <= 0) { st->scroll[st->page] = 0; return; }
-    int rel = (cursor_y - st->drag_offset) - SET_LIST_TOP;
+    int top = (st->page == SET_PAGE_GENERAL) ? SET_CONTENT_Y : SET_LIST_TOP;
+    int rel = (cursor_y - st->drag_offset) - top;
     int s = rel * maxs / track;
-    int H = SET_LISTROW_H;
-    s = ((s + H / 2) / H) * H;   /* snap to a whole row */
+    if (st->page != SET_PAGE_GENERAL) {   /* list pages snap to whole rows */
+        int H = SET_LISTROW_H;
+        s = ((s + H / 2) / H) * H;
+    }
     st->scroll[st->page] = s;
     settings_clamp_scroll(st);
 }
@@ -653,6 +692,11 @@ static void paint_general_text(SettingsState *st, HDC dc)
 {
     int sc = st->scroll[SET_PAGE_GENERAL];
     SelectObject(dc, st->hFontBody);
+    /* Scrolled rows can straddle the viewport edges; clip so partial rows
+     * never paint over the header divider or the bottom padding. */
+    SaveDC(dc);
+    IntersectClipRect(dc, SET_CONTENT_X, SET_CONTENT_Y,
+                      SET_CONTENT_RIGHT, SET_CONTENT_BOTTOM);
     for (int i = 0; i < 7; i++) {
         int ry = gen_row_top(i, sc);
         bool dim = false;      /* all General rows are live */
@@ -660,8 +704,8 @@ static void paint_general_text(SettingsState *st, HDC dc)
         /* Descriptions wrap and stop short of the right-edge control: full
          * width on the frequency row (pills sit below it), else clear the
          * toggle so long text never runs under it. */
-        int desc_r = freq ? SET_CONTENT_RIGHT
-                          : (SET_CONTENT_RIGHT - SET_TOGGLE_W - 12);
+        int desc_r = freq ? SET_ROW_RIGHT
+                          : (SET_ROW_RIGHT - SET_TOGGLE_W - 12);
         SetTextColor(dc, dim ? SET_TXT_40 : SET_TXT_WHITE);
         RECT t = { SET_CONTENT_X, ry, desc_r, ry + GEN_TITLE_H };
         DrawTextW(dc, GEN_TITLES[i], -1, &t, DT_LEFT | DT_TOP | DT_SINGLELINE);
@@ -670,6 +714,7 @@ static void paint_general_text(SettingsState *st, HDC dc)
                    ry + GEN_TITLE_H + 2 * GEN_DESC_LH + 2 };
         DrawTextW(dc, GEN_DESCS[i], -1, &d, DT_LEFT | DT_TOP | DT_WORDBREAK);
     }
+    RestoreDC(dc, -1);
 }
 
 static void draw_list_row(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
@@ -724,12 +769,17 @@ static void draw_button(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
     DrawTextW(dc, label, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
 
-static void draw_scroll(GpGraphics *g, const RECT *thumb)
+static void draw_scroll(GpGraphics *g, int page, const RECT *thumb)
 {
     if (!g) return;
-    gp_fill_rr(g, (float)SET_SCROLL_X, (float)SET_LIST_TOP, (float)SET_SCROLL_TRACK_W,
-               (float)(SET_LIST_DIV_Y - SET_LIST_TOP - SET_SCROLL_BOTTOM_GAP), 0.0f,
-               SET_ARGB_SCROLL_TRACK);
+    /* General's track rides its content viewport; list pages keep the track
+     * between the description and the action-bar divider. */
+    int top = (page == SET_PAGE_GENERAL) ? SET_CONTENT_Y : SET_LIST_TOP;
+    int len = (page == SET_PAGE_GENERAL)
+              ? set_scroll_track_len(SET_CONTENT_BOTTOM - SET_CONTENT_Y)
+              : (SET_LIST_DIV_Y - SET_LIST_TOP - SET_SCROLL_BOTTOM_GAP);
+    gp_fill_rr(g, (float)SET_SCROLL_X, (float)top, (float)SET_SCROLL_TRACK_W,
+               (float)len, 0.0f, SET_ARGB_SCROLL_TRACK);
     gp_fill_rr(g, (float)thumb->left, (float)thumb->top,
                (float)(thumb->right-thumb->left), (float)(thumb->bottom-thumb->top),
                SET_SCROLL_THUMB_R, SET_ARGB_SCROLL_THUMB);
@@ -931,7 +981,7 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
                           st->page == SET_PAGE_ALIASES);
             break;
         case SI_SCROLL_THUMB:
-            draw_scroll(g, &it->rect);
+            draw_scroll(g, st->page, &it->rect);
             break;
         case SI_BUTTON: {
             const wchar_t *lbl; int icon;

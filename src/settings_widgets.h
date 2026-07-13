@@ -9,7 +9,7 @@
 
 /* ---- Panel geometry (logical px; OS scales for DPI) -------------------- */
 #define SET_PANEL_W      840
-#define SET_PANEL_H      550
+#define SET_PANEL_H      500
 #define SET_PAD          15
 #define SET_DWM_RADIUS    8     /* DWMWCP_ROUND ~8px */
 #define SET_CORNER_R      8.0f  /* AA border stroke radius (matches DWM edge) */
@@ -31,8 +31,8 @@
 #define SET_CONTENT_X   232
 #define SET_CONTENT_Y    78
 #define SET_CONTENT_RIGHT (SET_PANEL_W - SET_PAD)   /* 825 */
-#define SET_CONTENT_BOTTOM (SET_PANEL_H - SET_PAD)  /* 535 (General, no action bar) */
-#define SET_LIST_DIV_Y  (SET_PANEL_H - 64)          /* 486: divider above action bar */
+#define SET_CONTENT_BOTTOM (SET_PANEL_H - SET_PAD)  /* 485 (General, no action bar) */
+#define SET_LIST_DIV_Y  (SET_PANEL_H - 64)          /* 436: divider above action bar */
 #define SET_LIST_TOP    108   /* first list row y (below the page description) */
 
 #define SET_ROW_GAP      20
@@ -72,6 +72,11 @@
 #define SET_SCROLL_THUMB_W 5
 #define SET_SCROLL_THUMB_R 1.0f
 #define SET_SCROLL_BOTTOM_GAP 12   /* keep the scrollbar clear of the action-bar divider */
+/* Right edge for row content (toggles, list rows, wrapped descriptions): stops
+ * 18px short of the thumb's left edge (SET_SCROLL_X - 2) so the scrollbar
+ * never crowds controls. Full-width chrome (dividers, clip) still uses
+ * SET_CONTENT_RIGHT. */
+#define SET_ROW_RIGHT   (SET_SCROLL_X - 20)          /* 800 */
 
 /* Action-bar button x positions (spec: left-242 / left-364 / left-478). */
 #define SET_BAR_X0      242
