@@ -23,6 +23,7 @@ typedef struct {
     bool block_on_fullscreen;
     bool index_steam;
     bool index_program_files;
+    bool index_system_shortcuts;
     bool show_popular;
     bool sound_effects;
     IndexFrequency index_frequency;

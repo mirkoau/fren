@@ -9,6 +9,7 @@
 #include "program_files.h"
 #include "lnk_parse.h"
 #include "index_cache.h"
+#include "system_shortcuts.h"
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
@@ -161,7 +162,8 @@ static void build_index(Indexer *idx)
        3. Steam          — steam://rungameid/<id>, own namespace
        4. UWP AppsFolder — modern Store/system apps, clean display names
        5. Uninstall reg  — authoritative but noisy (per-package helper rows)
-       6. Program Files  — catch-all for orphaned installs */
+       6. Program Files  — catch-all for orphaned installs
+       7. System shortcuts — curated ms-settings:/.cpl/.msc pages, speculative */
 
     if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, start_menu)))
         dir_scan_recursive(start_menu, -1, lnk_scan_cb, &ctx);
@@ -185,6 +187,9 @@ static void build_index(Indexer *idx)
 
     if (idx->config.index_program_files)
         program_files_scan(new_index, dedup);
+
+    if (idx->config.index_system_shortcuts)
+        system_shortcuts_scan(new_index, dedup);
 
     dedup_destroy(dedup);
 

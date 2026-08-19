@@ -32,6 +32,7 @@ add_executable(fren WIN32
     src/calc.c
     src/theme.c
     src/sound.c
+    src/system_shortcuts.c
     vendor/cJSON.c
     res/fren.rc
 )

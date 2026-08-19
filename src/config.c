@@ -24,6 +24,7 @@ void config_defaults(FrenConfig *cfg)
     cfg->block_on_fullscreen = true;
     cfg->index_steam = true;
     cfg->index_program_files = true;
+    cfg->index_system_shortcuts = true;
     cfg->show_popular = true;
     cfg->sound_effects = true;
     cfg->index_frequency = FREQ_ON_STARTUP;
@@ -87,6 +88,7 @@ bool config_save(const FrenConfig *cfg)
     cJSON_AddBoolToObject(root, "block_on_fullscreen", cfg->block_on_fullscreen);
     cJSON_AddBoolToObject(root, "index_steam", cfg->index_steam);
     cJSON_AddBoolToObject(root, "index_program_files", cfg->index_program_files);
+    cJSON_AddBoolToObject(root, "index_system_shortcuts", cfg->index_system_shortcuts);
     cJSON_AddBoolToObject(root, "show_popular", cfg->show_popular);
     cJSON_AddBoolToObject(root, "sound_effects", cfg->sound_effects);
     cJSON_AddStringToObject(root, "index_frequency",
@@ -156,6 +158,9 @@ bool config_load(FrenConfig *cfg)
 
     item = cJSON_GetObjectItem(root, "index_program_files");
     if (cJSON_IsBool(item)) cfg->index_program_files = cJSON_IsTrue(item);
+
+    item = cJSON_GetObjectItem(root, "index_system_shortcuts");
+    if (cJSON_IsBool(item)) cfg->index_system_shortcuts = cJSON_IsTrue(item);
 
     item = cJSON_GetObjectItem(root, "show_popular");
     if (cJSON_IsBool(item)) cfg->show_popular = cJSON_IsTrue(item);

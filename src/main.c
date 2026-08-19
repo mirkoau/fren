@@ -93,6 +93,7 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             bool old_startup = g_config.open_on_startup;
             bool old_steam = g_config.index_steam;
             bool old_pf = g_config.index_program_files;
+            bool old_sysshortcuts = g_config.index_system_shortcuts;
             IndexFrequency old_freq = g_config.index_frequency;
             int old_dir_count = g_config.indexed_dir_count;
             wchar_t old_dirs[MAX_INDEXED_DIRS][MAX_PATH];
@@ -114,7 +115,8 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
                        sizeof(old_dirs)) != 0;
             if (dirs_changed ||
                 g_config.index_steam != old_steam ||
-                g_config.index_program_files != old_pf)
+                g_config.index_program_files != old_pf ||
+                g_config.index_system_shortcuts != old_sysshortcuts)
                 indexer_reindex(&g_indexer);
 
             if (g_config.color_theme != old_color ||

@@ -112,7 +112,7 @@ static int set_measure(HFONT f, const wchar_t *s)
  * the normal GEN_ROW_GAP instead of crowding the wrapped text. Keep in sync
  * with GEN_DESCS (the freq row's entry is informational; GEN_FREQ_ROW_H
  * already budgets its two lines). */
-static const unsigned char GEN_DESC_LINES[7] = { 1, 2, 1, 1, 1, 2, 1 };
+static const unsigned char GEN_DESC_LINES[8] = { 1, 2, 1, 1, 1, 2, 1, 2 };
 
 static int gen_row_h(int i)
 {
@@ -130,19 +130,20 @@ static int gen_row_top(int i, int sc)
     return y;
 }
 
-static const wchar_t *GEN_TITLES[7] = {
+static const wchar_t *GEN_TITLES[8] = {
     L"Open on start-up", L"Index frequency", L"Block on fullscreen",
     L"Show Popular Shortcuts", L"Index Steam", L"Index Program Files",
-    L"Sound effects"
+    L"Sound effects", L"Index Windows shortcuts"
 };
-static const wchar_t *GEN_DESCS[7] = {
+static const wchar_t *GEN_DESCS[8] = {
     L"Opens when you login to Windows. This should have very low impact to start-up time.",
     L"Change search indexation frequency. Once on start-up should cover most use-cases for most users.",
     L"App cannot be opened while a fullscreen application is detected to be open.",
     L"Show most popular and frequently used apps and files under search bar.",
     L"Custom Steam indexation to search for Steam games.",
     L"Custom Program Files indexation to search for stray or poorly installed applications. Can include potentially unwanted applications to search.",
-    L"Play subtle blips on open, selection, and launch."
+    L"Play subtle blips on open, selection, and launch.",
+    L"Search Windows settings pages, Control Panel applets, and system tools like Task Manager and Device Manager."
 };
 
 static const wchar_t *FREQ_PILL_LABELS[5] = {
@@ -289,6 +290,7 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
     GEN_TOGGLE(4, SET_TOG_STEAM, false);
     GEN_TOGGLE(5, SET_TOG_PF, false);
     GEN_TOGGLE(6, SET_TOG_SOUND, false);
+    GEN_TOGGLE(7, SET_TOG_SYSSHORTCUTS, false);
     #undef GEN_TOGGLE
 
     /* scroll thumb, same construction as the list pages but riding the
@@ -494,7 +496,7 @@ int settings_content_height(SettingsState *st)
     switch (st->page) {
     case SET_PAGE_GENERAL:
         /* full row stack; the trailing row gap doubles as bottom padding */
-        return gen_row_top(7, 0) - SET_CONTENT_Y;
+        return gen_row_top(8, 0) - SET_CONTENT_Y;
     case SET_PAGE_DIRS: return st->cfg->indexed_dir_count * SET_LISTROW_H;
     case SET_PAGE_ALIASES: {
         int c = alias_active_count(st->aliases);
@@ -619,6 +621,7 @@ static bool toggle_on(SettingsState *st, int id)
     case SET_TOG_PF:         return st->cfg->index_program_files;
     case SET_TOG_POPULAR:    return st->cfg->show_popular;
     case SET_TOG_SOUND:      return st->cfg->sound_effects;
+    case SET_TOG_SYSSHORTCUTS: return st->cfg->index_system_shortcuts;
     default:                 return false;
     }
 }
@@ -697,7 +700,7 @@ static void paint_general_text(SettingsState *st, HDC dc)
     SaveDC(dc);
     IntersectClipRect(dc, SET_CONTENT_X, SET_CONTENT_Y,
                       SET_CONTENT_RIGHT, SET_CONTENT_BOTTOM);
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         int ry = gen_row_top(i, sc);
         bool dim = false;      /* all General rows are live */
         bool freq = (i == GEN_FREQ_ROW);
