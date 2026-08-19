@@ -17,6 +17,7 @@ add_executable(fren WIN32
     src/frequent.c
     src/fullscreen.c
     src/steam.c
+    src/steam_appinfo.c
     src/icon_util.c
     src/dir_scan.c
     src/dedup.c
@@ -64,6 +65,7 @@ add_executable(fren_tests
     tests/test_theme.c
     tests/test_frequent.c
     tests/test_index_cache.c
+    tests/test_steam_appinfo.c
     src/search.c
     src/config.c
     src/index_cache.c
@@ -73,6 +75,8 @@ add_executable(fren_tests
     src/installed_apps.c
     src/uwp_apps.c
     src/icon_util.c
+    src/steam.c
+    src/steam_appinfo.c
     src/dir_scan.c
     src/pe_metadata.c
     src/program_files.c
@@ -88,7 +92,7 @@ add_executable(fren_tests
 target_include_directories(fren_tests PRIVATE src vendor)
 
 target_link_libraries(fren_tests PRIVATE
-    shell32 shlwapi ole32 advapi32
+    shell32 shlwapi ole32 advapi32 gdiplus
 )
 
 target_compile_definitions(fren_tests PRIVATE

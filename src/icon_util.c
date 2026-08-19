@@ -1,19 +1,27 @@
 #include "icon_util.h"
+#include "steam_appinfo.h"
 
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <commoncontrols.h>
 #include <string.h>
+#include <wchar.h>
 
 #ifndef SHIL_EXTRALARGE
 #define SHIL_EXTRALARGE 2
 #endif
 
 /* Pull a 48x48 HICON for `path` from the shell image list.
- * Falls back to the 32x32 large icon. */
+ * Falls back to the 32x32 large icon. Steam games are a steam://rungameid/
+ * launch URI, not a real file — the shell can't resolve an icon for those,
+ * so route them to Steam's own icon cache instead (also the path snapshot-
+ * loaded Steam entries take to rehydrate their icon; see icon_cache_get). */
 HICON icon_get_for_path(const wchar_t *path)
 {
+    unsigned appid = steam_appinfo_appid_from_uri(path);
+    if (appid) return steam_appinfo_icon(appid);
+
     SHFILEINFOW sfi = {0};
     if (!SHGetFileInfoW(path, 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX))
         return NULL;

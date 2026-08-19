@@ -1,6 +1,7 @@
 #include "steam.h"
 #include "icon_util.h"
 #include "dedup.h"
+#include "steam_appinfo.h"
 
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -498,7 +499,13 @@ void steam_scan_games(Index *idx, const wchar_t *steam_install_path,
                                 installdir, MAX_PATH)) continue;
             if (is_skipped_appid(appid)) continue;
 
-            HICON icon = resolve_game_icon(libs[i].path, installdir);
+            /* Prefer the icon Steam itself downloaded for this app (the exact
+               asset the developer uploaded) over guessing from installed
+               exes — the largest-exe heuristic below picks up UE/EOS
+               bootstrapper proxies and crash handlers with generic icons. */
+            HICON icon = steam_appinfo_icon(appid);
+            if (!icon)
+                icon = resolve_game_icon(libs[i].path, installdir);
             if (!icon && generic)
                 icon = CopyIcon(generic);
 
