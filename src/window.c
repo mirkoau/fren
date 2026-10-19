@@ -164,10 +164,20 @@ static void apply_acrylic(LauncherWindow *win)
 
 static const wchar_t WINDOW_CLASS[] = L"FrenLauncher";
 
+#define RESULT_ROW_TOP_PAD   9    /* gap above the first row and below the last */
+
 static int calc_window_height(int result_count)
 {
     if (result_count <= 0) return WINDOW_HEIGHT_BASE;
-    return WINDOW_HEIGHT_BASE + 9 + result_count * RESULT_HEIGHT + 9;
+    return WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD
+           + result_count * RESULT_HEIGHT + RESULT_ROW_TOP_PAD;
+}
+
+static float ease_out_quad(float t)
+{
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    return 1.0f - (1.0f - t) * (1.0f - t);
 }
 
 /* Measure the pixel width of a string using a given font on a scratch DC. */
@@ -609,8 +619,7 @@ static void draw_search_icon(GpGraphics *g, int x, int y, int size)
 #define TEXT_RIGHT_MARGIN   10
 #define CURSOR_HEIGHT       28
 #define SEPARATOR_INSET     20
-#define RESULT_ROW_TOP_PAD   9
-#define RESULT_ROW_VOFFSET   3    /* row_top offset used throughout results */
+#define RESULT_ROW_VOFFSET   3    /* rows draw this far above their slot; see result_row_mid */
 #define RESULT_ICON_X       15
 #define RESULT_ICON_SIZE    48
 #define TYPE_LABEL_GAP      10    /* px between name end and type label */
@@ -747,6 +756,244 @@ static void start_icon_anim(LauncherWindow *win, int target)
     InvalidateRect(win->hwnd, NULL, FALSE);
 }
 
+/* Vertical center of result row i (rows sit RESULT_ROW_VOFFSET above their
+ * nominal slot). Shared by the row painter and the Enter pill that tracks the
+ * selection, so the two can't drift apart. */
+static int result_row_mid(int i)
+{
+    return WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD + i * RESULT_HEIGHT
+           - RESULT_ROW_VOFFSET + RESULT_HEIGHT / 2;
+}
+
+static void draw_line(HDC dc, int x0, int y0, int x1, int y1, COLORREF color)
+{
+    HPEN pen = CreatePen(PS_SOLID, 1, color);
+    HPEN old = (HPEN)SelectObject(dc, pen);
+    MoveToEx(dc, x0, y0, NULL);
+    LineTo(dc, x1, y1);
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+
+/* One frame of the icon-slot slide: entry_idx -1 is the search glyph. */
+static void draw_slot_icon_alpha(LauncherWindow *win, HDC dc, int entry_idx,
+                                 int y, BYTE alpha)
+{
+    if (entry_idx == -1) {
+        draw_search_icon_alpha(dc, ICON_X, y, ICON_SIZE, alpha);
+        return;
+    }
+    const Index *idx = indexer_lock_read(win->indexer);
+    if (entry_idx >= 0 && entry_idx < idx->count)
+        draw_hicon_alpha(dc, ICON_X, y, ICON_SIZE,
+                         window_entry_icon(win, &idx->entries[entry_idx]), alpha);
+    indexer_unlock_read(win->indexer);
+}
+
+static void paint_icon_slot(LauncherWindow *win, HDC memDC, GpGraphics *g)
+{
+    /* Clip to icon area so sliding icons don't overflow */
+    int savedDC = SaveDC(memDC);
+    IntersectClipRect(memDC, ICON_X, ICON_Y,
+                      ICON_X + ICON_SIZE, ICON_Y + ICON_SIZE);
+
+    if (win->icon_anim_start_tick) {
+        /* Time-based t so dropped frames blur through instead of hitching. */
+        float t = ease_out_quad((float)(GetTickCount() - win->icon_anim_start_tick)
+                                / (float)ICON_ANIM_DURATION);
+
+        /* outgoing icon slides up and fades; incoming rises from below */
+        draw_slot_icon_alpha(win, memDC, win->icon_shown,
+                             ICON_Y - (int)(t * ICON_SLIDE),
+                             (BYTE)(255 * (1.0f - t)));
+        draw_slot_icon_alpha(win, memDC, win->icon_anim_target,
+                             ICON_Y + ICON_SLIDE - (int)(t * ICON_SLIDE),
+                             (BYTE)(255 * t));
+    } else if (win->icon_shown == -1) {
+        if (g) draw_search_icon(g, ICON_X, ICON_Y, ICON_SIZE);
+    } else {
+        const Index *idx = indexer_lock_read(win->indexer);
+        if (win->icon_shown >= 0 && win->icon_shown < idx->count) {
+            HICON ic = window_entry_icon(win, &idx->entries[win->icon_shown]);
+            if (ic)
+                DrawIconEx(memDC, ICON_X, ICON_Y, ic,
+                           ICON_SIZE, ICON_SIZE, 0, NULL, DI_NORMAL);
+            else if (g)
+                draw_search_icon(g, ICON_X, ICON_Y, ICON_SIZE);
+        }
+        indexer_unlock_read(win->indexer);
+    }
+
+    RestoreDC(memDC, savedDC);
+}
+
+/* Query (or placeholder), ghost autocomplete, and the blinking caret. */
+static void paint_query(LauncherWindow *win, HDC memDC, HDC hdc_screen, int w)
+{
+    RECT textRect = { TEXT_LEFT_MARGIN, 0, w - TEXT_RIGHT_MARGIN, WINDOW_HEIGHT_BASE };
+    bool show_ghost = win->query_len > 0 && win->has_preview && win->preview_len > 0;
+    int query_px = (win->query_len > 0 && (show_ghost || win->cursor_visible))
+        ? measure_text_width(hdc_screen, win->hFontName, win->query, win->query_len)
+        : 0;
+
+    if (win->query_len == 0) {
+        SelectObject(memDC, win->hFontPlaceholder);
+        SetTextColor(memDC, win->color->placeholder);
+        DrawTextW(memDC, L"Search anything...", -1, &textRect,
+                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    } else {
+        SelectObject(memDC, win->hFontName);
+        SetTextColor(memDC, win->color->query);
+        DrawTextW(memDC, win->query, win->query_len, &textRect,
+                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+
+        if (show_ghost) {
+            RECT ghostRect = textRect;
+            ghostRect.left += query_px;
+            SetTextColor(memDC, win->color->ghost);
+            DrawTextW(memDC, win->preview, win->preview_len, &ghostRect,
+                      DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        }
+    }
+
+    if (win->cursor_visible) {
+        int cursor_x = TEXT_LEFT_MARGIN + query_px;
+        int cy0 = (WINDOW_HEIGHT_BASE - CURSOR_HEIGHT) / 2;
+        draw_line(memDC, cursor_x, cy0, cursor_x, cy0 + CURSOR_HEIGHT,
+                  win->color->cursor);
+    }
+}
+
+/* Draws result row i. Caller holds the index read lock (idx). */
+static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
+                             GpGraphics *g, int w, const Index *idx, int i)
+{
+    int entry_idx = win->results[i].index;
+    const wchar_t *display_name;
+    const wchar_t *type_label;
+    HICON display_icon = NULL;
+
+    if (entry_idx == CALC_SENTINEL) {
+        display_name = win->calc_text;
+        type_label = L"Copy answer";
+    } else if (entry_idx == SETTINGS_SENTINEL) {
+        display_name = L"fren Settings";
+        type_label = L"Built-in";
+    } else if (entry_idx >= 0 && entry_idx < idx->count) {
+        const IndexEntry *entry = &idx->entries[entry_idx];
+        display_name = entry->name;
+        display_icon = window_entry_icon(win, entry);
+        type_label = (entry->type == INDEX_TYPE_APP) ? L"Application" : L"File";
+    } else {
+        return;
+    }
+
+    int row_mid = result_row_mid(i);
+    int row_y   = row_mid - RESULT_HEIGHT / 2;   /* drawn top of the row */
+    bool selected = (i == win->selected);
+
+    if (selected && g) {
+        gdip_fill_round_rect(g, SELECTION_INSET,
+                             (float)row_y,
+                             (float)(w - SELECTION_HMARGIN),
+                             (float)(RESULT_HEIGHT),
+                             win->shape->selection_radius,
+                             win->color->selection_fill);
+    }
+
+    int icon_y = row_y + (RESULT_HEIGHT - RESULT_ICON_SIZE) / 2;
+    if (display_icon) {
+        DrawIconEx(memDC, RESULT_ICON_X, icon_y, display_icon,
+                   RESULT_ICON_SIZE, RESULT_ICON_SIZE, 0, NULL, DI_NORMAL);
+    } else if (entry_idx == CALC_SENTINEL) {
+        /* No app icon — draw a muted '=' glyph as the calculator affordance. */
+        RECT glyphRect = { RESULT_ICON_X, icon_y,
+                           RESULT_ICON_X + RESULT_ICON_SIZE,
+                           icon_y + RESULT_ICON_SIZE };
+        SelectObject(memDC, win->hFontNameBold);
+        SetTextColor(memDC, win->color->calc_glyph);
+        DrawTextW(memDC, L"=", -1, &glyphRect,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    /* Selection only changes opacity (80% → 100%); weight stays constant to
+     * avoid layout shift. */
+    SelectObject(memDC, win->hFontName);
+    SetTextColor(memDC, selected ? win->color->name_active
+                                 : win->color->name_inactive);
+
+    TEXTMETRICW tmName;
+    GetTextMetricsW(memDC, &tmName);
+    int name_top = row_mid - tmName.tmAscent / 2 - tmName.tmDescent / 2;
+    int name_baseline = name_top + tmName.tmAscent;
+
+    RECT nameRect = { TEXT_LEFT_MARGIN, name_top,
+                      w - TEXT_RIGHT_MARGIN, name_top + tmName.tmHeight };
+    DrawTextW(memDC, display_name, -1, &nameRect, DT_LEFT | DT_SINGLELINE);
+
+    /* type label — baseline-aligned with name */
+    int name_px = measure_text_width(hdc_screen, win->hFontName, display_name,
+                                     (int)wcslen(display_name));
+
+    SelectObject(memDC, win->hFontType);
+    SetTextColor(memDC, win->color->type_label);
+
+    TEXTMETRICW tmType;
+    GetTextMetricsW(memDC, &tmType);
+    int type_top = name_baseline - tmType.tmAscent;
+
+    RECT typeRect = { TEXT_LEFT_MARGIN + name_px + TYPE_LABEL_GAP, type_top,
+                      w - TEXT_RIGHT_MARGIN, type_top + tmType.tmHeight };
+    DrawTextW(memDC, type_label, -1, &typeRect,
+              DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+}
+
+/* Enter-key hint pill: centered on the search bar when the dropdown is
+ * hidden, otherwise on the selected row so the hint follows the selection. */
+static void paint_enter_pill(LauncherWindow *win, HDC memDC, HDC hdc_screen,
+                             GpGraphics *g, int w)
+{
+    const wchar_t *enter_text = L"Enter";
+    int enter_len = 5;
+    int text_w = measure_text_width(hdc_screen, win->hFontEnter,
+                                    enter_text, enter_len);
+    int pill_w = text_w + PILL_WIDTH_PAD;
+    int pill_h = PILL_HEIGHT;
+
+    int pill_center_y = win->dropdown_visible ? result_row_mid(win->selected)
+                                              : WINDOW_HEIGHT_BASE / 2;
+    int pill_x = w - PILL_RIGHT_MARGIN - pill_w;
+    int pill_y = pill_center_y - pill_h / 2;
+
+    /* Over a GDI+ fill (selection pill) the memDC alpha channel is
+     * non-opaque, which makes ClearType render garbled. Prime the pill
+     * interior with the opaque window background (rounded, matching the border) so
+     * ClearType has a valid surface — this also gives the pill a
+     * consistent look regardless of whether it sits on plain acrylic
+     * or on the selection highlight. GDI+ fill with alpha=255 forces
+     * the destination alpha to 255. */
+    if (g && win->dropdown_visible) {
+        gdip_fill_round_rect(g, (float)pill_x, (float)pill_y,
+                             (float)pill_w, (float)pill_h,
+                             win->shape->pill_radius,
+                             argb_opaque_from_colorref(window_bg_color(win)));
+    }
+
+    if (g) {
+        gdip_draw_round_rect(g, (float)pill_x + 0.5f, (float)pill_y + 0.5f,
+                             (float)(pill_w - 1), (float)(pill_h - 1),
+                             win->shape->pill_radius,
+                             win->color->pill_border, 1.0f);
+    }
+
+    SelectObject(memDC, win->hFontEnter);
+    SetTextColor(memDC, win->color->pill_text);
+
+    RECT er = { pill_x, pill_y, pill_x + pill_w, pill_y + pill_h };
+    DrawTextW(memDC, enter_text, enter_len, &er,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
 static void paint_window(LauncherWindow *win, HDC hdc_screen)
 {
     RECT rc;
@@ -770,306 +1017,31 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
     GpGraphics *g = NULL;
     GdipCreateFromHDC(memDC, &g);
     if (g) GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    SetBkMode(memDC, TRANSPARENT);   /* every text helper below relies on it */
 
-    /* --- search icon / app icon with slide animation ------------------- */
-    {
-        /* Clip to icon area so sliding icons don't overflow */
-        int savedDC = SaveDC(memDC);
-        IntersectClipRect(memDC, ICON_X, ICON_Y,
-                          ICON_X + ICON_SIZE, ICON_Y + ICON_SIZE);
+    paint_icon_slot(win, memDC, g);
+    paint_query(win, memDC, hdc_screen, w);
 
-        if (win->icon_anim_start_tick) {
-            /* Animating: interpolate position + alpha for both icons.
-             * Time-based t so dropped frames blur through instead of hitching. */
-            float t = (float)(GetTickCount() - win->icon_anim_start_tick)
-                      / (float)ICON_ANIM_DURATION;
-            if (t < 0.0f) t = 0.0f;
-            if (t > 1.0f) t = 1.0f;
-            /* ease-out: t = 1 - (1-t)^2 */
-            t = 1.0f - (1.0f - t) * (1.0f - t);
-
-            int from_y  = ICON_Y - (int)(t * ICON_SLIDE);
-            BYTE from_a = (BYTE)(255 * (1.0f - t));
-            int to_y    = ICON_Y + ICON_SLIDE - (int)(t * ICON_SLIDE);
-            BYTE to_a   = (BYTE)(255 * t);
-
-            /* Draw "from" icon (sliding out upward) */
-            if (win->icon_shown == -1) {
-                draw_search_icon_alpha(memDC, ICON_X, from_y, ICON_SIZE, from_a);
-            } else {
-                const Index *idx2 = indexer_lock_read(win->indexer);
-                if (win->icon_shown >= 0 && win->icon_shown < idx2->count)
-                    draw_hicon_alpha(memDC, ICON_X, from_y, ICON_SIZE,
-                                    window_entry_icon(win, &idx2->entries[win->icon_shown]), from_a);
-                indexer_unlock_read(win->indexer);
-            }
-
-            /* Draw "to" icon (sliding in from below) */
-            if (win->icon_anim_target == -1) {
-                draw_search_icon_alpha(memDC, ICON_X, to_y, ICON_SIZE, to_a);
-            } else {
-                const Index *idx2 = indexer_lock_read(win->indexer);
-                if (win->icon_anim_target >= 0 && win->icon_anim_target < idx2->count)
-                    draw_hicon_alpha(memDC, ICON_X, to_y, ICON_SIZE,
-                                    window_entry_icon(win, &idx2->entries[win->icon_anim_target]), to_a);
-                indexer_unlock_read(win->indexer);
-            }
-        } else {
-            /* Static: draw current icon */
-            if (win->icon_shown == -1) {
-                if (g) draw_search_icon(g, ICON_X, ICON_Y, ICON_SIZE);
-            } else {
-                const Index *idx2 = indexer_lock_read(win->indexer);
-                if (win->icon_shown >= 0 && win->icon_shown < idx2->count) {
-                    HICON ic = window_entry_icon(win, &idx2->entries[win->icon_shown]);
-                    if (ic)
-                        DrawIconEx(memDC, ICON_X, ICON_Y, ic,
-                                   ICON_SIZE, ICON_SIZE, 0, NULL, DI_NORMAL);
-                    else if (g)
-                        draw_search_icon(g, ICON_X, ICON_Y, ICON_SIZE);
-                }
-                indexer_unlock_read(win->indexer);
-            }
-        }
-
-        RestoreDC(memDC, savedDC);
-    }
-
-    /* --- query / placeholder text ------------------------------------ */
-    SetBkMode(memDC, TRANSPARENT);
-
-    RECT textRect;
-    textRect.left   = TEXT_LEFT_MARGIN;
-    textRect.top    = 0;
-    textRect.right  = w - TEXT_RIGHT_MARGIN;
-    textRect.bottom = WINDOW_HEIGHT_BASE;
-
-    if (win->query_len == 0) {
-        /* placeholder */
-        SelectObject(memDC, win->hFontPlaceholder);
-        SetTextColor(memDC, win->color->placeholder);
-        DrawTextW(memDC, L"Search anything...", -1, &textRect,
-                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-    } else {
-        SelectObject(memDC, win->hFontName);
-        SetTextColor(memDC, win->color->query);
-        DrawTextW(memDC, win->query, win->query_len, &textRect,
-                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-
-        /* ghost autocomplete preview */
-        if (win->has_preview && win->preview_len > 0) {
-            int query_px = measure_text_width(hdc_screen, win->hFontName,
-                                              win->query, win->query_len);
-            RECT ghostRect;
-            ghostRect.left   = TEXT_LEFT_MARGIN + query_px;
-            ghostRect.top    = 0;
-            ghostRect.right  = w - TEXT_RIGHT_MARGIN;
-            ghostRect.bottom = WINDOW_HEIGHT_BASE;
-            SetTextColor(memDC, win->color->ghost);
-            DrawTextW(memDC, win->preview, win->preview_len, &ghostRect,
-                      DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        }
-    }
-
-    /* --- blinking cursor --------------------------------------------- */
-    if (win->cursor_visible) {
-        int cursor_x = TEXT_LEFT_MARGIN;
-        if (win->query_len > 0)
-            cursor_x += measure_text_width(hdc_screen, win->hFontName,
-                                           win->query, win->query_len);
-
-        HPEN cursorPen = CreatePen(PS_SOLID, 1, win->color->cursor);
-        HPEN op        = (HPEN)SelectObject(memDC, cursorPen);
-        int  cy0 = (WINDOW_HEIGHT_BASE - CURSOR_HEIGHT) / 2;
-        int  cy1 = cy0 + CURSOR_HEIGHT;
-        MoveToEx(memDC, cursor_x, cy0, NULL);
-        LineTo(memDC, cursor_x, cy1);
-        SelectObject(memDC, op);
-        DeleteObject(cursorPen);
-    }
-
-    /* --- separator line ---------------------------------------------- */
-    if (win->result_count > 0 && win->dropdown_visible) {
-        HPEN sepPen = CreatePen(PS_SOLID, 1, win->color->separator);
-        HPEN op     = (HPEN)SelectObject(memDC, sepPen);
-        MoveToEx(memDC, SEPARATOR_INSET, WINDOW_HEIGHT_BASE, NULL);
-        LineTo(memDC,    w - SEPARATOR_INSET, WINDOW_HEIGHT_BASE);
-        SelectObject(memDC, op);
-        DeleteObject(sepPen);
-    }
-
-    /* --- results ------------------------------------------------------- */
     if (win->dropdown_visible) {
-    const Index *idx = indexer_lock_read(win->indexer);
+        if (win->result_count > 0)
+            draw_line(memDC, SEPARATOR_INSET, WINDOW_HEIGHT_BASE,
+                      w - SEPARATOR_INSET, WINDOW_HEIGHT_BASE,
+                      win->color->separator);
 
-    for (int i = 0; i < win->result_count; i++) {
-        int entry_idx = win->results[i].index;
-        const IndexEntry *entry = NULL;
-        const wchar_t *display_name = NULL;
-        const wchar_t *type_label = NULL;
-        HICON display_icon = NULL;
-
-        if (entry_idx == CALC_SENTINEL) {
-            /* Math-evaluator answer row */
-            display_name = win->calc_text;
-            type_label = L"Copy answer";
-        } else if (entry_idx == SETTINGS_SENTINEL) {
-            /* Built-in result */
-            display_name = L"fren Settings";
-            type_label = L"Built-in";
-        } else if (entry_idx >= 0 && entry_idx < idx->count) {
-            entry = &idx->entries[entry_idx];
-            display_name = entry->name;
-            display_icon = window_entry_icon(win, entry);
-            type_label = (entry->type == INDEX_TYPE_APP) ? L"Application" : L"File";
-        } else {
-            continue;
-        }
-
-        int row_top = WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD + i * RESULT_HEIGHT;
-
-        /* selection pill (GDI+ antialiased) */
-        if (i == win->selected && g) {
-            gdip_fill_round_rect(g, SELECTION_INSET,
-                                 (float)(row_top - RESULT_ROW_VOFFSET),
-                                 (float)(w - SELECTION_HMARGIN),
-                                 (float)(RESULT_HEIGHT),
-                                 win->shape->selection_radius,
-                                 win->color->selection_fill);
-        }
-
-        /* icon — vertically centered in row */
-        if (display_icon) {
-            int icon_y = row_top + (RESULT_HEIGHT - RESULT_ICON_SIZE) / 2
-                         - RESULT_ROW_VOFFSET;
-            DrawIconEx(memDC, RESULT_ICON_X, icon_y, display_icon,
-                       RESULT_ICON_SIZE, RESULT_ICON_SIZE, 0, NULL, DI_NORMAL);
-        } else if (entry_idx == CALC_SENTINEL) {
-            /* No app icon — draw a muted '=' glyph as the calculator affordance. */
-            int icon_y = row_top + (RESULT_HEIGHT - RESULT_ICON_SIZE) / 2
-                         - RESULT_ROW_VOFFSET;
-            RECT glyphRect = { RESULT_ICON_X, icon_y,
-                               RESULT_ICON_X + RESULT_ICON_SIZE,
-                               icon_y + RESULT_ICON_SIZE };
-            SelectObject(memDC, win->hFontNameBold);
-            SetTextColor(memDC, win->color->calc_glyph);
-            DrawTextW(memDC, L"=", -1, &glyphRect,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-
-        /* name — vertically centered in row. Selection only changes opacity
-         * (80% → 100%); weight stays constant to avoid layout shift. */
-        HFONT nameFont = win->hFontName;
-        COLORREF nameColor = (i == win->selected)
-                             ? win->color->name_active
-                             : win->color->name_inactive;
-
-        SelectObject(memDC, nameFont);
-        SetTextColor(memDC, nameColor);
-
-        /* Compute baseline-aligned vertical position for name & type */
-        TEXTMETRICW tmName;
-        GetTextMetricsW(memDC, &tmName);
-        int row_mid = row_top - RESULT_ROW_VOFFSET + (RESULT_HEIGHT) / 2;
-        int name_top = row_mid - tmName.tmAscent / 2 - tmName.tmDescent / 2;
-        int name_baseline = name_top + tmName.tmAscent;
-
-        RECT nameRect;
-        nameRect.left   = TEXT_LEFT_MARGIN;
-        nameRect.top    = name_top;
-        nameRect.right  = w - TEXT_RIGHT_MARGIN;
-        nameRect.bottom = name_top + tmName.tmHeight;
-        DrawTextW(memDC, display_name, -1, &nameRect,
-                  DT_LEFT | DT_SINGLELINE);
-
-        /* type label — baseline-aligned with name */
-        int name_px = measure_text_width(hdc_screen, nameFont,
-                                         display_name,
-                                         (int)wcslen(display_name));
-
-        SelectObject(memDC, win->hFontType);
-        SetTextColor(memDC, win->color->type_label);
-
-        TEXTMETRICW tmType;
-        GetTextMetricsW(memDC, &tmType);
-        int type_top = name_baseline - tmType.tmAscent;
-
-        RECT typeRect;
-        typeRect.left   = TEXT_LEFT_MARGIN + name_px + TYPE_LABEL_GAP;
-        typeRect.top    = type_top;
-        typeRect.right  = w - TEXT_RIGHT_MARGIN;
-        typeRect.bottom = type_top + tmType.tmHeight;
-        DrawTextW(memDC, type_label, -1, &typeRect,
-                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        const Index *idx = indexer_lock_read(win->indexer);
+        for (int i = 0; i < win->result_count; i++)
+            paint_result_row(win, memDC, hdc_screen, g, w, idx, i);
+        indexer_unlock_read(win->indexer);
     }
-
-    indexer_unlock_read(win->indexer);
-    } /* dropdown_visible */
 
     /* No window outline on any theme — the fill (or DWM-rounded edge) defines
      * the panel; a stroke is no longer drawn. */
 
-    /* --- Enter-key hint pill -----------------------------------------
-     * When dropdown is hidden: anchor to the search-bar vertical center.
-     * When dropdown is visible: anchor to the selected result row so the
-     * hint follows the current selection.
-     */
-    if (win->result_count > 0) {
-        const wchar_t *enter_text = L"Enter";
-        int enter_len = 5;
-        int text_w = measure_text_width(hdc_screen, win->hFontEnter,
-                                        enter_text, enter_len);
-        int pill_w = text_w + PILL_WIDTH_PAD;
-        int pill_h = PILL_HEIGHT;
+    if (win->result_count > 0)
+        paint_enter_pill(win, memDC, hdc_screen, g, w);
 
-        int pill_center_y;
-        if (win->dropdown_visible) {
-            int row_top = WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD
-                          + win->selected * RESULT_HEIGHT;
-            pill_center_y = row_top - RESULT_ROW_VOFFSET + RESULT_HEIGHT / 2;
-        } else {
-            pill_center_y = WINDOW_HEIGHT_BASE / 2;
-        }
-        int pill_x = w - PILL_RIGHT_MARGIN - pill_w;
-        int pill_y = pill_center_y - pill_h / 2;
-
-        /* Over a GDI+ fill (selection pill) the memDC alpha channel is
-         * non-opaque, which makes ClearType render garbled. Prime the pill
-         * interior with opaque black (rounded, matching the border) so
-         * ClearType has a valid surface — this also gives the pill a
-         * consistent look regardless of whether it sits on plain acrylic
-         * or on the selection highlight. GDI+ fill with alpha=255 forces
-         * the destination alpha to 255. */
-        if (g && win->dropdown_visible) {
-            gdip_fill_round_rect(g, (float)pill_x, (float)pill_y,
-                                 (float)pill_w, (float)pill_h,
-                                 win->shape->pill_radius,
-                                 argb_opaque_from_colorref(window_bg_color(win)));
-        }
-
-        if (g) {
-            gdip_draw_round_rect(g, (float)pill_x + 0.5f, (float)pill_y + 0.5f,
-                                 (float)(pill_w - 1), (float)(pill_h - 1),
-                                 win->shape->pill_radius,
-                                 win->color->pill_border, 1.0f);
-        }
-
-        SelectObject(memDC, win->hFontEnter);
-        SetTextColor(memDC, win->color->pill_text);
-
-        RECT er;
-        er.left   = pill_x;
-        er.top    = pill_y;
-        er.right  = pill_x + pill_w;
-        er.bottom = pill_y + pill_h;
-        DrawTextW(memDC, enter_text, enter_len, &er,
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
-
-    /* --- cleanup GDI+ ------------------------------------------------ */
     if (g) GdipDeleteGraphics(g);
 
-    /* --- blit to screen ---------------------------------------------- */
     BitBlt(hdc_screen, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
 
     SelectObject(memDC, oldBmp);
@@ -1327,9 +1299,8 @@ static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 KillTimer(hwnd, CHIP_HOVER_TIMER_ID);
                 chip->anim_timer = 0;
             } else {
-                float e = 1.0f - (1.0f - t) * (1.0f - t);   /* ease-out */
                 chip->hot_t = chip->anim_from
-                              + (chip->anim_to - chip->anim_from) * e;
+                              + (chip->anim_to - chip->anim_from) * ease_out_quad(t);
             }
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
