@@ -20,6 +20,7 @@ add_executable(fren WIN32
     src/steam_appinfo.c
     src/icon_util.c
     src/dir_scan.c
+    src/file_util.c
     src/dedup.c
     src/installed_apps.c
     src/uwp_apps.c
@@ -79,6 +80,7 @@ add_executable(fren_tests
     src/steam.c
     src/steam_appinfo.c
     src/dir_scan.c
+    src/file_util.c
     src/pe_metadata.c
     src/program_files.c
     src/query_memory.c

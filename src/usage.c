@@ -1,5 +1,6 @@
 #include "usage.h"
 #include "cJSON.h"
+#include "file_util.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -277,11 +278,7 @@ void usage_save(const UsageData *ud)
     cJSON_Delete(root);
     if (!json_str) return;
 
-    FILE *f = _wfopen(json_path, L"wb");
-    if (f) {
-        fwrite(json_str, 1, strlen(json_str), f);
-        fclose(f);
-    }
+    file_write_atomic(json_path, json_str, strlen(json_str));
     free(json_str);
 }
 

@@ -1,0 +1,13 @@
+#ifndef FREN_FILE_UTIL_H
+#define FREN_FILE_UTIL_H
+
+#include <windows.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+/* Write `len` bytes to `path` via a sibling temp file + rename, so a crash or
+ * kill mid-write leaves the previous file intact instead of a truncated one.
+ * Returns false (and leaves `path` untouched) on any failure. */
+bool file_write_atomic(const wchar_t *path, const char *data, size_t len);
+
+#endif

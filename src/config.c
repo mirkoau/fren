@@ -1,5 +1,6 @@
 #include "config.h"
 #include "cJSON.h"
+#include "file_util.h"
 #include <shlobj.h>
 #include <stdio.h>
 #include <string.h>
@@ -110,12 +111,9 @@ bool config_save(const FrenConfig *cfg)
     cJSON_Delete(root);
     if (!json_str) return false;
 
-    FILE *f = _wfopen(path, L"w");
-    if (!f) { free(json_str); return false; }
-    fputs(json_str, f);
-    fclose(f);
+    bool ok = file_write_atomic(path, json_str, strlen(json_str));
     free(json_str);
-    return true;
+    return ok;
 }
 
 bool config_load(FrenConfig *cfg)

@@ -1,6 +1,7 @@
 #include "aliases.h"
 #include "search.h"
 #include "cJSON.h"
+#include "file_util.h"
 #include <wchar.h>
 #include <wctype.h>
 #include <string.h>
@@ -205,12 +206,9 @@ bool aliases_save_to(const AliasData *ad, const wchar_t *path)
     cJSON_Delete(root);
     if (!json_str) return false;
 
-    FILE *f = _wfopen(path, L"w");
-    if (!f) { free(json_str); return false; }
-    fputs(json_str, f);
-    fclose(f);
+    bool ok = file_write_atomic(path, json_str, strlen(json_str));
     free(json_str);
-    return true;
+    return ok;
 }
 
 bool aliases_save(const AliasData *ad)
