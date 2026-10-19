@@ -231,6 +231,28 @@ static bool settings_alias_commit(SettingsState *st)
     return true;
 }
 
+#define SET_ALIAS_KEY_INPUT_MAX 4   /* "Shortcut (max. 4 characters)" */
+
+/* Append one typed/pasted char to the active edit slot. Control chars are
+ * dropped (editing keys arrive via WM_KEYDOWN); keys are lowercased. */
+static void settings_edit_append(SettingsState *st, wchar_t ch)
+{
+    if (ch < 32) return;
+    if (st->edit_slot == 0) {
+        int len = (int)wcslen(st->edit_key);
+        if (len < SET_ALIAS_KEY_INPUT_MAX) {
+            st->edit_key[len] = (wchar_t)towlower(ch);
+            st->edit_key[len + 1] = L'\0';
+        }
+    } else {
+        int len = (int)wcslen(st->edit_target);
+        if (len < ALIAS_TARGET_MAX - 1) {
+            st->edit_target[len] = ch;
+            st->edit_target[len + 1] = L'\0';
+        }
+    }
+}
+
 static void settings_alias_paste(SettingsState *st)
 {
     if (!OpenClipboard(st->hwnd)) return;
@@ -238,21 +260,7 @@ static void settings_alias_paste(SettingsState *st)
     if (h) {
         const wchar_t *src = (const wchar_t *)GlobalLock(h);
         if (src) {
-            if (st->edit_slot == 0) {
-                int len = (int)wcslen(st->edit_key);
-                for (const wchar_t *p = src; *p && len < 4; p++) {
-                    if (*p == L'\n' || *p == L'\r' || *p == L'\t') continue;
-                    st->edit_key[len++] = (wchar_t)towlower(*p);
-                }
-                st->edit_key[len] = L'\0';
-            } else {
-                int len = (int)wcslen(st->edit_target);
-                for (const wchar_t *p = src; *p && len < ALIAS_TARGET_MAX - 1; p++) {
-                    if (*p == L'\n' || *p == L'\r') continue;
-                    st->edit_target[len++] = *p;
-                }
-                st->edit_target[len] = L'\0';
-            }
+            for (const wchar_t *p = src; *p; p++) settings_edit_append(st, *p);
             GlobalUnlock(h);
         }
     }
@@ -303,6 +311,109 @@ static bool settings_dispatch_button(SettingsState *st, int id)
     }
 }
 
+/* Rebuild the current page's items into `items` (SET_MAX_ITEMS long) and
+ * hit-test the client point packed in a mouse message's lParam. */
+static int settings_hit_at(SettingsState *st, LPARAM lParam, SettingsItem *items)
+{
+    int n = settings_build_items(st, items, SET_MAX_ITEMS);
+    return settings_hit_test(st, (int)(short)LOWORD(lParam),
+                             (int)(short)HIWORD(lParam), items, n);
+}
+
+/* Keystrokes while an alias row is being edited. All keys are swallowed. */
+static void settings_edit_keydown(SettingsState *st, HWND hwnd, WPARAM key)
+{
+    switch (key) {
+    case VK_ESCAPE:
+        settings_alias_cancel(st); InvalidateRect(hwnd, NULL, TRUE); return;
+    case VK_RETURN:
+        if (settings_alias_commit(st)) InvalidateRect(hwnd, NULL, TRUE);
+        return;
+    case VK_TAB:
+        st->edit_slot ^= 1;
+        break;
+    case VK_BACK: {
+        wchar_t *b = (st->edit_slot == 0) ? st->edit_key : st->edit_target;
+        int len = (int)wcslen(b);
+        if (len > 0) b[len - 1] = L'\0';
+        break;
+    }
+    case 'V':
+        if (!(GetKeyState(VK_CONTROL) & 0x8000)) return;
+        settings_alias_paste(st);
+        break;
+    default:
+        return;
+    }
+    st->caret_on = true;
+    InvalidateRect(hwnd, NULL, FALSE);
+}
+
+static void settings_on_click(SettingsState *st, HWND hwnd, LPARAM lParam)
+{
+    int my = (int)(short)HIWORD(lParam);
+    SettingsItem items[SET_MAX_ITEMS];
+    int hit = settings_hit_at(st, lParam, items);
+    /* Drag the window by its header strip (everything above the divider,
+       except the close button). WS_POPUP has no system caption, so hand
+       Windows a synthetic one and let it run the native move loop. */
+    if (my < SET_HEADER_DIV_Y &&
+        !(hit >= 0 && items[hit].kind == SI_CLOSE)) {
+        ReleaseCapture();
+        SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        return;
+    }
+    if (st->editing) {
+        if (hit >= 0 && items[hit].kind == SI_TEXT_SLOT) {
+            st->edit_slot = items[hit].index; st->caret_on = true;
+            InvalidateRect(hwnd, NULL, FALSE);
+        } else if (hit >= 0 && items[hit].kind == SI_BUTTON &&
+                   items[hit].index == SET_BTN_CANCEL) {
+            settings_alias_cancel(st); InvalidateRect(hwnd, NULL, TRUE);
+        } else {
+            if (settings_alias_commit(st)) InvalidateRect(hwnd, NULL, TRUE);
+            /* invalid commit: stay in edit, no-op */
+        }
+        return;
+    }
+    if (hit < 0 || items[hit].disabled) return;
+    const SettingsItem *it = &items[hit];
+    switch (it->kind) {
+    case SI_CLOSE: DestroyWindow(hwnd); return;
+    case SI_NAV:
+        if (st->page != it->index) {
+            st->page = it->index;
+            st->list_sel = -1;
+            st->editing = false;
+            InvalidateRect(hwnd, NULL, TRUE);
+        }
+        return;
+    case SI_REVERT: settings_do_revert(st); return;
+    case SI_LIST_ROW:
+        st->list_sel = it->index;
+        InvalidateRect(hwnd, NULL, FALSE);
+        return;
+    case SI_SCROLL_THUMB:
+        st->dragging = true;
+        st->drag_offset = my - it->rect.top;
+        SetCapture(hwnd);
+        return;
+    case SI_BUTTON:
+        if (settings_dispatch_button(st, it->index))
+            InvalidateRect(hwnd, NULL, TRUE);
+        return;
+    default:
+        if (settings_dispatch_page(st, it)) {
+            if (it->kind == SI_TOGGLE) {
+                settings_anim_kick(st, it->index);
+                SetTimer(hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
+            }
+            InvalidateRect(hwnd, NULL, TRUE);
+        }
+        return;
+    }
+}
+
 static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     SettingsState *st = (SettingsState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -325,50 +436,17 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     }
     case WM_KEYDOWN:
         if (!st) break;
-        if (st->editing) {
-            switch (wParam) {
-            case VK_ESCAPE:
-                settings_alias_cancel(st); InvalidateRect(hwnd, NULL, TRUE); return 0;
-            case VK_RETURN:
-                if (settings_alias_commit(st)) InvalidateRect(hwnd, NULL, TRUE);
-                return 0;
-            case VK_TAB:
-                st->edit_slot ^= 1; st->caret_on = true;
-                InvalidateRect(hwnd, NULL, FALSE); return 0;
-            case VK_BACK: {
-                wchar_t *b = (st->edit_slot == 0) ? st->edit_key : st->edit_target;
-                int len = (int)wcslen(b);
-                if (len > 0) b[len - 1] = L'\0';
-                st->caret_on = true; InvalidateRect(hwnd, NULL, FALSE); return 0;
-            }
-            case 'V':
-                if (GetKeyState(VK_CONTROL) & 0x8000) {
-                    settings_alias_paste(st);
-                    st->caret_on = true; InvalidateRect(hwnd, NULL, FALSE);
-                }
-                return 0;
-            }
-            return 0;   /* swallow other keys while editing */
-        }
+        if (st->editing) { settings_edit_keydown(st, hwnd, wParam); return 0; }
         if (wParam == VK_ESCAPE) { DestroyWindow(hwnd); return 0; }
         if (wParam == VK_DOWN) { settings_move_selection(st, 1);  return 0; }
         if (wParam == VK_UP)   { settings_move_selection(st, -1); return 0; }
         break;
     case WM_CHAR:
         if (!st || !st->editing) break;
-        {
-            wchar_t ch = (wchar_t)wParam;
-            if (ch < 32) return 0;   /* control chars handled in WM_KEYDOWN */
-            if (st->edit_slot == 0) {
-                int len = (int)wcslen(st->edit_key);
-                if (len < 4) { st->edit_key[len] = (wchar_t)towlower(ch); st->edit_key[len+1] = L'\0'; }
-            } else {
-                int len = (int)wcslen(st->edit_target);
-                if (len < ALIAS_TARGET_MAX - 1) { st->edit_target[len] = ch; st->edit_target[len+1] = L'\0'; }
-            }
-            st->caret_on = true; InvalidateRect(hwnd, NULL, FALSE);
-            return 0;
-        }
+        if ((wchar_t)wParam < 32) return 0;   /* handled in WM_KEYDOWN */
+        settings_edit_append(st, (wchar_t)wParam);
+        st->caret_on = true; InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
     case WM_TIMER:
         if (st && wParam == SET_CARET_TIMER) {
             st->caret_on = !st->caret_on;
@@ -381,9 +459,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_LBUTTONDBLCLK: {
         if (!st || st->page != SET_PAGE_ALIASES || st->editing) break;
         SettingsItem items[SET_MAX_ITEMS];
-        int n = settings_build_items(st, items, SET_MAX_ITEMS);
-        int hit = settings_hit_test(st, (int)(short)LOWORD(lParam),
-                                    (int)(short)HIWORD(lParam), items, n);
+        int hit = settings_hit_at(st, lParam, items);
         if (hit >= 0 && items[hit].kind == SI_LIST_ROW) {
             st->list_sel = items[hit].index;
             settings_alias_begin_edit(st);
@@ -399,9 +475,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             return 0;
         }
         SettingsItem items[SET_MAX_ITEMS];
-        int n = settings_build_items(st, items, SET_MAX_ITEMS);
-        int hit = settings_hit_test(st, (int)(short)LOWORD(lParam),
-                                    (int)(short)HIWORD(lParam), items, n);
+        int hit = settings_hit_at(st, lParam, items);
         SettingsItemKind hk = SI_NAV; int hi = -1; bool has = false;
         if (hit >= 0 && !items[hit].disabled) {
             hk = items[hit].kind; hi = items[hit].index; has = true;
@@ -433,72 +507,10 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
          * doesn't keep scrolling without capture. */
         if (st) st->dragging = false;
         return 0;
-    case WM_LBUTTONDOWN: {
+    case WM_LBUTTONDOWN:
         if (!st) break;
-        int my = (int)(short)HIWORD(lParam);
-        SettingsItem items[SET_MAX_ITEMS];
-        int n = settings_build_items(st, items, SET_MAX_ITEMS);
-        int hit = settings_hit_test(st, (int)(short)LOWORD(lParam),
-                                    my, items, n);
-        /* Drag the window by its header strip (everything above the divider,
-           except the close button). WS_POPUP has no system caption, so hand
-           Windows a synthetic one and let it run the native move loop. */
-        if (my < SET_HEADER_DIV_Y &&
-            !(hit >= 0 && items[hit].kind == SI_CLOSE)) {
-            ReleaseCapture();
-            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-            return 0;
-        }
-        if (st->editing) {
-            if (hit >= 0 && items[hit].kind == SI_TEXT_SLOT) {
-                st->edit_slot = items[hit].index; st->caret_on = true;
-                InvalidateRect(hwnd, NULL, FALSE);
-            } else if (hit >= 0 && items[hit].kind == SI_BUTTON &&
-                       items[hit].index == SET_BTN_CANCEL) {
-                settings_alias_cancel(st); InvalidateRect(hwnd, NULL, TRUE);
-            } else {
-                if (settings_alias_commit(st)) InvalidateRect(hwnd, NULL, TRUE);
-                /* invalid commit: stay in edit, no-op */
-            }
-            return 0;
-        }
-        if (hit < 0 || items[hit].disabled) return 0;
-        const SettingsItem *it = &items[hit];
-        switch (it->kind) {
-        case SI_CLOSE: DestroyWindow(hwnd); return 0;
-        case SI_NAV:
-            if (st->page != it->index) {
-                st->page = it->index;
-                st->list_sel = -1;
-                st->editing = false;
-                InvalidateRect(hwnd, NULL, TRUE);
-            }
-            return 0;
-        case SI_REVERT: settings_do_revert(st); return 0;
-        case SI_LIST_ROW:
-            st->list_sel = it->index;
-            InvalidateRect(hwnd, NULL, FALSE);
-            return 0;
-        case SI_SCROLL_THUMB:
-            st->dragging = true;
-            st->drag_offset = (int)(short)HIWORD(lParam) - it->rect.top;
-            SetCapture(hwnd);
-            return 0;
-        case SI_BUTTON:
-            if (settings_dispatch_button(st, it->index))
-                InvalidateRect(hwnd, NULL, TRUE);
-            return 0;
-        default:
-            if (settings_dispatch_page(st, it)) {
-                if (it->kind == SI_TOGGLE) {
-                    settings_anim_kick(st, it->index);
-                    SetTimer(hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
-                }
-                InvalidateRect(hwnd, NULL, TRUE);
-            }
-            return 0;
-        }
-    }
+        settings_on_click(st, hwnd, lParam);
+        return 0;
     case WM_DESTROY:
         if (st) st->done = true;
         return 0;
