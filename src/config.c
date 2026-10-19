@@ -123,18 +123,8 @@ bool config_load(FrenConfig *cfg)
     wchar_t path[MAX_PATH];
     if (!config_get_path(path, MAX_PATH)) return false;
 
-    FILE *f = _wfopen(path, L"r");
-    if (!f) return false;
-
-    fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    char *buf = (char *)malloc(len + 1);
-    if (!buf) { fclose(f); return false; }
-    fread(buf, 1, len, f);
-    buf[len] = '\0';
-    fclose(f);
+    char *buf = file_read_all(path);
+    if (!buf) return false;
 
     cJSON *root = cJSON_Parse(buf);
     free(buf);

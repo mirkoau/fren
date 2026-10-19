@@ -84,19 +84,8 @@ void query_memory_init(QueryMemory *qm)
 
 void query_memory_load_from(QueryMemory *qm, const wchar_t *json_path)
 {
-    FILE *f = _wfopen(json_path, L"rb");
-    if (!f) return;
-
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz <= 0) { fclose(f); return; }
-
-    char *buf = (char *)malloc(sz + 1);
-    if (!buf) { fclose(f); return; }
-    fread(buf, 1, sz, f);
-    buf[sz] = '\0';
-    fclose(f);
+    char *buf = file_read_all(json_path);
+    if (!buf) return;
 
     cJSON *root = cJSON_Parse(buf);
     free(buf);

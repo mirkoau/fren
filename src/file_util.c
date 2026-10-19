@@ -1,6 +1,30 @@
 #include "file_util.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+
+char *file_read_all(const wchar_t *path)
+{
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+
+    char *buf = NULL;
+    LARGE_INTEGER size;
+    if (GetFileSizeEx(h, &size) && size.QuadPart > 0 &&
+        size.QuadPart <= 256LL * 1024 * 1024) {
+        DWORD want = (DWORD)size.QuadPart, got = 0;
+        buf = (char *)malloc((size_t)want + 1);
+        if (buf && ReadFile(h, buf, want, &got, NULL) && got == want) {
+            buf[got] = '\0';
+        } else {
+            free(buf);
+            buf = NULL;
+        }
+    }
+    CloseHandle(h);
+    return buf;
+}
 
 bool file_write_atomic(const wchar_t *path, const char *data, size_t len)
 {

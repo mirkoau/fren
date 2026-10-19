@@ -104,19 +104,8 @@ bool index_cache_load_from(Index *idx, const wchar_t *json_path)
     if (!idx) return false;
     idx->count = 0;   /* reset up front so all fail-soft paths land at 0 */
 
-    FILE *f = _wfopen(json_path, L"rb");
-    if (!f) return false;
-
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz <= 0) { fclose(f); return false; }
-
-    char *buf = (char *)malloc(sz + 1);
-    if (!buf) { fclose(f); return false; }
-    fread(buf, 1, sz, f);
-    buf[sz] = '\0';
-    fclose(f);
+    char *buf = file_read_all(json_path);
+    if (!buf) return false;
 
     cJSON *root = cJSON_Parse(buf);
     free(buf);

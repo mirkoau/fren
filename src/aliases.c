@@ -110,17 +110,8 @@ void aliases_load_from(AliasData *ad, const char *defaults_json, const wchar_t *
     parse_defaults_json(ad, defaults_json);
 
     if (user_json_path == NULL) return;
-    FILE *f = _wfopen(user_json_path, L"r");
-    if (!f) return;
-    fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (len <= 0) { fclose(f); return; }
-    char *buf = (char *)malloc((size_t)len + 1);
-    if (!buf) { fclose(f); return; }
-    size_t got = fread(buf, 1, (size_t)len, f);
-    buf[got] = '\0';
-    fclose(f);
+    char *buf = file_read_all(user_json_path);
+    if (!buf) return;
 
     cJSON *root = cJSON_Parse(buf);
     free(buf);
