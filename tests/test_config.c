@@ -166,6 +166,28 @@ static int test_sound_effects(void)
     return fails;
 }
 
+static int test_indexed_dirs_skip_invalid(void)
+{
+    int fails = 0;
+    printf("  test_indexed_dirs_skip_invalid...\n");
+
+    wchar_t path[MAX_PATH];
+    ASSERT(config_get_path(path, MAX_PATH), "config path");
+    FILE *f = _wfopen(path, L"wb");
+    ASSERT(f != NULL, "open config for writing");
+    if (!f) return fails;
+    fputs("{\"indexed_directories\": [123, \"\", \"C:/Games\"]}", f);
+    fclose(f);
+
+    FrenConfig loaded;
+    ASSERT(config_load(&loaded), "load should succeed");
+    ASSERT(loaded.indexed_dir_count == 1, "non-string and empty dirs are dropped");
+    ASSERT(wcscmp(loaded.indexed_directories[0], L"C:/Games") == 0,
+           "valid dir kept in slot 0");
+
+    return fails;
+}
+
 int test_config_run(void)
 {
     int fails = 0;
@@ -179,6 +201,7 @@ int test_config_run(void)
     fails += test_theme_missing_keys_default();
     fails += test_show_popular();
     fails += test_sound_effects();
+    fails += test_indexed_dirs_skip_invalid();
 
     printf("[config] %d failures\n\n", fails);
     return fails;

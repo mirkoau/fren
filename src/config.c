@@ -170,16 +170,20 @@ bool config_load(FrenConfig *cfg)
 
     cJSON *dirs = cJSON_GetObjectItem(root, "indexed_directories");
     if (cJSON_IsArray(dirs)) {
-        int count = cJSON_GetArraySize(dirs);
-        if (count > MAX_INDEXED_DIRS) count = MAX_INDEXED_DIRS;
-        cfg->indexed_dir_count = count;
-        for (int i = 0; i < count; i++) {
-            cJSON *d = cJSON_GetArrayItem(dirs, i);
-            if (cJSON_IsString(d)) {
-                MultiByteToWideChar(CP_UTF8, 0, d->valuestring, -1,
-                                    cfg->indexed_directories[i], MAX_PATH);
-            }
+        /* Only keep non-empty strings: an empty slot would be scanned as
+           "\*", i.e. the root of the current drive. */
+        int count = 0;
+        cJSON *d;
+        cJSON_ArrayForEach(d, dirs) {
+            if (count >= MAX_INDEXED_DIRS) break;
+            if (!cJSON_IsString(d) || !d->valuestring[0]) continue;
+            wchar_t *slot = cfg->indexed_directories[count];
+            if (MultiByteToWideChar(CP_UTF8, 0, d->valuestring, -1, slot, MAX_PATH) > 1)
+                count++;
+            else
+                slot[0] = L'\0';
         }
+        cfg->indexed_dir_count = count;
     }
 
     cJSON_Delete(root);
