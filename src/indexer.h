@@ -18,6 +18,9 @@ typedef struct {
     HANDLE thread;
     HANDLE wake_event;
     volatile BOOL running;
+    /* Written by the UI thread (indexer_update_config), read by the indexer
+     * thread at the start of each build — guarded by config_lock. */
+    SRWLOCK config_lock;
     FrenConfig config;
 } Indexer;
 

@@ -145,7 +145,7 @@ static void file_scan_cb(const wchar_t *full_path, void *user)
     }
 }
 
-static void build_index(Indexer *idx)
+static void build_index(Indexer *idx, const FrenConfig *cfg)
 {
     /* Index is ~17MB — must be heap-allocated, not stack */
     Index *new_index = (Index *)calloc(1, sizeof(Index));
@@ -171,12 +171,12 @@ static void build_index(Indexer *idx)
     if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, start_menu)))
         dir_scan_recursive(start_menu, -1, lnk_scan_cb, &ctx);
 
-    for (int i = 0; i < idx->config.indexed_dir_count; i++) {
-        dir_scan_recursive(idx->config.indexed_directories[i], -1,
+    for (int i = 0; i < cfg->indexed_dir_count; i++) {
+        dir_scan_recursive(cfg->indexed_directories[i], -1,
                            file_scan_cb, &ctx);
     }
 
-    if (idx->config.index_steam) {
+    if (cfg->index_steam) {
         wchar_t steam_install_path[MAX_PATH];
         if (steam_detect(steam_install_path, MAX_PATH))
             steam_scan_games(new_index, steam_install_path, dedup);
@@ -185,10 +185,10 @@ static void build_index(Indexer *idx)
     uwp_apps_scan(new_index, dedup);
     installed_apps_scan(new_index, dedup);
 
-    if (idx->config.index_program_files)
+    if (cfg->index_program_files)
         program_files_scan(new_index, dedup);
 
-    if (idx->config.index_system_shortcuts)
+    if (cfg->index_system_shortcuts)
         system_shortcuts_scan(new_index, dedup);
 
     dedup_destroy(dedup);
@@ -208,14 +208,23 @@ static DWORD WINAPI indexer_thread_proc(LPVOID param)
     Indexer *idx = (Indexer *)param;
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
+    /* Private per-build snapshot so a Settings change mid-build can't tear the
+     * directory list under the scanners. Heap: FrenConfig is ~33KB. */
+    FrenConfig *cfg = (FrenConfig *)malloc(sizeof(FrenConfig));
+    if (!cfg) { CoUninitialize(); return 0; }
+
     while (idx->running) {
-        build_index(idx);
+        AcquireSRWLockShared(&idx->config_lock);
+        *cfg = idx->config;
+        ReleaseSRWLockShared(&idx->config_lock);
+
+        build_index(idx, cfg);
         /* Persist the freshly-swapped index so the next cold start has full
            results before this rebuild finishes. Reads idx->index between
            builds on this thread only (no concurrent writer), so no lock. */
         index_cache_save(&idx->index);
 
-        DWORD interval = config_frequency_to_ms(idx->config.index_frequency);
+        DWORD interval = config_frequency_to_ms(cfg->index_frequency);
         if (interval == 0) {
             WaitForSingleObject(idx->wake_event, INFINITE);
         } else {
@@ -224,6 +233,7 @@ static DWORD WINAPI indexer_thread_proc(LPVOID param)
         ResetEvent(idx->wake_event);
     }
 
+    free(cfg);
     CoUninitialize();
     return 0;
 }
@@ -232,6 +242,7 @@ void indexer_init(Indexer *idx)
 {
     memset(idx, 0, sizeof(Indexer));
     InitializeSRWLock(&idx->lock);
+    InitializeSRWLock(&idx->config_lock);
     idx->wake_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 }
 
@@ -251,7 +262,9 @@ void indexer_reindex(Indexer *idx) { SetEvent(idx->wake_event); }
 
 void indexer_update_config(Indexer *idx, const FrenConfig *cfg)
 {
+    AcquireSRWLockExclusive(&idx->config_lock);
     idx->config = *cfg;
+    ReleaseSRWLockExclusive(&idx->config_lock);
     SetEvent(idx->wake_event);
 }
 

@@ -107,17 +107,20 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
 
             if (g_config.open_on_startup != old_startup)
                 set_startup_registry(g_config.open_on_startup);
-            if (g_config.index_frequency != old_freq)
-                indexer_update_config(&g_indexer, &g_config);
 
+            /* The indexer scans from its own config copy, so every index-
+             * affecting change must be pushed (not just a reindex poke) or the
+             * rebuild runs against the old dirs/toggles. update_config also
+             * wakes the thread to rebuild. */
             bool dirs_changed = (g_config.indexed_dir_count != old_dir_count) ||
                 memcmp(old_dirs, g_config.indexed_directories,
                        sizeof(old_dirs)) != 0;
             if (dirs_changed ||
+                g_config.index_frequency != old_freq ||
                 g_config.index_steam != old_steam ||
                 g_config.index_program_files != old_pf ||
                 g_config.index_system_shortcuts != old_sysshortcuts)
-                indexer_reindex(&g_indexer);
+                indexer_update_config(&g_indexer, &g_config);
 
             if (g_config.color_theme != old_color ||
                 g_config.shape_theme != old_shape)
