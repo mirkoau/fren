@@ -6,6 +6,7 @@
 #define DEDUP_SLOTS      32768u
 #define DEDUP_MAX_FILL   (DEDUP_SLOTS * 3u / 4u)
 #define DEDUP_NAME_SLOTS 4096u
+#define DEDUP_NAME_MAX_FILL (DEDUP_NAME_SLOTS * 3u / 4u)
 #define DEDUP_NAME_KEY   260  /* matches IndexEntry.name capacity */
 
 typedef struct {
@@ -155,7 +156,11 @@ bool dedup_try_insert_named(DedupSet *s, const wchar_t *path,
             wcsncpy(slot->key, key, MAX_PATH - 1);
             slot->key[MAX_PATH - 1] = L'\0';
             s->count++;
-            if (have_name) name_seen_or_insert(s, name_key, true);
+            /* Stop adding names past the fill limit: a full open-addressed
+               table turns every probe into a whole-table scan. Names already
+               stored still dedup. */
+            if (have_name && s->name_count < DEDUP_NAME_MAX_FILL)
+                name_seen_or_insert(s, name_key, true);
             return true;
         }
         if (wcscmp(slot->key, key) == 0) return false;
