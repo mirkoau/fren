@@ -355,6 +355,67 @@ static int test_eviction_at_cap(void)
     return fails;
 }
 
+static int test_stale_pin_lapses(void)
+{
+    int fails = 0;
+    printf("  test_stale_pin_lapses...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_real_qm(backup, MAX_PATH);
+
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    ASSERT(qm != NULL, "alloc QueryMemory");
+    if (!qm) { restore_real_qm(backup); return fails; }
+    query_memory_init(qm);
+    query_memory_record_at(qm, L"firefox", L"C:/ff.exe", FAKE_NOW);
+
+    QueryPin pins[MAX_QUERY_PINS];
+    ULONGLONG stale = FAKE_NOW + 91ULL * 86400ULL;
+    ASSERT(query_memory_lookup(qm, L"fire", FAKE_NOW, pins, MAX_QUERY_PINS) == 1,
+           "fresh pin is returned");
+    ASSERT(query_memory_lookup(qm, L"fire", stale, pins, MAX_QUERY_PINS) == 0,
+           "pin with no launch inside the warm window lapses");
+
+    free(qm);
+    restore_real_qm(backup);
+    return fails;
+}
+
+static int test_lookup_keeps_strongest_when_full(void)
+{
+    int fails = 0;
+    printf("  test_lookup_keeps_strongest_when_full...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_real_qm(backup, MAX_PATH);
+
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    ASSERT(qm != NULL, "alloc QueryMemory");
+    if (!qm) { restore_real_qm(backup); return fails; }
+    query_memory_init(qm);
+
+    /* MAX_QUERY_PINS one-launch paths stored first, then a heavily used one. */
+    wchar_t path[64];
+    for (int i = 0; i < MAX_QUERY_PINS; i++) {
+        swprintf(path, 64, L"C:/weak%d.exe", i);
+        query_memory_record_at(qm, L"app", path, FAKE_NOW);
+    }
+    for (int k = 0; k < 10; k++)
+        query_memory_record_at(qm, L"app", L"C:/strong.exe", FAKE_NOW);
+
+    QueryPin pins[MAX_QUERY_PINS];
+    int n = query_memory_lookup(qm, L"app", FAKE_NOW, pins, MAX_QUERY_PINS);
+    bool has_strong = false;
+    for (int i = 0; i < n; i++)
+        if (wcscmp(pins[i].path, L"C:/strong.exe") == 0) has_strong = true;
+    ASSERT(n == MAX_QUERY_PINS, "lookup fills out_cap");
+    ASSERT(has_strong, "strongest pin survives even though it was stored last");
+
+    free(qm);
+    restore_real_qm(backup);
+    return fails;
+}
+
 int test_query_memory_run(void)
 {
     int fails = 0;
@@ -370,6 +431,8 @@ int test_query_memory_run(void)
     fails += test_different_queries_same_path_take_max();
     fails += test_save_load_roundtrip();
     fails += test_eviction_at_cap();
+    fails += test_stale_pin_lapses();
+    fails += test_lookup_keeps_strongest_when_full();
 
     printf("[query_memory] %d failures\n\n", fails);
     return fails;

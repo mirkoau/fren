@@ -36,9 +36,10 @@ void query_memory_record_at(QueryMemory *qm, const wchar_t *query,
                             const wchar_t *path, ULONGLONG now_unix);
 
 /* Find pins whose recorded query has `query` as a case-insensitive prefix.
- * For each distinct path, takes the max pin_strength across matching records.
- * Writes up to out_cap QueryPin entries into out, returns count written.
- * Results are NOT sorted. */
+ * Records with no launch inside the frecency warm window are skipped (pins
+ * lapse). For each distinct path, takes the max pin_strength across matching
+ * records; when more than out_cap paths match, the strongest are kept.
+ * Returns count written. Results are NOT sorted. */
 int query_memory_lookup(const QueryMemory *qm,
                         const wchar_t *query,
                         ULONGLONG now_unix,

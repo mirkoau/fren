@@ -261,7 +261,11 @@ int query_memory_lookup(const QueryMemory *qm,
         const QueryMemoryEntry *e = &qm->entries[i];
         if (!qm_starts_with_i(e->query, query)) continue;
 
+        /* Warm boosts are always >= 1.0; anything below is the cold multiplier
+         * (no launch within the warm window). A pin goes to the absolute top,
+         * so a stale one must lapse rather than pin forever. */
         double strength = usage_compute_boost(e->timestamps, e->count, now_unix);
+        if (strength < 1.0) continue;
 
         /* Aggregate by path: if this path is already in out[], keep max strength. */
         int existing = -1;
@@ -275,6 +279,15 @@ int query_memory_lookup(const QueryMemory *qm,
             out[out_count].path = e->path;
             out[out_count].strength = strength;
             out_count++;
+        } else {
+            /* Full: keep the strongest pins, not the first ones stored. */
+            int weakest = 0;
+            for (int j = 1; j < out_count; j++)
+                if (out[j].strength < out[weakest].strength) weakest = j;
+            if (strength > out[weakest].strength) {
+                out[weakest].path = e->path;
+                out[weakest].strength = strength;
+            }
         }
     }
 

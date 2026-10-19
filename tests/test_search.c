@@ -625,7 +625,7 @@ static int test_pin_overrides_base_score(void)
     ASSERT(qm != NULL, "alloc QueryMemory");
     if (!qm) { restore_qm_file(backup); return fails; }
     query_memory_init(qm);
-    query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)1700000000ULL);
+    query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)time(NULL));
 
     count = search_query(L"mozilla", entries, 2, NULL, qm, NULL, NULL, results);
     ASSERT(count >= 2, "both entries still appear");
@@ -652,7 +652,7 @@ static int test_pin_prefix_trigger(void)
     ASSERT(qm != NULL, "alloc QueryMemory");
     if (!qm) { restore_qm_file(backup); return fails; }
     query_memory_init(qm);
-    query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)1700000000ULL);
+    query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)time(NULL));
 
     /* Typing 'moz' (prefix of 'mozilla') should still pin Firefox first. */
     SearchResult results[MAX_RESULTS];
@@ -681,7 +681,7 @@ static int test_pin_does_not_trigger_for_longer_query(void)
     ASSERT(qm != NULL, "alloc QueryMemory");
     if (!qm) { restore_qm_file(backup); return fails; }
     query_memory_init(qm);
-    query_memory_record_at(qm, L"moz", entries[0].path, (ULONGLONG)1700000000ULL);
+    query_memory_record_at(qm, L"moz", entries[0].path, (ULONGLONG)time(NULL));
 
     /* Typing 'mozilla' is LONGER than recorded 'moz' — no pin. */
     SearchResult results[MAX_RESULTS];
@@ -720,7 +720,7 @@ static int test_pin_resurrects_below_threshold(void)
     ASSERT(qm != NULL, "alloc QueryMemory");
     if (!qm) { restore_qm_file(backup); return fails; }
     query_memory_init(qm);
-    query_memory_record_at(qm, L"xyzpin", entries[0].path, (ULONGLONG)1700000000ULL);
+    query_memory_record_at(qm, L"xyzpin", entries[0].path, (ULONGLONG)time(NULL));
 
     count = search_query(L"xyzpin", entries, 1, NULL, qm, NULL, NULL, results);
     ASSERT(count == 1, "pin resurrects entry that scored 0");
@@ -749,7 +749,7 @@ static int test_pin_missing_path_is_ignored(void)
     if (!qm) { restore_qm_file(backup); return fails; }
     query_memory_init(qm);
     /* Pin path that is NOT in the index (simulating an uninstalled app). */
-    query_memory_record_at(qm, L"mozilla", L"C:\\gone\\gone.exe", (ULONGLONG)1700000000ULL);
+    query_memory_record_at(qm, L"mozilla", L"C:\\gone\\gone.exe", (ULONGLONG)time(NULL));
 
     SearchResult results[MAX_RESULTS];
     int count = search_query(L"mozilla", entries, 2, NULL, qm, NULL, NULL, results);
@@ -1099,7 +1099,7 @@ static int test_provenance_pin_corroboration_resurrects(void)
     ASSERT(qm != NULL, "alloc QueryMemory");
     if (!qm) { restore_qm_file(backup); return fails; }
     query_memory_init(qm);
-    query_memory_record_at(qm, L"wgt", e.path, (ULONGLONG)1700000000ULL);
+    query_memory_record_at(qm, L"wgt", e.path, (ULONGLONG)time(NULL));
 
     SearchResult r2[MAX_RESULTS];
     int with_pin = search_query(L"wgt", &e, 1, NULL, qm, NULL, NULL, r2);
