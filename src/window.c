@@ -756,13 +756,24 @@ static void start_icon_anim(LauncherWindow *win, int target)
     InvalidateRect(win->hwnd, NULL, FALSE);
 }
 
-/* Vertical center of result row i (rows sit RESULT_ROW_VOFFSET above their
- * nominal slot). Shared by the row painter and the Enter pill that tracks the
- * selection, so the two can't drift apart. */
+/* Drawn top of result row 0 (rows sit RESULT_ROW_VOFFSET above their slot). */
+#define RESULT_ROWS_TOP (WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD - RESULT_ROW_VOFFSET)
+
+/* Vertical center of result row i. Shared by the row painter and the Enter
+ * pill that tracks the selection, so the two can't drift apart. */
 static int result_row_mid(int i)
 {
-    return WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD + i * RESULT_HEIGHT
-           - RESULT_ROW_VOFFSET + RESULT_HEIGHT / 2;
+    return RESULT_ROWS_TOP + i * RESULT_HEIGHT + RESULT_HEIGHT / 2;
+}
+
+/* Result row under client y, or -1: the inverse of result_row_mid, so
+ * hover/click bands line up exactly with the drawn rows. */
+static int result_row_at_y(const LauncherWindow *win, int y)
+{
+    int rel = y - RESULT_ROWS_TOP;
+    if (rel < 0) return -1;
+    int i = rel / RESULT_HEIGHT;
+    return i < win->result_count ? i : -1;
 }
 
 static void draw_line(HDC dc, int x0, int y0, int x1, int y1, COLORREF color)
@@ -1662,28 +1673,22 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             win->dropdown_timer = 0;
             set_dropdown_visible(win, true);
         }
-        int y = (int)(short)HIWORD(lParam);
-        if (y > WINDOW_HEIGHT_BASE + 9) {
-            int i = (y - WINDOW_HEIGHT_BASE - 9) / RESULT_HEIGHT;
-            if (i >= 0 && i < win->result_count && i != win->selected) {
-                win->selected = i;
-                sound_play(SOUND_TICK);
-                InvalidateRect(hwnd, NULL, TRUE);
-            }
+        int i = result_row_at_y(win, (int)(short)HIWORD(lParam));
+        if (i >= 0 && i != win->selected) {
+            win->selected = i;
+            sound_play(SOUND_TICK);
+            InvalidateRect(hwnd, NULL, TRUE);
         }
         return 0;
     }
 
     case WM_LBUTTONDOWN: {
         if (!win || win->result_count == 0 || !win->dropdown_visible) break;
-        int y = (int)(short)HIWORD(lParam);
-        if (y > WINDOW_HEIGHT_BASE + 9) {
-            int i = (y - WINDOW_HEIGHT_BASE - 9) / RESULT_HEIGHT;
-            if (i >= 0 && i < win->result_count) {
-                win->selected = i;
-                execute_selected(win);
-                window_hide(win);
-            }
+        int i = result_row_at_y(win, (int)(short)HIWORD(lParam));
+        if (i >= 0) {
+            win->selected = i;
+            execute_selected(win);
+            window_hide(win);
         }
         return 0;
     }
