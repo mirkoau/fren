@@ -373,6 +373,144 @@ static int result_compare(const void *a, const void *b)
     return _wcsicmp(g_sort_entries[ra->index].name, g_sort_entries[rb->index].name);
 }
 
+/* Once-per-query alias lookup against the case-folded query, or NULL. */
+static const Alias *query_alias(const AliasData *aliases, const wchar_t *query)
+{
+    if (aliases == NULL) return NULL;
+    int qn = (int)wcslen(query);
+    if (qn >= ALIAS_KEY_MAX) return NULL;
+    wchar_t qlow[ALIAS_KEY_MAX];
+    for (int k = 0; k < qn; k++) qlow[k] = (wchar_t)towlower(query[k]);
+    qlow[qn] = L'\0';
+    return alias_lookup(aliases, qlow);
+}
+
+/* Rank one entry into out->base_score/score. Returns false when the entry
+ * doesn't qualify as a candidate at all. */
+static bool score_entry(const wchar_t *query, const IndexEntry *e,
+                        const UsageData *usage, const Alias *active_alias,
+                        SearchResult *out)
+{
+    int raw_score = search_score_full(query, e);
+    bool alias_hit = (active_alias != NULL && alias_matches_entry(active_alias, e));
+
+    /* Drop entries below threshold UNLESS an alias points at them — alias
+     * matches are a strong intent signal and should surface even when the
+     * fuzzy match against the entry name is weak. */
+    if (raw_score < SCORE_MIN_THRESHOLD && !alias_hit) return false;
+
+    /* Source-provenance confidence. The Program Files catch-all indexes exes
+     * that never declared themselves launchable, so an uncorroborated
+     * speculative entry is second-class. Corroboration = a prior launch or an
+     * alias hit (query-memory pins corroborate separately via the pin-step
+     * resurrection path in collect_pins). An uncorroborated speculative entry
+     * is hidden unless the query is an intentional (word-boundary+) match, and
+     * demoted by CONFIDENCE_SPECULATIVE when it does appear. Trust and recency
+     * are orthogonal: this is independent of the frecency boost. */
+    bool speculative  = (e->source == ENTRY_SOURCE_SPECULATIVE);
+    bool corroborated = alias_hit ||
+                        (usage != NULL && usage_get_count(usage, e->path) > 0);
+    if (speculative && !corroborated && raw_score < SCORE_WORD_BOUNDARY)
+        return false;   /* visibility gate */
+    double confidence = (speculative && !corroborated) ? CONFIDENCE_SPECULATIVE : 1.0;
+
+    int score = raw_score - path_depth_penalty(e->path);
+
+    /* For an ambiguous query the user almost always wants the app, so give
+     * apps a small additive nudge. It breaks ties (an app and a same-named
+     * file) toward the app without distorting strong matches — far smaller
+     * than any tier gap, so it never reorders across tiers. Folded in before
+     * the clamp so it can't resurrect an entry the depth penalty zeroed. */
+    if (e->type == INDEX_TYPE_APP) score += SCORE_TYPE_APP_BONUS;
+
+    if (score < 0) score = 0;
+    if (alias_hit) score += SCORE_ALIAS_BONUS;
+
+    /* High-intent matches floor the cold multiplier to 1.0 so a brand-new
+     * app surfaced by a strong match (exact, prefix, or word-boundary
+     * initials like "vsc" -> Visual Studio Code) isn't buried for being
+     * cold. Word-boundary is the floor: typing an app's acronym is one of
+     * the strongest intent signals a launcher gets. */
+    bool high_intent = (raw_score >= SCORE_WORD_BOUNDARY) || alias_hit;
+
+    out->base_score = score;
+    if (usage != NULL) {
+        double boost = usage_get_boost(usage, e->path);
+        if (high_intent && boost < 1.0) boost = 1.0;
+        out->score = (int)(score * boost * confidence);
+    } else {
+        out->score = (int)(score * confidence);
+    }
+    return true;
+}
+
+/* Pin step (absolute top placement): each query-memory pin for `query` is
+ * lifted out of the ranked all[] (index -1 marks it taken) or, if it didn't
+ * score, resurrected from the index. Writes pins to pinned[] ordered by
+ * strength desc, then score desc, and returns how many. */
+static int collect_pins(const wchar_t *query,
+                        const IndexEntry *entries, int entry_count,
+                        const QueryMemory *query_memory,
+                        const BlockList *blocklist,
+                        SearchResult *all, int match_count,
+                        SearchResult *pinned)
+{
+    if (query_memory == NULL) return 0;
+
+    double pinned_strength[MAX_QUERY_PINS];
+    int n_pinned = 0;
+    QueryPin pins[MAX_QUERY_PINS];
+    ULONGLONG now = (ULONGLONG)time(NULL);
+    int n_pins = query_memory_lookup(query_memory, query, now, pins, MAX_QUERY_PINS);
+
+    for (int p = 0; p < n_pins; p++) {
+        int found = -1;
+        for (int j = 0; j < match_count; j++) {
+            if (all[j].index >= 0 &&
+                _wcsicmp(entries[all[j].index].path, pins[p].path) == 0) {
+                found = j;
+                break;
+            }
+        }
+        if (found >= 0) {
+            pinned[n_pinned] = all[found];
+            pinned_strength[n_pinned++] = pins[p].strength;
+            all[found].index = -1;
+            continue;
+        }
+        /* Not scored — resurrect if the path is in the index, unless the
+         * user has blocked it (a stale pin must not bring it back). */
+        if (blocklist != NULL && blocklist_contains(blocklist, pins[p].path))
+            continue;
+        for (int j = 0; j < entry_count; j++) {
+            if (_wcsicmp(entries[j].path, pins[p].path) == 0) {
+                pinned[n_pinned].index = j;
+                pinned[n_pinned].base_score = 1;
+                pinned[n_pinned].score = 1;
+                pinned_strength[n_pinned++] = pins[p].strength;
+                break;
+            }
+        }
+    }
+
+    /* Insertion sort, N <= MAX_QUERY_PINS. */
+    for (int a = 1; a < n_pinned; a++) {
+        SearchResult sr = pinned[a];
+        double st = pinned_strength[a];
+        int b = a - 1;
+        while (b >= 0 &&
+               (pinned_strength[b] < st ||
+                (pinned_strength[b] == st && pinned[b].score < sr.score))) {
+            pinned[b + 1] = pinned[b];
+            pinned_strength[b + 1] = pinned_strength[b];
+            b--;
+        }
+        pinned[b + 1] = sr;
+        pinned_strength[b + 1] = st;
+    }
+    return n_pinned;
+}
+
 int search_query(const wchar_t *query,
                  const IndexEntry *entries, int entry_count,
                  const UsageData *usage,
@@ -388,144 +526,28 @@ int search_query(const wchar_t *query,
      * g_sort_entries relies on. */
     static SearchResult all[SEARCH_MAX_CANDIDATES];
     int match_count = 0;
-    int i, count;
 
     if (wcslen(query) == 0) return 0;
 
-    /* Once-per-query alias lookup (case-folded query). */
-    const Alias *active_alias = NULL;
-    if (aliases != NULL) {
-        wchar_t qlow[ALIAS_KEY_MAX];
-        int qn = (int)wcslen(query);
-        if (qn < ALIAS_KEY_MAX) {
-            for (int k = 0; k < qn; k++) qlow[k] = (wchar_t)towlower(query[k]);
-            qlow[qn] = L'\0';
-            active_alias = alias_lookup(aliases, qlow);
-        }
-    }
+    const Alias *active_alias = query_alias(aliases, query);
 
-    for (i = 0; i < entry_count && match_count < SEARCH_MAX_CANDIDATES; i++) {
+    for (int i = 0; i < entry_count && match_count < SEARCH_MAX_CANDIDATES; i++) {
         /* User-hidden entries never score into results. */
         if (blocklist != NULL && blocklist_contains(blocklist, entries[i].path))
             continue;
-
-        int raw_score = search_score_full(query, &entries[i]);
-        bool alias_hit = (active_alias != NULL &&
-                          alias_matches_entry(active_alias, &entries[i]));
-
-        /* Drop entries below threshold UNLESS an alias points at them — alias
-         * matches are a strong intent signal and should surface even when the
-         * fuzzy match against the entry name is weak. */
-        if (raw_score < SCORE_MIN_THRESHOLD && !alias_hit) continue;
-
-        /* Source-provenance confidence. The Program Files catch-all indexes exes
-         * that never declared themselves launchable, so an uncorroborated
-         * speculative entry is second-class. Corroboration = a prior launch or an
-         * alias hit (query-memory pins corroborate separately via the pin-step
-         * resurrection path below). An uncorroborated speculative entry is hidden
-         * unless the query is an intentional (word-boundary+) match, and demoted
-         * by CONFIDENCE_SPECULATIVE when it does appear. Trust and recency are
-         * orthogonal: this is independent of the frecency boost. */
-        bool speculative  = (entries[i].source == ENTRY_SOURCE_SPECULATIVE);
-        bool corroborated = alias_hit ||
-                            (usage != NULL && usage_get_count(usage, entries[i].path) > 0);
-        if (speculative && !corroborated && raw_score < SCORE_WORD_BOUNDARY)
-            continue;   /* visibility gate */
-        double confidence = (speculative && !corroborated) ? CONFIDENCE_SPECULATIVE : 1.0;
-
-        int score = raw_score - path_depth_penalty(entries[i].path);
-
-        /* For an ambiguous query the user almost always wants the app, so give
-         * apps a small additive nudge. It breaks ties (an app and a same-named
-         * file) toward the app without distorting strong matches — far smaller
-         * than any tier gap, so it never reorders across tiers. Folded in before
-         * the clamp so it can't resurrect an entry the depth penalty zeroed. */
-        if (entries[i].type == INDEX_TYPE_APP) score += SCORE_TYPE_APP_BONUS;
-
-        if (score < 0) score = 0;
-        if (alias_hit) score += SCORE_ALIAS_BONUS;
-
-        /* High-intent matches floor the cold multiplier to 1.0 so a brand-new
-         * app surfaced by a strong match (exact, prefix, or word-boundary
-         * initials like "vsc" -> Visual Studio Code) isn't buried for being
-         * cold. Word-boundary is the floor: typing an app's acronym is one of
-         * the strongest intent signals a launcher gets. */
-        bool high_intent = (raw_score >= SCORE_WORD_BOUNDARY) || alias_hit;
-
-        all[match_count].index = i;
-        all[match_count].base_score = score;
-        if (usage != NULL) {
-            double boost = usage_get_boost(usage, entries[i].path);
-            if (high_intent && boost < 1.0) boost = 1.0;
-            all[match_count].score = (int)(score * boost * confidence);
-        } else {
-            all[match_count].score = (int)(score * confidence);
-        }
-        match_count++;
+        if (score_entry(query, &entries[i], usage, active_alias, &all[match_count]))
+            all[match_count++].index = i;
     }
 
     g_sort_entries = entries;
     qsort(all, match_count, sizeof(SearchResult), result_compare);
 
-    /* ---- Pin step (absolute top placement) -------------------------- */
     SearchResult pinned[MAX_QUERY_PINS];
-    double pinned_strength[MAX_QUERY_PINS];
-    int n_pinned = 0;
-    if (query_memory != NULL) {
-        QueryPin pins[MAX_QUERY_PINS];
-        ULONGLONG now = (ULONGLONG)time(NULL);
-        int n_pins = query_memory_lookup(query_memory, query, now, pins, MAX_QUERY_PINS);
-
-        for (int p = 0; p < n_pins; p++) {
-            /* Lift a scored match out of all[] (index -1 marks it taken). */
-            int found = -1;
-            for (int j = 0; j < match_count; j++) {
-                if (all[j].index >= 0 &&
-                    _wcsicmp(entries[all[j].index].path, pins[p].path) == 0) {
-                    found = j;
-                    break;
-                }
-            }
-            if (found >= 0) {
-                pinned[n_pinned] = all[found];
-                pinned_strength[n_pinned++] = pins[p].strength;
-                all[found].index = -1;
-                continue;
-            }
-            /* Not scored — resurrect if the path is in the index, unless the
-             * user has blocked it (a stale pin must not bring it back). */
-            if (blocklist != NULL && blocklist_contains(blocklist, pins[p].path))
-                continue;
-            for (int j = 0; j < entry_count; j++) {
-                if (_wcsicmp(entries[j].path, pins[p].path) == 0) {
-                    pinned[n_pinned].index = j;
-                    pinned[n_pinned].base_score = 1;
-                    pinned[n_pinned].score = 1;
-                    pinned_strength[n_pinned++] = pins[p].strength;
-                    break;
-                }
-            }
-        }
-
-        /* Pinned order: strength desc, then score desc (insertion sort, N <= 6). */
-        for (int a = 1; a < n_pinned; a++) {
-            SearchResult sr = pinned[a];
-            double st = pinned_strength[a];
-            int b = a - 1;
-            while (b >= 0 &&
-                   (pinned_strength[b] < st ||
-                    (pinned_strength[b] == st && pinned[b].score < sr.score))) {
-                pinned[b + 1] = pinned[b];
-                pinned_strength[b + 1] = pinned_strength[b];
-                b--;
-            }
-            pinned[b + 1] = sr;
-            pinned_strength[b + 1] = st;
-        }
-    }
+    int n_pinned = collect_pins(query, entries, entry_count, query_memory,
+                                blocklist, all, match_count, pinned);
 
     /* Pinned first, then the ranked rest in order. */
-    count = 0;
+    int count = 0;
     for (int j = 0; j < n_pinned && count < MAX_RESULTS; j++)
         results[count++] = pinned[j];
     for (int j = 0; j < match_count && count < MAX_RESULTS; j++)
