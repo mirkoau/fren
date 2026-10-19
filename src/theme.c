@@ -94,7 +94,7 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
 
 static const ShapeTheme SHAPE_THEMES[SHAPE_THEME_COUNT] = {
     [SHAPE_THEME_DEFAULT] = {
-        /* DWM rounds every color natively at ~8px (window.c's DWM_ROUND_RADIUS)
+        /* DWM rounds every color natively at ~8px
          * and the compositor antialiases the corners, so Glass/Charcoal/Cream all
          * get identical smooth corners — no SetWindowRgn, whose 1-bit mask would
          * stair-step the opaque themes. */
