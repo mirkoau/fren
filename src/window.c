@@ -343,12 +343,14 @@ static void update_results(LauncherWindow *win)
                                          win->blocklist,
                                          win->results);
 
+        bool needs_icon[MAX_RESULTS];
         for (int i = 0; i < win->result_count; i++) {
             const IndexEntry *e = &idx->entries[win->results[i].index];
             ResultTarget *t = &win->result_targets[i];
             wcsncpy_s(t->path, MAX_PATH, e->path, _TRUNCATE);
             wcsncpy_s(t->name, 260, e->name, _TRUNCATE);
             t->type = e->type;
+            needs_icon[i] = (e->icon == NULL);
         }
 
         /* Compute autocomplete preview from top result. Gate on base_score
@@ -367,6 +369,12 @@ static void update_results(LauncherWindow *win)
 
         indexer_unlock_read(win->indexer);
         win->selected = 0;
+
+        /* Warm the icon cache for snapshot-loaded rows now, outside the lock:
+         * shell icon extraction can block, and paint would otherwise do it
+         * while holding the read lock (stalling both the UI and the swap). */
+        for (int i = 0; i < win->result_count; i++)
+            if (needs_icon[i]) icon_cache_get(&win->icon_cache, win->result_targets[i].path);
 
         /* Inject built-in "fren Settings" result */
         int settings_score = search_score(win->query, L"fren Settings");
@@ -1409,14 +1417,21 @@ static void chips_build_snapshot(LauncherWindow *win)
         const IndexEntry *e = &idx->entries[idxs[i]];
         wcsncpy_s(win->chips[i].name, 260, e->name, _TRUNCATE);
         wcsncpy_s(win->chips[i].path, MAX_PATH, e->path, _TRUNCATE);
-        /* Snapshot entries loaded from disk have no icon; rehydrate lazily so
-           boot-time chips aren't blank. The chip owns its own CopyIcon. */
-        HICON src = window_entry_icon(win, e);
-        win->chips[i].icon = src ? CopyIcon(src) : NULL;
+        /* The chip owns its own CopyIcon. Index-owned icons must be copied
+           under the lock (a swap destroys them). */
+        win->chips[i].icon = e->icon ? CopyIcon(e->icon) : NULL;
         win->chips[i].hot  = false;
         win->chips[i].hot_t = 0.0f;
     }
     indexer_unlock_read(win->indexer);
+
+    /* Snapshot entries loaded from disk have no icon; rehydrate outside the
+       lock (shell icon extraction can block) so boot-time chips aren't blank. */
+    for (int i = 0; i < n; i++) {
+        if (win->chips[i].icon) continue;
+        HICON src = icon_cache_get(&win->icon_cache, win->chips[i].path);
+        win->chips[i].icon = src ? CopyIcon(src) : NULL;
+    }
     win->chip_count = n;
 }
 
