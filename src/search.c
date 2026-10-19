@@ -316,13 +316,8 @@ int search_score_full(const wchar_t *query, const IndexEntry *entry)
 
     /* Typo matching (only if query length >= 3 and nothing matched above) */
     if (qlen >= 3) {
-        wchar_t nlower[260];
-        int i;
         int check_len;
         int dist;
-
-        for (i = 0; i <= nlen && i < 259; i++)
-            nlower[i] = towlower(entry->name[i]);
 
         /* Typo prefix: compare query against first min(qlen+2, nlen) chars of name */
         check_len = qlen + 2;
