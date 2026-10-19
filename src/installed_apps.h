@@ -26,6 +26,10 @@ bool installed_apps_should_include(const UninstallEntry *e);
 bool installed_apps_parse_display_icon(const wchar_t *raw,
                                        wchar_t *out_exe, size_t out_cap);
 
+/* Pure: true if the basename looks like an uninstaller/installer/updater/
+   crash handler — never a valid launch target for an Uninstall row. */
+bool installed_apps_is_junk_exe(const wchar_t *path);
+
 /* Scans HKLM (64+32) and HKCU Uninstall hives and appends surviving
    entries to idx. */
 void installed_apps_scan(Index *idx, struct DedupSet *dedup);

@@ -113,12 +113,33 @@ static int test_parse_display_icon(void)
     return fails;
 }
 
+static int test_is_junk_exe(void)
+{
+    int fails = 0;
+    printf("  test_is_junk_exe...\n");
+
+    ASSERT(installed_apps_is_junk_exe(L"C:\\Program Files\\App\\unins000.exe"),
+           "Inno Setup uninstaller is junk");
+    ASSERT(installed_apps_is_junk_exe(L"C:\\Program Files\\App\\Uninstall.exe"),
+           "NSIS uninstaller is junk");
+    ASSERT(installed_apps_is_junk_exe(L"C:\\App\\AppUninstaller.exe"),
+           "embedded 'uninst' is junk");
+    ASSERT(installed_apps_is_junk_exe(L"C:\\App\\Update.exe"), "updater is junk");
+    ASSERT(!installed_apps_is_junk_exe(L"C:\\Program Files\\App\\app.exe"),
+           "main exe is not junk");
+    ASSERT(!installed_apps_is_junk_exe(L"C:\\Program Files\\qBittorrent\\qbittorrent.exe"),
+           "ordinary app exe is not junk");
+
+    return fails;
+}
+
 int test_installed_apps_run(void)
 {
     int fails = 0;
     printf("[installed_apps]\n");
     fails += test_should_include();
     fails += test_parse_display_icon();
+    fails += test_is_junk_exe();
     printf("[installed_apps] %d failures\n\n", fails);
     return fails;
 }

@@ -38,6 +38,26 @@ bool installed_apps_should_include(const UninstallEntry *e)
     return true;
 }
 
+/* Uninstallers/installers/updaters that Uninstall rows commonly point at:
+   Inno Setup defaults DisplayIcon to unins000.exe, many NSIS scripts to
+   uninstall.exe — launching one of those would start an uninstall. */
+static const wchar_t *JUNK_EXE_SPECS[] = {
+    L"unins*.exe", L"*uninst*.exe",
+    L"setup*.exe", L"install*.exe",
+    L"update*.exe", L"*updater*.exe",
+    L"crash*.exe", L"*crashpad*.exe",
+};
+
+bool installed_apps_is_junk_exe(const wchar_t *path)
+{
+    if (!path) return false;
+    const wchar_t *base = PathFindFileNameW(path);
+    for (size_t i = 0; i < sizeof(JUNK_EXE_SPECS) / sizeof(JUNK_EXE_SPECS[0]); i++) {
+        if (PathMatchSpecW(base, JUNK_EXE_SPECS[i])) return true;
+    }
+    return false;
+}
+
 bool installed_apps_parse_display_icon(const wchar_t *raw,
                                        wchar_t *out_exe, size_t out_cap)
 {
@@ -126,6 +146,7 @@ static void find_exe_cb(const wchar_t *full_path, void *user)
     if (f->found) return;
     const wchar_t *ext = PathFindExtensionW(full_path);
     if (_wcsicmp(ext, L".exe") != 0) return;
+    if (installed_apps_is_junk_exe(full_path)) return;
     wcsncpy(f->out, full_path, MAX_PATH - 1);
     f->out[MAX_PATH - 1] = L'\0';
     f->found = true;
@@ -231,7 +252,8 @@ static void scan_hive(HKEY root, const wchar_t *subpath, REGSAM wow64_flag,
         wchar_t target[MAX_PATH] = L"";
         bool got = false;
         if (display_icon[0])
-            got = installed_apps_parse_display_icon(display_icon, target, MAX_PATH);
+            got = installed_apps_parse_display_icon(display_icon, target, MAX_PATH)
+                  && !installed_apps_is_junk_exe(target);
         if (!got)
             got = find_exe_in_install_location(install_location, target);
         if (!got) continue;
