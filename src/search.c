@@ -408,8 +408,10 @@ static bool score_entry(const wchar_t *query, const IndexEntry *e,
      * demoted by CONFIDENCE_SPECULATIVE when it does appear. Trust and recency
      * are orthogonal: this is independent of the frecency boost. */
     bool speculative  = (e->source == ENTRY_SOURCE_SPECULATIVE);
-    bool corroborated = alias_hit ||
-                        (usage != NULL && usage_get_count(usage, e->path) > 0);
+    /* Only speculative entries consult corroboration, so skip the usage
+     * lookup (lock + binary search) for everything else. */
+    bool corroborated = speculative &&
+                        (alias_hit || (usage != NULL && usage_get_count(usage, e->path) > 0));
     if (speculative && !corroborated && raw_score < SCORE_WORD_BOUNDARY)
         return false;   /* visibility gate */
     double confidence = (speculative && !corroborated) ? CONFIDENCE_SPECULATIVE : 1.0;
@@ -532,11 +534,13 @@ int search_query(const wchar_t *query,
     const Alias *active_alias = query_alias(aliases, query);
 
     for (int i = 0; i < entry_count && match_count < SEARCH_MAX_CANDIDATES; i++) {
-        /* User-hidden entries never score into results. */
+        if (!score_entry(query, &entries[i], usage, active_alias, &all[match_count]))
+            continue;
+        /* User-hidden entries never make the results. Checked after scoring so
+         * only actual matches pay for the blocklist's linear scan. */
         if (blocklist != NULL && blocklist_contains(blocklist, entries[i].path))
             continue;
-        if (score_entry(query, &entries[i], usage, active_alias, &all[match_count]))
-            all[match_count++].index = i;
+        all[match_count++].index = i;
     }
 
     g_sort_entries = entries;
