@@ -84,7 +84,7 @@ void query_memory_init(QueryMemory *qm)
 
 void query_memory_load_from(QueryMemory *qm, const wchar_t *json_path)
 {
-    char *buf = file_read_all(json_path);
+    char *buf = file_read_all(json_path, NULL);
     if (!buf) return;
 
     cJSON *root = cJSON_Parse(buf);

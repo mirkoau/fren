@@ -104,7 +104,7 @@ bool index_cache_load_from(Index *idx, const wchar_t *json_path)
     if (!idx) return false;
     idx->count = 0;   /* reset up front so all fail-soft paths land at 0 */
 
-    char *buf = file_read_all(json_path);
+    char *buf = file_read_all(json_path, NULL);
     if (!buf) return false;
 
     cJSON *root = cJSON_Parse(buf);

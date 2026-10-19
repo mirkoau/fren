@@ -110,7 +110,7 @@ void aliases_load_from(AliasData *ad, const char *defaults_json, const wchar_t *
     parse_defaults_json(ad, defaults_json);
 
     if (user_json_path == NULL) return;
-    char *buf = file_read_all(user_json_path);
+    char *buf = file_read_all(user_json_path, NULL);
     if (!buf) return;
 
     cJSON *root = cJSON_Parse(buf);

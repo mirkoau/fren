@@ -147,7 +147,7 @@ void usage_init(UsageData *ud)
 
 void usage_load_from(UsageData *ud, const wchar_t *json_path)
 {
-    char *buf = file_read_all(json_path);
+    char *buf = file_read_all(json_path, NULL);
     if (!buf) return;
 
     cJSON *root = cJSON_Parse(buf);

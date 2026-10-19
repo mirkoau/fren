@@ -19,10 +19,14 @@ bool steam_appinfo_find_icons(const char *buf, size_t size, unsigned appid,
 /* Resolve a ready-to-use 48x48 HICON for a Steam appid from Steam's own icon
  * caches (steam\games\<clienticon-hash>.ico, falling back to the
  * appcache\librarycache jpg). Caller OWNS the returned HICON (DestroyIcon).
- * Returns NULL if Steam isn't installed or nothing resolves. Lazily loads and
- * memoizes appinfo.vdf for the process lifetime; safe to call from multiple
- * threads (one-time init via InitOnceExecuteOnce). */
+ * Returns NULL if Steam isn't installed or nothing resolves. Lazily parses
+ * appinfo.vdf once into a compact appid->hash table (raw file freed); safe to
+ * call from multiple threads (one-time init via InitOnceExecuteOnce). */
 HICON steam_appinfo_icon(unsigned appid);
+
+/* Run the one-time appinfo.vdf parse now. The indexer calls this off the UI
+ * thread so the first icon rehydration during paint doesn't pay for it. */
+void steam_appinfo_prewarm(void);
 
 /* Extract the appid from a "steam://rungameid/<id>" path (the exact format
  * steam.c's add_game_entry emits). Returns 0 if `path` doesn't match that

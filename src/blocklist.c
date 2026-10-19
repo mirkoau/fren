@@ -80,7 +80,7 @@ void blocklist_load_from(BlockList *bl, const wchar_t *json_path)
 {
     if (!bl) return;
 
-    char *buf = file_read_all(json_path);
+    char *buf = file_read_all(json_path, NULL);
     if (!buf) return;
 
     cJSON *root = cJSON_Parse(buf);

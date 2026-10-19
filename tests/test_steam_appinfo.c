@@ -193,10 +193,45 @@ static int test_appid_from_uri(void)
     return fails;
 }
 
+/* A pathologically nested KV blob must fail soft at the depth cap rather than
+ * recurse the stack away. */
+static int test_deep_nesting_fails_soft(void)
+{
+    int fails = 0;
+    printf("  test_deep_nesting_fails_soft...\n");
+
+    static ByteBuf b;
+    b.len = 0;
+    bb_u32(&b, 0x07564429u);
+    bb_u32(&b, 1);
+    size_t patch_at = b.len;
+    bb_i64(&b, 0);
+
+    enum { DEPTH = 1000 };   /* 5 bytes/level; well past any real tree */
+    bb_u32(&b, 381210);
+    bb_u32(&b, (uint32_t)(60 + DEPTH * 5 + DEPTH + 1));
+    app_fixed_header(&b);
+    for (int i = 0; i < DEPTH; i++) kv_nested_begin(&b, IDX_APPINFO);
+    for (int i = 0; i <= DEPTH; i++) kv_end(&b);
+    bb_u32(&b, 0);
+
+    bb_patch_i64(&b, patch_at, (int64_t)b.len);
+    static const char *keys[] = { "zzz_filler", "appinfo", "common", "clienticon", "icon" };
+    bb_u32(&b, 5);
+    for (int i = 0; i < 5; i++) bb_cstr(&b, keys[i]);
+
+    char ci[64], ic[64];
+    ASSERT(!steam_appinfo_find_icons((const char *)b.buf, b.len, 381210,
+                                     ci, sizeof(ci), ic, sizeof(ic)),
+           "over-deep nesting is rejected");
+    return fails;
+}
+
 int test_steam_appinfo_run(void)
 {
     int fails = 0;
     printf("[steam_appinfo]\n");
+    fails += test_deep_nesting_fails_soft();
     fails += test_finds_both_hashes();
     fails += test_missing_clienticon_falls_back_to_icon();
     fails += test_appid_not_present();

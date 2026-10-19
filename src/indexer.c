@@ -10,6 +10,7 @@
 #include "lnk_parse.h"
 #include "index_cache.h"
 #include "system_shortcuts.h"
+#include "steam_appinfo.h"
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
@@ -157,6 +158,8 @@ static void build_index(Indexer *idx, const FrenConfig *cfg)
     /* Index is ~17MB — must be heap-allocated, not stack */
     Index *new_index = (Index *)calloc(1, sizeof(Index));
     if (!new_index) return;
+
+    if (cfg->index_steam) steam_appinfo_prewarm();
 
     DedupSet *dedup = dedup_create();
     ScanCtx ctx = { .idx = new_index, .dedup = dedup };

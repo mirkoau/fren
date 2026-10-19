@@ -123,7 +123,7 @@ bool config_load(FrenConfig *cfg)
     wchar_t path[MAX_PATH];
     if (!config_get_path(path, MAX_PATH)) return false;
 
-    char *buf = file_read_all(path);
+    char *buf = file_read_all(path, NULL);
     if (!buf) return false;
 
     cJSON *root = cJSON_Parse(buf);

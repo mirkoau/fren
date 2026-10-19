@@ -10,8 +10,9 @@
  * Returns false (and leaves `path` untouched) on any failure. */
 bool file_write_atomic(const wchar_t *path, const char *data, size_t len);
 
-/* Read a whole file into a NUL-terminated heap buffer (caller frees).
+/* Read a whole file into a NUL-terminated heap buffer (caller frees); the
+ * byte count (excluding the terminator) goes to *out_len if non-NULL.
  * Returns NULL if the file is missing, empty, unreadable, or over 256 MB. */
-char *file_read_all(const wchar_t *path);
+char *file_read_all(const wchar_t *path, size_t *out_len);
 
 #endif

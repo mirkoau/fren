@@ -1,5 +1,6 @@
 #include "steam_appinfo.h"
 #include "steam.h"
+#include "file_util.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -69,14 +70,19 @@ typedef struct {
     char  *icon_hash;       size_t ic_cap;
 } KvCtx;
 
+/* Real appinfo trees are a handful of levels deep; the cap keeps a crafted
+ * or corrupt file from recursing the stack away (fail soft instead). */
+#define KV_MAX_DEPTH 32
+
 /* Recursive-descent walk of one KeyValues object's field list (terminated by
  * KV_END). `size` is the app-local end offset — callers pass the app entry's
  * own boundary so a truncated/malicious entry can never read into a sibling
  * app or past EOF. `capturing` is true only while directly inside the
  * "common" node, so STRING children named clienticon/icon are captured. */
 static bool parse_kv_object(const char *buf, size_t size, size_t *pos,
-                            const KvCtx *ctx, bool capturing)
+                            const KvCtx *ctx, bool capturing, int depth)
 {
+    if (depth > KV_MAX_DEPTH) return false;
     for (;;) {
         uint8_t type;
         if (!read_bytes(buf, size, pos, &type, 1)) return false;
@@ -88,7 +94,8 @@ static bool parse_kv_object(const char *buf, size_t size, size_t *pos,
         switch (type) {
         case KV_NESTED: {
             bool child_capturing = ctx->has_common && key_index == ctx->idx_common;
-            if (!parse_kv_object(buf, size, pos, ctx, child_capturing)) return false;
+            if (!parse_kv_object(buf, size, pos, ctx, child_capturing, depth + 1))
+                return false;
             break;
         }
         case KV_STRING: {
@@ -123,12 +130,11 @@ static bool parse_kv_object(const char *buf, size_t size, size_t *pos,
     }
 }
 
-bool steam_appinfo_find_icons(const char *buf, size_t size, unsigned appid,
-                              char *clienticon_hash, size_t ci_cap,
-                              char *icon_hash, size_t ic_cap)
+/* Validate the file header and resolve the three key names we care about to
+ * their string-table indices (KV field keys are u32 indices into this table;
+ * string values stay inline). Leaves the capture buffers in `ctx` alone. */
+static bool parse_header(const char *buf, size_t size, KvCtx *ctx)
 {
-    if (clienticon_hash && ci_cap) clienticon_hash[0] = '\0';
-    if (icon_hash && ic_cap) icon_hash[0] = '\0';
     if (!buf || size < 16) return false;
 
     size_t pos = 0;
@@ -141,56 +147,73 @@ bool steam_appinfo_find_icons(const char *buf, size_t size, unsigned appid,
     if (magic != STEAM_APPINFO_MAGIC) return false;
     if (string_table_offset < 0 || (size_t)string_table_offset >= size) return false;
 
-    /* Resolve the three key names we care about to their table indices —
-     * KV field keys are u32 indices into this table (string values stay
-     * inline, unindexed). */
     size_t tpos = (size_t)string_table_offset;
     uint32_t str_count;
     if (!read_bytes(buf, size, &tpos, &str_count, 4)) return false;
+
+    for (uint32_t i = 0; i < str_count; i++) {
+        const char *s; size_t slen;
+        if (!read_cstring(buf, size, &tpos, &s, &slen)) return false;
+        if (!ctx->has_common && slen == 6 && memcmp(s, "common", 6) == 0) {
+            ctx->idx_common = i; ctx->has_common = true;
+        } else if (!ctx->has_clienticon && slen == 10 && memcmp(s, "clienticon", 10) == 0) {
+            ctx->idx_clienticon = i; ctx->has_clienticon = true;
+        } else if (!ctx->has_icon && slen == 4 && memcmp(s, "icon", 4) == 0) {
+            ctx->idx_icon = i; ctx->has_icon = true;
+        }
+    }
+    return ctx->has_common;
+}
+
+/* Step to the next app entry: appid(u32) + size(u32) + `size` bytes of fixed
+ * header + KV blob. Returns false at the end-of-list marker or on truncation.
+ * Start iteration with *pos = 16 (just past the file header). */
+static bool next_app(const char *buf, size_t size, size_t *pos,
+                     unsigned *appid, size_t *start, size_t *end)
+{
+    uint32_t this_appid, entry_size;
+    if (!read_bytes(buf, size, pos, &this_appid, 4)) return false;
+    if (this_appid == 0) return false;
+    if (!read_bytes(buf, size, pos, &entry_size, 4)) return false;
+    if (*pos + entry_size > size) return false;
+    *appid = this_appid;
+    *start = *pos;
+    *end   = *pos + entry_size;
+    *pos   = *end;
+    return true;
+}
+
+/* infoState(4) lastUpdated(4) picsToken(8) textVdfSha1(20) changeNumber(4)
+ * binaryVdfSha1(20) = 60 bytes, then the root KeyValues field list. */
+static bool parse_app_icons(const char *buf, size_t start, size_t end,
+                            const KvCtx *ctx)
+{
+    size_t p = start;
+    if (!skip_bytes(end, &p, 60)) return false;
+    return parse_kv_object(buf, end, &p, ctx, false, 0);
+}
+
+bool steam_appinfo_find_icons(const char *buf, size_t size, unsigned appid,
+                              char *clienticon_hash, size_t ci_cap,
+                              char *icon_hash, size_t ic_cap)
+{
+    if (clienticon_hash && ci_cap) clienticon_hash[0] = '\0';
+    if (icon_hash && ic_cap) icon_hash[0] = '\0';
 
     KvCtx ctx = {
         .clienticon_hash = clienticon_hash, .ci_cap = ci_cap,
         .icon_hash = icon_hash, .ic_cap = ic_cap,
     };
-    for (uint32_t i = 0; i < str_count; i++) {
-        const char *s; size_t slen;
-        if (!read_cstring(buf, size, &tpos, &s, &slen)) return false;
-        if (!ctx.has_common && slen == 6 && memcmp(s, "common", 6) == 0) {
-            ctx.idx_common = i; ctx.has_common = true;
-        } else if (!ctx.has_clienticon && slen == 10 && memcmp(s, "clienticon", 10) == 0) {
-            ctx.idx_clienticon = i; ctx.has_clienticon = true;
-        } else if (!ctx.has_icon && slen == 4 && memcmp(s, "icon", 4) == 0) {
-            ctx.idx_icon = i; ctx.has_icon = true;
-        }
+    if (!parse_header(buf, size, &ctx)) return false;
+
+    size_t pos = 16, start, end;
+    unsigned this_appid;
+    while (next_app(buf, size, &pos, &this_appid, &start, &end)) {
+        if (this_appid == appid) return parse_app_icons(buf, start, end, &ctx);
     }
-    if (!ctx.has_common) return false;
-
-    /* Walk app entries: appid(u32) + size(u32) + `size` bytes of fixed
-     * header + KV blob. Non-matching apps are skipped in O(1) via `size`. */
-    pos = 16;
-    for (;;) {
-        uint32_t this_appid, entry_size;
-        if (!read_bytes(buf, size, &pos, &this_appid, 4)) return false;
-        if (this_appid == 0) return false;  /* end of list: not found */
-        if (!read_bytes(buf, size, &pos, &entry_size, 4)) return false;
-
-        size_t entry_start = pos;
-        if (entry_start + entry_size > size) return false;
-        size_t entry_end = entry_start + entry_size;
-
-        if (this_appid == appid) {
-            size_t p = entry_start;
-            /* infoState(4) lastUpdated(4) picsToken(8) textVdfSha1(20)
-             * changeNumber(4) binaryVdfSha1(20) = 60 bytes, then the root
-             * KeyValues field list up to entry_end. */
-            if (!skip_bytes(size, &p, 60)) return false;
-            if (p > entry_end) return false;
-            return parse_kv_object(buf, entry_end, &p, &ctx, false);
-        }
-
-        pos = entry_end;
-    }
+    return false;
 }
+
 
 unsigned steam_appinfo_appid_from_uri(const wchar_t *path)
 {
@@ -209,40 +232,51 @@ unsigned steam_appinfo_appid_from_uri(const wchar_t *path)
 
 /* --- Icon resolution: Steam's own caches, memoized for process lifetime -- */
 
-static char    *g_appinfo_buf = NULL;
-static size_t   g_appinfo_size = 0;
-static wchar_t  g_steam_path[MAX_PATH] = L"";
-static bool     g_have_steam = false;
+/* appinfo.vdf runs to tens of MB (every app the client has ever seen), so it's
+ * parsed once into this compact appid-sorted table and the raw bytes freed. */
+typedef struct {
+    unsigned appid;
+    char     clienticon[48];   /* SHA-1 hex = 40 chars */
+    char     icon[48];
+} AppIcons;
+
+static AppIcons *g_icons = NULL;
+static size_t    g_icon_count = 0;
+static wchar_t   g_steam_path[MAX_PATH] = L"";
+static bool      g_have_steam = false;
 static INIT_ONCE g_init_once = INIT_ONCE_STATIC_INIT;
 
-/* Mirrors steam.c's read_file_to_bytes (kept local — steam.c doesn't expose
- * it, and duplicating ~20 lines is cheaper than widening that module's API
- * for one caller). */
-static char *read_file_to_bytes(const wchar_t *path, size_t *out_size)
+static int app_icons_cmp(const void *a, const void *b)
 {
-    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
+    unsigned x = ((const AppIcons *)a)->appid, y = ((const AppIcons *)b)->appid;
+    return (x > y) - (x < y);
+}
 
-    LARGE_INTEGER fs;
-    if (!GetFileSizeEx(h, &fs) || fs.QuadPart <= 0 || fs.QuadPart > 64 * 1024 * 1024) {
-        CloseHandle(h);
-        return NULL;
+static void build_icon_table(const char *buf, size_t size)
+{
+    KvCtx ctx = {0};
+    if (!parse_header(buf, size, &ctx)) return;
+
+    size_t cap = 0, pos = 16, start, end;
+    unsigned appid;
+    while (next_app(buf, size, &pos, &appid, &start, &end)) {
+        AppIcons rec = { .appid = appid };
+        ctx.clienticon_hash = rec.clienticon; ctx.ci_cap = sizeof(rec.clienticon);
+        ctx.icon_hash       = rec.icon;       ctx.ic_cap = sizeof(rec.icon);
+        /* A malformed entry may still have captured a hash before failing. */
+        parse_app_icons(buf, start, end, &ctx);
+        if (!rec.clienticon[0] && !rec.icon[0]) continue;
+
+        if (g_icon_count == cap) {
+            size_t ncap = cap ? cap * 2 : 1024;
+            AppIcons *grown = (AppIcons *)realloc(g_icons, ncap * sizeof(AppIcons));
+            if (!grown) break;
+            g_icons = grown;
+            cap = ncap;
+        }
+        g_icons[g_icon_count++] = rec;
     }
-
-    DWORD size = (DWORD)fs.QuadPart;
-    char *buf = (char *)malloc(size);
-    if (!buf) { CloseHandle(h); return NULL; }
-
-    DWORD got = 0;
-    if (!ReadFile(h, buf, size, &got, NULL) || got != size) {
-        free(buf);
-        CloseHandle(h);
-        return NULL;
-    }
-    CloseHandle(h);
-    *out_size = size;
-    return buf;
+    qsort(g_icons, g_icon_count, sizeof(AppIcons), app_icons_cmp);
 }
 
 static BOOL CALLBACK init_appinfo(PINIT_ONCE once, PVOID param, PVOID *ctx)
@@ -258,9 +292,19 @@ static BOOL CALLBACK init_appinfo(PINIT_ONCE once, PVOID param, PVOID *ctx)
         wchar_t appinfo_path[MAX_PATH];
         _snwprintf(appinfo_path, MAX_PATH, L"%s\\appcache\\appinfo.vdf", steam_path);
         appinfo_path[MAX_PATH - 1] = L'\0';
-        g_appinfo_buf = read_file_to_bytes(appinfo_path, &g_appinfo_size);
+        size_t size = 0;
+        char *buf = file_read_all(appinfo_path, &size);
+        if (buf) {
+            build_icon_table(buf, size);
+            free(buf);
+        }
     }
     return TRUE;
+}
+
+void steam_appinfo_prewarm(void)
+{
+    InitOnceExecuteOnce(&g_init_once, init_appinfo, NULL, NULL);
 }
 
 static HICON load_ico_file(const wchar_t *path)
@@ -282,15 +326,15 @@ HICON steam_appinfo_icon(unsigned appid)
 {
     if (appid == 0) return NULL;
 
-    InitOnceExecuteOnce(&g_init_once, init_appinfo, NULL, NULL);
+    steam_appinfo_prewarm();
     if (!g_have_steam) return NULL;
 
-    char clienticon[64] = "", icon_hash[64] = "";
-    if (g_appinfo_buf) {
-        steam_appinfo_find_icons(g_appinfo_buf, g_appinfo_size, appid,
-                                 clienticon, sizeof(clienticon),
-                                 icon_hash, sizeof(icon_hash));
-    }
+    AppIcons key = { .appid = appid };
+    const AppIcons *rec = g_icons
+        ? (const AppIcons *)bsearch(&key, g_icons, g_icon_count, sizeof(AppIcons), app_icons_cmp)
+        : NULL;
+    const char *clienticon = rec ? rec->clienticon : "";
+    const char *icon_hash  = rec ? rec->icon : "";
 
     if (clienticon[0]) {
         wchar_t whash[64];

@@ -3,8 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-char *file_read_all(const wchar_t *path)
+char *file_read_all(const wchar_t *path, size_t *out_len)
 {
+    if (out_len) *out_len = 0;
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return NULL;
@@ -17,6 +18,7 @@ char *file_read_all(const wchar_t *path)
         buf = (char *)malloc((size_t)want + 1);
         if (buf && ReadFile(h, buf, want, &got, NULL) && got == want) {
             buf[got] = '\0';
+            if (out_len) *out_len = got;
         } else {
             free(buf);
             buf = NULL;
