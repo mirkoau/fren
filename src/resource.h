@@ -18,5 +18,6 @@
 // Custom messages
 #define WM_TRAYICON       (WM_USER + 1)
 #define WM_REINDEX        (WM_USER + 2)
+#define WM_INDEX_SWAPPED  (WM_USER + 3)
 
 #endif // RESOURCE_H

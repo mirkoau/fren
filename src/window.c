@@ -343,6 +343,14 @@ static void update_results(LauncherWindow *win)
                                          win->blocklist,
                                          win->results);
 
+        for (int i = 0; i < win->result_count; i++) {
+            const IndexEntry *e = &idx->entries[win->results[i].index];
+            ResultTarget *t = &win->result_targets[i];
+            wcsncpy_s(t->path, MAX_PATH, e->path, _TRUNCATE);
+            wcsncpy_s(t->name, 260, e->name, _TRUNCATE);
+            t->type = e->type;
+        }
+
         /* Compute autocomplete preview from top result. Gate on base_score
          * reaching the word-boundary tier: below it (substring/subsequence/typo)
          * the top result is too loose, and its ghost text reads as a misleading
@@ -394,8 +402,10 @@ static void update_results(LauncherWindow *win)
             int keep = win->result_count;
             if (keep > MAX_RESULTS - 1)
                 keep = MAX_RESULTS - 1;
-            for (int i = keep; i > 0; i--)
+            for (int i = keep; i > 0; i--) {
                 win->results[i] = win->results[i - 1];
+                win->result_targets[i] = win->result_targets[i - 1];
+            }
             win->results[0].index      = CALC_SENTINEL;
             win->results[0].score      = 0;
             win->results[0].base_score = 0;
@@ -485,18 +495,12 @@ static void execute_selected(LauncherWindow *win)
         return;
     }
 
-    const Index *idx = indexer_lock_read(win->indexer);
-    if (entry_idx < 0 || entry_idx >= idx->count) {
-        indexer_unlock_read(win->indexer);
-        return;
-    }
-    const IndexEntry *entry = &idx->entries[entry_idx];
-
+    if (entry_idx < 0) return;
+    /* Local copy: ShellExecuteW can pump messages, and an index-swap refresh
+     * would rewrite result_targets mid-launch. */
     wchar_t path_copy[MAX_PATH];
-    wcsncpy(path_copy, entry->path, MAX_PATH);
-    path_copy[MAX_PATH - 1] = L'\0';
-    int type = entry->type;
-    indexer_unlock_read(win->indexer);
+    wcsncpy_s(path_copy, MAX_PATH, win->result_targets[win->selected].path, _TRUNCATE);
+    int type = win->result_targets[win->selected].type;
 
     if (type == INDEX_TYPE_APP) {
         ShellExecuteW(NULL, L"open", path_copy, NULL, NULL, SW_SHOWNORMAL);
@@ -526,20 +530,8 @@ static void block_selected(LauncherWindow *win)
     int entry_idx = win->results[win->selected].index;
     if (entry_idx < 0) return;   /* SETTINGS_SENTINEL / CALC_SENTINEL */
 
-    const Index *idx = indexer_lock_read(win->indexer);
-    if (entry_idx >= idx->count) {
-        indexer_unlock_read(win->indexer);
-        return;
-    }
-    wchar_t path_copy[MAX_PATH];
-    wchar_t name_copy[260];
-    wcsncpy(path_copy, idx->entries[entry_idx].path, MAX_PATH);
-    path_copy[MAX_PATH - 1] = L'\0';
-    wcsncpy(name_copy, idx->entries[entry_idx].name, 260);
-    name_copy[259] = L'\0';
-    indexer_unlock_read(win->indexer);
-
-    if (blocklist_add(win->blocklist, path_copy, name_copy)) {
+    const ResultTarget *t = &win->result_targets[win->selected];
+    if (blocklist_add(win->blocklist, t->path, t->name)) {
         blocklist_save(win->blocklist);
         update_results(win);   /* re-filters; resets selection; reflows dropdown */
     }
@@ -1504,6 +1496,38 @@ void window_update_chips(LauncherWindow *win)
  * Window procedure
  * --------------------------------------------------------------------- */
 
+/* The indexer swapped in a new index: every stored entry position (results,
+ * header icon) may now name a different entry. Re-run the search, keep the
+ * user's highlighted row by path, and snap the header icon without animating
+ * from a position that no longer means anything. */
+static void on_index_swapped(LauncherWindow *win)
+{
+    if (!IsWindowVisible(win->hwnd) || win->query_len == 0) return;
+
+    int  old_idx = (win->selected < win->result_count)
+                   ? win->results[win->selected].index : 0;
+    wchar_t old_path[MAX_PATH] = L"";
+    if (old_idx >= 0 && win->selected < win->result_count)
+        wcsncpy_s(old_path, MAX_PATH, win->result_targets[win->selected].path, _TRUNCATE);
+
+    update_results(win);
+
+    for (int i = 0; i < win->result_count; i++) {
+        int idx = win->results[i].index;
+        bool same = (old_idx < 0) ? (idx == old_idx)
+                                  : (idx >= 0 && _wcsicmp(win->result_targets[i].path, old_path) == 0);
+        if (same) { win->selected = i; break; }
+    }
+
+    if (win->icon_anim_timer) {
+        KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
+        win->icon_anim_timer = 0;
+    }
+    win->icon_anim_start_tick = 0;
+    win->icon_shown = win->icon_anim_target = win->preview_entry_idx;
+    InvalidateRect(win->hwnd, NULL, TRUE);
+}
+
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                                      WPARAM wParam, LPARAM lParam)
 {
@@ -1526,6 +1550,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         EndPaint(hwnd, &ps);
         return 0;
     }
+
+    case WM_INDEX_SWAPPED:
+        if (!win) break;
+        on_index_swapped(win);
+        return 0;
 
     case WM_ERASEBKGND:
         return 1; /* suppress default erase — we paint everything ourselves */
@@ -1813,6 +1842,7 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
         NULL, NULL, hInstance, win);
 
     if (!win->hwnd) return false;
+    indexer_set_notify(indexer, win->hwnd, WM_INDEX_SWAPPED);
 
     /* Default to Glass/Default so paint paths have valid descriptors before
      * main.c applies the persisted theme via window_set_theme(). */
@@ -1972,6 +2002,7 @@ void window_destroy(LauncherWindow *win)
     if (win->hFontChip)        { DeleteObject(win->hFontChip);        win->hFontChip        = NULL; }
 
     if (win->hwnd) {
+        indexer_set_notify(win->indexer, NULL, 0);
         DestroyWindow(win->hwnd);
         win->hwnd = NULL;
     }

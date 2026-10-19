@@ -211,7 +211,11 @@ static void build_index(Indexer *idx, const FrenConfig *cfg)
     AcquireSRWLockExclusive(&idx->lock);
     destroy_index_icons(&idx->index);
     idx->index = *new_index;
+    HWND notify_hwnd = idx->notify_hwnd;
+    UINT notify_msg  = idx->notify_msg;
     ReleaseSRWLockExclusive(&idx->lock);
+
+    if (notify_hwnd) PostMessageW(notify_hwnd, notify_msg, 0, 0);
 
     free(new_index);
 }
@@ -280,6 +284,14 @@ void indexer_update_config(Indexer *idx, const FrenConfig *cfg)
     idx->config = *cfg;
     ReleaseSRWLockExclusive(&idx->config_lock);
     SetEvent(idx->wake_event);
+}
+
+void indexer_set_notify(Indexer *idx, HWND hwnd, UINT msg)
+{
+    AcquireSRWLockExclusive(&idx->lock);
+    idx->notify_hwnd = hwnd;
+    idx->notify_msg  = msg;
+    ReleaseSRWLockExclusive(&idx->lock);
 }
 
 void indexer_stop(Indexer *idx)

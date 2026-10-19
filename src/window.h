@@ -21,6 +21,16 @@ typedef struct BlockList BlockList;
 
 typedef struct LauncherWindow LauncherWindow;
 
+/* What a result row launches/blocks, copied at search time. results[].index is
+ * a position in the live index, which a background swap can reassign to a
+ * different entry — acting on this snapshot keeps Enter/Shift+Del on exactly
+ * the entry the search found. */
+typedef struct {
+    wchar_t path[MAX_PATH];
+    wchar_t name[260];
+    int     type;
+} ResultTarget;
+
 /* One frequent-results chip = one owned WS_POPUP child window. The snapshot
  * (name/path/icon) is copied under the indexer read lock at show time; `icon`
  * is an owned CopyIcon, DestroyIcon'd on hide/rebuild. */
@@ -49,6 +59,7 @@ struct LauncherWindow {
     wchar_t    query[MAX_QUERY_LEN];
     int        query_len;
     SearchResult results[MAX_RESULTS];
+    ResultTarget result_targets[MAX_RESULTS];   /* parallel to results[] */
     int        result_count;
     int        selected;
 

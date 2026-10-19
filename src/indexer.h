@@ -22,12 +22,17 @@ typedef struct {
      * thread at the start of each build — guarded by config_lock. */
     SRWLOCK config_lock;
     FrenConfig config;
+    /* Posted notify_msg after each swap so the UI can drop entry positions
+     * that now refer to a different index. Guarded by `lock`. */
+    HWND notify_hwnd;
+    UINT notify_msg;
 } Indexer;
 
 void indexer_init(Indexer *idx);
 void indexer_start(Indexer *idx, const FrenConfig *cfg);
 void indexer_reindex(Indexer *idx);
 void indexer_update_config(Indexer *idx, const FrenConfig *cfg);
+void indexer_set_notify(Indexer *idx, HWND hwnd, UINT msg);
 void indexer_stop(Indexer *idx);
 const Index *indexer_lock_read(Indexer *idx);
 void indexer_unlock_read(Indexer *idx);
