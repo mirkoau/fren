@@ -6,6 +6,8 @@
 #include "config.h"
 
 #define MAX_INDEX_ENTRIES 16384
+_Static_assert(MAX_INDEX_ENTRIES <= SEARCH_MAX_CANDIDATES,
+               "search_query must be able to rank every index entry");
 
 typedef struct {
     IndexEntry entries[MAX_INDEX_ENTRIES];

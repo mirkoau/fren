@@ -1139,6 +1139,31 @@ static int test_provenance_speculative_demoted_below_trusted(void)
     return fails;
 }
 
+/* Many loose matches early in the index must not crowd out an exact match
+ * that a later scanner added (search used to stop collecting at 4096). */
+static int test_late_exact_match_not_dropped(void)
+{
+    int fails = 0;
+    printf("  test_late_exact_match_not_dropped...\n");
+
+    enum { N = 6000 };
+    IndexEntry *entries = (IndexEntry *)calloc(N, sizeof(IndexEntry));
+    for (int i = 0; i < N - 1; i++) {
+        swprintf(entries[i].name, 260, L"xsx%04d", i);   /* substring hit for "s" */
+        swprintf(entries[i].path, MAX_PATH, L"C:\\junk\\%d", i);
+    }
+    entries[N - 1] = make_entry(L"S", NULL, NULL);
+    wcscpy(entries[N - 1].path, L"C:\\s.exe");
+
+    SearchResult results[MAX_RESULTS];
+    int count = search_query(L"s", entries, N, NULL, NULL, NULL, NULL, results);
+    ASSERT(count > 0 && results[0].index == N - 1,
+           "exact match at the end of a large index should rank first");
+
+    free(entries);
+    return fails;
+}
+
 int test_search_run(void)
 {
     int fails = 0;
@@ -1188,6 +1213,7 @@ int test_search_run(void)
     fails += test_provenance_alias_corroboration_ungates();
     fails += test_provenance_pin_corroboration_resurrects();
     fails += test_provenance_speculative_demoted_below_trusted();
+    fails += test_late_exact_match_not_dropped();
 
     printf("[search] %d failures\n\n", fails);
     return fails;

@@ -9,6 +9,10 @@
 
 #define MAX_RESULTS 6
 
+/* Upper bound on entries search_query ranks; must cover MAX_INDEX_ENTRIES
+ * (static-asserted in indexer.h) so no match is dropped before sorting. */
+#define SEARCH_MAX_CANDIDATES 16384
+
 /* Word-boundary scoring tier. Shared because window.c gates the autocomplete
  * ghost on it: a top result must reach at least this tier (by base_score) for
  * its ghost text to be a trustworthy prefix completion. The rest of the tier
