@@ -1587,13 +1587,30 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         /* Track when typing started (first printable char or backspace) */
         if (win->typing_start_tick == 0)
             win->typing_start_tick = GetTickCount();
-        if (ch == L'\b') {
-            if (win->query_len > 0) {
-                win->query[--win->query_len] = L'\0';
-                update_results(win);
+        if (ch == L'\b' || ch == 0x7F) {   /* 0x7F = Ctrl+Backspace: delete a word */
+            int n = win->query_len;
+            if (n == 0) return 0;
+            if (ch == 0x7F) {
+                while (n > 0 && iswspace(win->query[n - 1])) n--;
+                while (n > 0 && !iswspace(win->query[n - 1])) n--;
+            } else {
+                n--;
+                /* Never strand half of a surrogate pair (emoji etc.). */
+                if (n > 0 && IS_LOW_SURROGATE(win->query[n]) &&
+                    IS_HIGH_SURROGATE(win->query[n - 1]))
+                    n--;
             }
+            win->query_len = n;
+            win->query[n] = L'\0';
+            update_results(win);
             return 0;
         }
+        /* Keep surrogate pairs whole: a high surrogate needs room for its
+         * partner, and a low surrogate is only valid right after one. */
+        if (IS_HIGH_SURROGATE(ch) && win->query_len >= MAX_QUERY_LEN - 2) return 0;
+        if (IS_LOW_SURROGATE(ch) &&
+            (win->query_len == 0 || !IS_HIGH_SURROGATE(win->query[win->query_len - 1])))
+            return 0;
         if (ch >= 32 && win->query_len < MAX_QUERY_LEN - 1) {
             win->query[win->query_len++] = ch;
             win->query[win->query_len]   = L'\0';
@@ -1910,7 +1927,7 @@ void window_show(LauncherWindow *win)
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     apply_window_shape(win);
 
-    /* center horizontally, 26 % from top of primary monitor */
+    /* center horizontally, 36 % from top of primary monitor */
     int screen_w = GetSystemMetrics(SM_CXSCREEN);
     int screen_h = GetSystemMetrics(SM_CYSCREEN);
     int x        = (screen_w - WINDOW_WIDTH) / 2;
