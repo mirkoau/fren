@@ -1,5 +1,6 @@
 #include "file_util.h"
 
+#include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -56,4 +57,18 @@ bool file_write_atomic(const wchar_t *path, const char *data, size_t len)
         return false;
     }
     return true;
+}
+
+bool file_data_path(const wchar_t *name, wchar_t *out, size_t cch)
+{
+    /* SHGetFolderPathW writes up to MAX_PATH chars regardless of cch. */
+    if (cch < MAX_PATH) return false;
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, out)))
+        return false;
+    if (wcsncat_s(out, cch, L"\\fren", _TRUNCATE) != 0) return false;
+    CreateDirectoryW(out, NULL);   /* fails harmlessly if it exists */
+    /* A truncated name would save to the wrong file, so fail instead
+     * (wcsncat_s returns STRUNCATE rather than 0 when it cuts). */
+    return wcsncat_s(out, cch, L"\\", _TRUNCATE) == 0 &&
+           wcsncat_s(out, cch, name, _TRUNCATE) == 0;
 }

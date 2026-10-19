@@ -1,12 +1,13 @@
 #include "usage.h"
-#include "cJSON.h"
 #include "file_util.h"
+#include "json_io.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <time.h>
-#include <shlobj.h>
+
+#define USAGE_FILE L"usage.json"
 
 /* Frecency philosophy: launches earn rank. An entry is "cold" if it has never
  * been launched, or its most-recent launch is outside the warm window. Cold
@@ -46,34 +47,6 @@ static int usage_insert_pos(const UsageData *ud, const wchar_t *path)
             hi = mid;
     }
     return lo;
-}
-
-static bool usage_get_json_path(wchar_t *out, size_t cch)
-{
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, out)))
-        return false;
-    wcsncat_s(out, cch, L"\\fren\\usage.json", _TRUNCATE);
-    return true;
-}
-
-static char *wchar_to_utf8(const wchar_t *w)
-{
-    int len = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-    if (len <= 0) return NULL;
-    char *buf = (char *)malloc(len);
-    if (!buf) return NULL;
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, len, NULL, NULL);
-    return buf;
-}
-
-static wchar_t *utf8_to_wchar(const char *s)
-{
-    int len = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-    if (len <= 0) return NULL;
-    wchar_t *buf = (wchar_t *)malloc(len * sizeof(wchar_t));
-    if (!buf) return NULL;
-    MultiByteToWideChar(CP_UTF8, 0, s, -1, buf, len);
-    return buf;
 }
 
 static int entry_cmp(const void *a, const void *b)
@@ -147,11 +120,7 @@ void usage_init(UsageData *ud)
 
 void usage_load_from(UsageData *ud, const wchar_t *json_path)
 {
-    char *buf = file_read_all(json_path, NULL);
-    if (!buf) return;
-
-    cJSON *root = cJSON_Parse(buf);
-    free(buf);
+    cJSON *root = json_read_file(json_path);
     if (!root) return;
 
     cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, "entries");
@@ -164,16 +133,9 @@ void usage_load_from(UsageData *ud, const wchar_t *json_path)
     cJSON_ArrayForEach(item, arr) {
         if (ud->count >= MAX_USAGE_ENTRIES) break;
 
-        cJSON *jp = cJSON_GetObjectItemCaseSensitive(item, "path");
-        if (!cJSON_IsString(jp)) continue;
-
-        wchar_t *wp = utf8_to_wchar(jp->valuestring);
-        if (!wp) continue;
-
         UsageEntry *e = &ud->entries[ud->count];
         memset(e, 0, sizeof(*e));
-        wcsncpy_s(e->path, MAX_PATH, wp, _TRUNCATE);
-        free(wp);
+        if (!json_get_wstring(item, "path", e->path, MAX_PATH)) continue;
 
         cJSON *jts = cJSON_GetObjectItemCaseSensitive(item, "timestamps");
         if (cJSON_IsArray(jts)) {
@@ -218,7 +180,7 @@ void usage_load_from(UsageData *ud, const wchar_t *json_path)
 void usage_load(UsageData *ud)
 {
     wchar_t json_path[MAX_PATH];
-    if (!usage_get_json_path(json_path, MAX_PATH))
+    if (!file_data_path(USAGE_FILE, json_path, MAX_PATH))
         return;
     usage_load_from(ud, json_path);
 }
@@ -226,15 +188,8 @@ void usage_load(UsageData *ud)
 void usage_save(const UsageData *ud)
 {
     wchar_t json_path[MAX_PATH];
-    if (!usage_get_json_path(json_path, MAX_PATH))
+    if (!file_data_path(USAGE_FILE, json_path, MAX_PATH))
         return;
-
-    /* ensure directory exists */
-    wchar_t dir[MAX_PATH];
-    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, dir))) {
-        wcsncat_s(dir, MAX_PATH, L"\\fren", _TRUNCATE);
-        CreateDirectoryW(dir, NULL);   /* ignore error if exists */
-    }
 
     AcquireSRWLockShared((PSRWLOCK)&ud->lock);
 
@@ -247,11 +202,7 @@ void usage_save(const UsageData *ud)
 
         cJSON *obj = cJSON_CreateObject();
 
-        char *u8 = wchar_to_utf8(e->path);
-        if (u8) {
-            cJSON_AddStringToObject(obj, "path", u8);
-            free(u8);
-        }
+        json_add_wstring(obj, "path", e->path);
 
         cJSON *tsa = cJSON_AddArrayToObject(obj, "timestamps");
         for (int k = 0; k < e->count; k++) {
@@ -263,12 +214,7 @@ void usage_save(const UsageData *ud)
 
     ReleaseSRWLockShared((PSRWLOCK)&ud->lock);
 
-    char *json_str = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    if (!json_str) return;
-
-    file_write_atomic(json_path, json_str, strlen(json_str));
-    free(json_str);
+    json_write_file(root, json_path, false);
 }
 
 void usage_record_launch_at(UsageData *ud, const wchar_t *path, ULONGLONG now_unix)

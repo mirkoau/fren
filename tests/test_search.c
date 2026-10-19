@@ -2,7 +2,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
-#include <shlobj.h>
+#include "file_util.h"
 #include "search.h"
 #include "usage.h"
 #include "query_memory.h"
@@ -563,13 +563,9 @@ static int test_path_depth_clamps_to_zero(void)
 static void backup_qm_file(wchar_t *out_backup, size_t cch)
 {
     out_backup[0] = L'\0';
-    wchar_t appdata[MAX_PATH];
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, appdata))) return;
     wchar_t real[MAX_PATH], backup[MAX_PATH];
-    wcscpy_s(real, MAX_PATH, appdata);
-    wcsncat_s(real, MAX_PATH, L"\\fren\\query_memory.json", _TRUNCATE);
-    wcscpy_s(backup, MAX_PATH, appdata);
-    wcsncat_s(backup, MAX_PATH, L"\\fren\\query_memory.json.searchbak", _TRUNCATE);
+    if (!file_data_path(L"query_memory.json", real, MAX_PATH) ||
+        !file_data_path(L"query_memory.json.searchbak", backup, MAX_PATH)) return;
     if (MoveFileExW(real, backup, MOVEFILE_REPLACE_EXISTING)) {
         wcscpy_s(out_backup, cch, backup);
     }
@@ -578,11 +574,8 @@ static void backup_qm_file(wchar_t *out_backup, size_t cch)
 static void restore_qm_file(const wchar_t *backup)
 {
     if (!backup || !backup[0]) return;
-    wchar_t appdata[MAX_PATH];
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, appdata))) return;
     wchar_t real[MAX_PATH];
-    wcscpy_s(real, MAX_PATH, appdata);
-    wcsncat_s(real, MAX_PATH, L"\\fren\\query_memory.json", _TRUNCATE);
+    if (!file_data_path(L"query_memory.json", real, MAX_PATH)) return;
     DeleteFileW(real);
     MoveFileW(backup, real);
 }

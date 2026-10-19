@@ -25,7 +25,7 @@ static ULONG_PTR g_gdip_token = 0;
 #include "aliases.h"
 #include "blocklist.h"
 #include "sound.h"
-#include <shlobj.h>
+#include "file_util.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -204,12 +204,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
             }
         }
         wchar_t apath[MAX_PATH];
-        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, apath))) {
-            wcsncat_s(apath, MAX_PATH, L"\\fren\\aliases.json", _TRUNCATE);
-            aliases_load_from(&g_aliases, defaults_text, apath);
-        } else {
-            aliases_load_from(&g_aliases, defaults_text, NULL);
-        }
+        bool have_path = file_data_path(ALIASES_FILE, apath, MAX_PATH);
+        aliases_load_from(&g_aliases, defaults_text, have_path ? apath : NULL);
         free(defaults_owned);
     }
 

@@ -148,6 +148,24 @@ static int test_user_overrides_default_on_collision(void)
     return fails;
 }
 
+static int test_overlong_default_rejected_not_truncated(void)
+{
+    int fails = 0;
+    printf("  test_overlong_default_rejected_not_truncated...\n");
+
+    /* 40-char key exceeds ALIAS_KEY_MAX (32): a truncated copy would be a
+     * different, unintended key, so the whole alias must be dropped. */
+    AliasData ad;
+    aliases_init(&ad);
+    parse_defaults_json(&ad,
+        "[ { \"key\": \"abcdefghijabcdefghijabcdefghijabcdefghij\", \"target\": \"X\" },"
+        "  { \"key\": \"ok\", \"target\": \"Y\" } ]");
+    ASSERT(ad.count == 1, "only the in-range alias is kept");
+    ASSERT(alias_lookup(&ad, L"abcdefghijabcdefghijabcdefghija") == NULL,
+           "no truncated key was created");
+    return fails;
+}
+
 static int test_malformed_user_json_is_ignored(void)
 {
     int fails = 0;
@@ -289,6 +307,7 @@ int test_aliases_run(void)
     fails += test_commit_default_same_key_overrides();
     fails += test_commit_default_key_change_tombstones_old();
     fails += test_commit_user_key_change_removes_old();
+    fails += test_overlong_default_rejected_not_truncated();
 
     printf("[aliases] %d failures\n\n", fails);
     return fails;

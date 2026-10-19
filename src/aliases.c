@@ -1,13 +1,13 @@
 #include "aliases.h"
 #include "search.h"
-#include "cJSON.h"
 #include "file_util.h"
+#include "json_io.h"
+#include "strconv.h"
 #include <wchar.h>
 #include <wctype.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <shlobj.h>
 
 void aliases_init(AliasData *ad)
 {
@@ -38,15 +38,6 @@ static bool contains_ci(const wchar_t *haystack, const wchar_t *needle_lower)
     return wcsstr(hbuf, needle_lower) != NULL;
 }
 
-static void utf8_to_wide_buf(const char *s, wchar_t *dst, int dst_max)
-{
-    if (dst_max <= 0) return;
-    if (s == NULL) { dst[0] = L'\0'; return; }
-    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, dst, dst_max);
-    if (n <= 0) dst[0] = L'\0';
-    dst[dst_max - 1] = L'\0';
-}
-
 static void normalise_key_lower(wchar_t *key)
 {
     for (int i = 0; key[i]; i++) key[i] = (wchar_t)towlower(key[i]);
@@ -75,8 +66,8 @@ void parse_defaults_json(AliasData *ad, const char *json_text)
 
         Alias *a = &ad->entries[ad->count];
         memset(a, 0, sizeof(*a));
-        utf8_to_wide_buf(k->valuestring, a->key, ALIAS_KEY_MAX);
-        utf8_to_wide_buf(t->valuestring, a->target, ALIAS_TARGET_MAX);
+        wide_from_utf8_exact(k->valuestring, a->key, ALIAS_KEY_MAX);
+        wide_from_utf8_exact(t->valuestring, a->target, ALIAS_TARGET_MAX);
         normalise_key_lower(a->key);
         if (a->key[0] == L'\0' || a->target[0] == L'\0') continue;
         if (ad_has_key(ad, a->key)) continue;
@@ -87,34 +78,12 @@ void parse_defaults_json(AliasData *ad, const char *json_text)
     cJSON_Delete(root);
 }
 
-static bool aliases_user_path(wchar_t *out, size_t cch)
-{
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, out)))
-        return false;
-    wcsncat_s(out, cch, L"\\fren\\aliases.json", _TRUNCATE);
-    return true;
-}
-
-static char *wide_to_utf8_alloc(const wchar_t *w)
-{
-    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-    if (n <= 0) return NULL;
-    char *buf = (char *)malloc(n);
-    if (!buf) return NULL;
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, n, NULL, NULL);
-    return buf;
-}
-
 void aliases_load_from(AliasData *ad, const char *defaults_json, const wchar_t *user_json_path)
 {
     parse_defaults_json(ad, defaults_json);
 
     if (user_json_path == NULL) return;
-    char *buf = file_read_all(user_json_path, NULL);
-    if (!buf) return;
-
-    cJSON *root = cJSON_Parse(buf);
-    free(buf);
+    cJSON *root = json_read_file(user_json_path);
     if (!root) return;  /* malformed -> defaults only, per spec */
 
     /* Tombstones first, so adding user entries afterward doesn't accidentally
@@ -126,7 +95,7 @@ void aliases_load_from(AliasData *ad, const char *defaults_json, const wchar_t *
             cJSON *s = cJSON_GetArrayItem(tomb, i);
             if (!cJSON_IsString(s)) continue;
             wchar_t key_w[ALIAS_KEY_MAX];
-            utf8_to_wide_buf(s->valuestring, key_w, ALIAS_KEY_MAX);
+            wide_from_utf8_exact(s->valuestring, key_w, ALIAS_KEY_MAX);
             normalise_key_lower(key_w);
             for (int j = 0; j < ad->count; j++) {
                 if (!ad->entries[j].user_added &&
@@ -148,8 +117,8 @@ void aliases_load_from(AliasData *ad, const char *defaults_json, const wchar_t *
             cJSON *t = cJSON_GetObjectItem(o, "target");
             if (!cJSON_IsString(k) || !cJSON_IsString(t)) continue;
             wchar_t key_w[ALIAS_KEY_MAX], target_w[ALIAS_TARGET_MAX];
-            utf8_to_wide_buf(k->valuestring, key_w, ALIAS_KEY_MAX);
-            utf8_to_wide_buf(t->valuestring, target_w, ALIAS_TARGET_MAX);
+            wide_from_utf8_exact(k->valuestring, key_w, ALIAS_KEY_MAX);
+            wide_from_utf8_exact(t->valuestring, target_w, ALIAS_TARGET_MAX);
             aliases_add_user(ad, key_w, target_w);
         }
     }
@@ -161,7 +130,8 @@ bool aliases_save_to(const AliasData *ad, const wchar_t *path)
 {
     if (ad == NULL || path == NULL) return false;
 
-    /* Ensure parent dir exists. */
+    /* Ensure parent dir exists: unlike aliases_save, callers (tests) may
+     * pass an arbitrary path that file_data_path never touched. */
     wchar_t dir[MAX_PATH];
     wcsncpy(dir, path, MAX_PATH);
     dir[MAX_PATH - 1] = L'\0';
@@ -176,8 +146,8 @@ bool aliases_save_to(const AliasData *ad, const wchar_t *path)
         const Alias *a = &ad->entries[i];
         if (a->user_added) {
             cJSON *o = cJSON_CreateObject();
-            char *k = wide_to_utf8_alloc(a->key);
-            char *t = wide_to_utf8_alloc(a->target);
+            char *k = utf8_from_wide(a->key);
+            char *t = utf8_from_wide(a->target);
             if (k && t) {
                 cJSON_AddStringToObject(o, "key", k);
                 cJSON_AddStringToObject(o, "target", t);
@@ -187,25 +157,19 @@ bool aliases_save_to(const AliasData *ad, const wchar_t *path)
             }
             free(k); free(t);
         } else if (a->tombstoned) {
-            char *k = wide_to_utf8_alloc(a->key);
+            char *k = utf8_from_wide(a->key);
             if (k) cJSON_AddItemToArray(tomb_arr, cJSON_CreateString(k));
             free(k);
         }
     }
 
-    char *json_str = cJSON_Print(root);
-    cJSON_Delete(root);
-    if (!json_str) return false;
-
-    bool ok = file_write_atomic(path, json_str, strlen(json_str));
-    free(json_str);
-    return ok;
+    return json_write_file(root, path, true);
 }
 
 bool aliases_save(const AliasData *ad)
 {
     wchar_t path[MAX_PATH];
-    if (!aliases_user_path(path, MAX_PATH)) return false;
+    if (!file_data_path(ALIASES_FILE, path, MAX_PATH)) return false;
     return aliases_save_to(ad, path);
 }
 

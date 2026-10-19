@@ -21,6 +21,8 @@ add_executable(fren WIN32
     src/icon_util.c
     src/dir_scan.c
     src/file_util.c
+    src/json_io.c
+    src/strconv.c
     src/dedup.c
     src/installed_apps.c
     src/uwp_apps.c
@@ -68,6 +70,7 @@ add_executable(fren_tests
     tests/test_frequent.c
     tests/test_index_cache.c
     tests/test_steam_appinfo.c
+    tests/test_strconv.c
     src/search.c
     src/config.c
     src/index_cache.c
@@ -81,6 +84,8 @@ add_executable(fren_tests
     src/steam_appinfo.c
     src/dir_scan.c
     src/file_util.c
+    src/json_io.c
+    src/strconv.c
     src/pe_metadata.c
     src/program_files.c
     src/query_memory.c

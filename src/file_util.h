@@ -15,4 +15,8 @@ bool file_write_atomic(const wchar_t *path, const char *data, size_t len);
  * Returns NULL if the file is missing, empty, unreadable, or over 256 MB. */
 char *file_read_all(const wchar_t *path, size_t *out_len);
 
+/* Build %APPDATA%\fren\<name> into `out`, creating the fren directory if
+ * it doesn't exist yet so callers can save straight to the result. */
+bool file_data_path(const wchar_t *name, wchar_t *out, size_t cch);
+
 #endif

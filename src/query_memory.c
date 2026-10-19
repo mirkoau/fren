@@ -1,45 +1,18 @@
 #include "query_memory.h"
-#include "cJSON.h"
 #include "file_util.h"
+#include "json_io.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 #include <time.h>
-#include <shlobj.h>
+
+#define QM_FILE L"query_memory.json"
 
 /* Reuse boost math from usage.c without duplicating. */
 double usage_compute_boost(const ULONGLONG *timestamps, int count, ULONGLONG now_unix);
 
 /* ---- helpers ----------------------------------------------------------- */
-
-static bool qm_get_json_path(wchar_t *out, size_t cch)
-{
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, out)))
-        return false;
-    wcsncat_s(out, cch, L"\\fren\\query_memory.json", _TRUNCATE);
-    return true;
-}
-
-static char *wchar_to_utf8(const wchar_t *w)
-{
-    int len = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-    if (len <= 0) return NULL;
-    char *buf = (char *)malloc(len);
-    if (!buf) return NULL;
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, len, NULL, NULL);
-    return buf;
-}
-
-static wchar_t *utf8_to_wchar(const char *s)
-{
-    int len = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-    if (len <= 0) return NULL;
-    wchar_t *buf = (wchar_t *)malloc(len * sizeof(wchar_t));
-    if (!buf) return NULL;
-    MultiByteToWideChar(CP_UTF8, 0, s, -1, buf, len);
-    return buf;
-}
 
 /* Find index of the (query, path) pair, or -1 if absent. Linear scan is fine
  * at MAX_QUERY_MEMORY_ENTRIES = 4096 since record is rare (only on Enter). */
@@ -84,11 +57,7 @@ void query_memory_init(QueryMemory *qm)
 
 void query_memory_load_from(QueryMemory *qm, const wchar_t *json_path)
 {
-    char *buf = file_read_all(json_path, NULL);
-    if (!buf) return;
-
-    cJSON *root = cJSON_Parse(buf);
-    free(buf);
+    cJSON *root = json_read_file(json_path);
     if (!root) return;
 
     cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, "entries");
@@ -101,20 +70,11 @@ void query_memory_load_from(QueryMemory *qm, const wchar_t *json_path)
     cJSON_ArrayForEach(item, arr) {
         if (qm->count >= MAX_QUERY_MEMORY_ENTRIES) break;
 
-        cJSON *jq = cJSON_GetObjectItemCaseSensitive(item, "query");
-        cJSON *jp = cJSON_GetObjectItemCaseSensitive(item, "path");
-        if (!cJSON_IsString(jq) || !cJSON_IsString(jp)) continue;
-
-        wchar_t *wq = utf8_to_wchar(jq->valuestring);
-        wchar_t *wp = utf8_to_wchar(jp->valuestring);
-        if (!wq || !wp) { free(wq); free(wp); continue; }
-
         QueryMemoryEntry *e = &qm->entries[qm->count];
         memset(e, 0, sizeof(*e));
-        wcsncpy_s(e->query, MAX_PIN_QUERY_LEN, wq, _TRUNCATE);
-        wcsncpy_s(e->path, MAX_PATH, wp, _TRUNCATE);
-        free(wq);
-        free(wp);
+        if (!json_get_wstring(item, "query", e->query, MAX_PIN_QUERY_LEN) ||
+            !json_get_wstring(item, "path", e->path, MAX_PATH))
+            continue;
 
         cJSON *jts = cJSON_GetObjectItemCaseSensitive(item, "timestamps");
         if (cJSON_IsArray(jts)) {
@@ -138,20 +98,14 @@ void query_memory_load_from(QueryMemory *qm, const wchar_t *json_path)
 void query_memory_load(QueryMemory *qm)
 {
     wchar_t json_path[MAX_PATH];
-    if (!qm_get_json_path(json_path, MAX_PATH)) return;
+    if (!file_data_path(QM_FILE, json_path, MAX_PATH)) return;
     query_memory_load_from(qm, json_path);
 }
 
 void query_memory_save(const QueryMemory *qm)
 {
     wchar_t json_path[MAX_PATH];
-    if (!qm_get_json_path(json_path, MAX_PATH)) return;
-
-    wchar_t dir[MAX_PATH];
-    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, dir))) {
-        wcsncat_s(dir, MAX_PATH, L"\\fren", _TRUNCATE);
-        CreateDirectoryW(dir, NULL);
-    }
+    if (!file_data_path(QM_FILE, json_path, MAX_PATH)) return;
 
     AcquireSRWLockShared((PSRWLOCK)&qm->lock);
 
@@ -164,10 +118,8 @@ void query_memory_save(const QueryMemory *qm)
 
         cJSON *obj = cJSON_CreateObject();
 
-        char *uq = wchar_to_utf8(e->query);
-        char *up = wchar_to_utf8(e->path);
-        if (uq) { cJSON_AddStringToObject(obj, "query", uq); free(uq); }
-        if (up) { cJSON_AddStringToObject(obj, "path",  up); free(up); }
+        json_add_wstring(obj, "query", e->query);
+        json_add_wstring(obj, "path",  e->path);
 
         cJSON *tsa = cJSON_AddArrayToObject(obj, "timestamps");
         for (int k = 0; k < e->count; k++) {
@@ -179,12 +131,7 @@ void query_memory_save(const QueryMemory *qm)
 
     ReleaseSRWLockShared((PSRWLOCK)&qm->lock);
 
-    char *json_str = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    if (!json_str) return;
-
-    file_write_atomic(json_path, json_str, strlen(json_str));
-    free(json_str);
+    json_write_file(root, json_path, false);
 }
 
 void query_memory_record_at(QueryMemory *qm, const wchar_t *query,

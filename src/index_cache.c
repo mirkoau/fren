@@ -1,49 +1,12 @@
 #include "index_cache.h"
-#include "cJSON.h"
 #include "file_util.h"
-#include <shlobj.h>
+#include "json_io.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define INDEX_CACHE_VERSION 1
-
-/* ------------------------------------------------------------------ */
-/*  helpers (mirror pe_cache.c / usage.c)                             */
-/* ------------------------------------------------------------------ */
-
-static char *wchar_to_utf8(const wchar_t *w)
-{
-    int len = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-    if (len <= 0) return NULL;
-    char *buf = (char *)malloc(len);
-    if (!buf) return NULL;
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, len, NULL, NULL);
-    return buf;
-}
-
-static void utf8_to_wchar_buf(const char *s, wchar_t *out, int out_cch)
-{
-    out[0] = L'\0';
-    if (!s) return;
-    MultiByteToWideChar(CP_UTF8, 0, s, -1, out, out_cch);
-    out[out_cch - 1] = L'\0';
-}
-
-static void add_string(cJSON *obj, const char *key, const wchar_t *w)
-{
-    char *u = wchar_to_utf8(w);
-    if (u) { cJSON_AddStringToObject(obj, key, u); free(u); }
-    else   { cJSON_AddStringToObject(obj, key, ""); }
-}
-
-static bool default_cache_path(wchar_t *out, size_t cch)
-{
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, out)))
-        return false;
-    wcsncat_s(out, cch, L"\\fren\\index.json", _TRUNCATE);
-    return true;
-}
+#define INDEX_CACHE_FILE    L"index.json"
 
 /* ------------------------------------------------------------------ */
 /*  save                                                              */
@@ -63,35 +26,22 @@ void index_cache_save_to(const Index *idx, const wchar_t *json_path)
         const IndexEntry *e = &idx->entries[i];
         cJSON *obj = cJSON_CreateObject();
         if (!obj) continue;
-        add_string(obj, "name", e->name);
-        add_string(obj, "path", e->path);
-        add_string(obj, "company", e->company);
-        add_string(obj, "description", e->description);
+        json_add_wstring(obj, "name", e->name);
+        json_add_wstring(obj, "path", e->path);
+        json_add_wstring(obj, "company", e->company);
+        json_add_wstring(obj, "description", e->description);
         cJSON_AddNumberToObject(obj, "type", e->type);
         cJSON_AddNumberToObject(obj, "source", (int)e->source);
         cJSON_AddItemToArray(arr, obj);
     }
 
-    char *json_str = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    if (!json_str) return;
-
-    file_write_atomic(json_path, json_str, strlen(json_str));
-    free(json_str);
+    json_write_file(root, json_path, false);
 }
 
 void index_cache_save(const Index *idx)
 {
     wchar_t path[MAX_PATH];
-    if (!default_cache_path(path, MAX_PATH)) return;
-
-    /* Ensure %APPDATA%\fren exists (mirrors usage_save / pe_cache_save). */
-    wchar_t dir[MAX_PATH];
-    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, dir))) {
-        wcsncat_s(dir, MAX_PATH, L"\\fren", _TRUNCATE);
-        CreateDirectoryW(dir, NULL);
-    }
-
+    if (!file_data_path(INDEX_CACHE_FILE, path, MAX_PATH)) return;
     index_cache_save_to(idx, path);
 }
 
@@ -104,11 +54,7 @@ bool index_cache_load_from(Index *idx, const wchar_t *json_path)
     if (!idx) return false;
     idx->count = 0;   /* reset up front so all fail-soft paths land at 0 */
 
-    char *buf = file_read_all(json_path, NULL);
-    if (!buf) return false;
-
-    cJSON *root = cJSON_Parse(buf);
-    free(buf);
+    cJSON *root = json_read_file(json_path);
     if (!root) return false;
 
     cJSON *jver = cJSON_GetObjectItemCaseSensitive(root, "version");
@@ -124,24 +70,19 @@ bool index_cache_load_from(Index *idx, const wchar_t *json_path)
     cJSON_ArrayForEach(item, arr) {
         if (idx->count >= MAX_INDEX_ENTRIES) break;
 
-        cJSON *jp = cJSON_GetObjectItemCaseSensitive(item, "path");
-        if (!cJSON_IsString(jp)) continue;
-
         IndexEntry *e = &idx->entries[idx->count];
         memset(e, 0, sizeof(*e));   /* icon = NULL, plus a clean slate */
 
-        utf8_to_wchar_buf(jp->valuestring, e->path, MAX_PATH);
-        if (!e->path[0]) continue;  /* path is the launch unit; skip if empty */
+        /* path is the launch unit; skip the entry if it's missing or empty */
+        if (!json_get_wstring(item, "path", e->path, MAX_PATH) || !e->path[0])
+            continue;
 
-        cJSON *jn = cJSON_GetObjectItemCaseSensitive(item, "name");
-        cJSON *jc = cJSON_GetObjectItemCaseSensitive(item, "company");
-        cJSON *jd = cJSON_GetObjectItemCaseSensitive(item, "description");
+        json_get_wstring(item, "name", e->name, 260);
+        json_get_wstring(item, "company", e->company, 128);
+        json_get_wstring(item, "description", e->description, 256);
+
         cJSON *jt = cJSON_GetObjectItemCaseSensitive(item, "type");
         cJSON *js = cJSON_GetObjectItemCaseSensitive(item, "source");
-
-        if (cJSON_IsString(jn)) utf8_to_wchar_buf(jn->valuestring, e->name, 260);
-        if (cJSON_IsString(jc)) utf8_to_wchar_buf(jc->valuestring, e->company, 128);
-        if (cJSON_IsString(jd)) utf8_to_wchar_buf(jd->valuestring, e->description, 256);
         if (cJSON_IsNumber(jt)) e->type = jt->valueint;
         if (cJSON_IsNumber(js)) e->source = (EntrySource)js->valueint;
 
@@ -155,6 +96,6 @@ bool index_cache_load_from(Index *idx, const wchar_t *json_path)
 bool index_cache_load(Index *idx)
 {
     wchar_t path[MAX_PATH];
-    if (!default_cache_path(path, MAX_PATH)) return false;
+    if (!file_data_path(INDEX_CACHE_FILE, path, MAX_PATH)) return false;
     return index_cache_load_from(idx, path);
 }

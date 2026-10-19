@@ -1,8 +1,11 @@
 #include "config.h"
-#include "cJSON.h"
 #include "file_util.h"
-#include <shlobj.h>
+#include "json_io.h"
+#include "strconv.h"
 #include <stdio.h>
+#include <stdlib.h>
+
+#define CONFIG_FILE L"config.json"
 #include <string.h>
 
 static const struct {
@@ -37,11 +40,7 @@ void config_defaults(FrenConfig *cfg)
 
 bool config_get_path(wchar_t *buf, int buf_len)
 {
-    wchar_t appdata[MAX_PATH];
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, appdata)))
-        return false;
-    _snwprintf(buf, buf_len, L"%s\\fren\\config.json", appdata);
-    return true;
+    return file_data_path(CONFIG_FILE, buf, (size_t)buf_len);
 }
 
 DWORD config_frequency_to_ms(IndexFrequency freq)
@@ -75,14 +74,6 @@ bool config_save(const FrenConfig *cfg)
     wchar_t path[MAX_PATH];
     if (!config_get_path(path, MAX_PATH)) return false;
 
-    wchar_t dir[MAX_PATH];
-    wcscpy(dir, path);
-    wchar_t *last_slash = wcsrchr(dir, L'\\');
-    if (last_slash) {
-        *last_slash = L'\0';
-        CreateDirectoryW(dir, NULL);
-    }
-
     cJSON *root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "open_on_startup", cfg->open_on_startup);
     cJSON_AddBoolToObject(root, "show_tray_icon", cfg->show_tray_icon);
@@ -101,19 +92,11 @@ bool config_save(const FrenConfig *cfg)
 
     cJSON *dirs = cJSON_AddArrayToObject(root, "indexed_directories");
     for (int i = 0; i < cfg->indexed_dir_count; i++) {
-        char utf8[MAX_PATH * 3];
-        WideCharToMultiByte(CP_UTF8, 0, cfg->indexed_directories[i], -1,
-                            utf8, sizeof(utf8), NULL, NULL);
-        cJSON_AddItemToArray(dirs, cJSON_CreateString(utf8));
+        char *u = utf8_from_wide(cfg->indexed_directories[i]);
+        if (u) { cJSON_AddItemToArray(dirs, cJSON_CreateString(u)); free(u); }
     }
 
-    char *json_str = cJSON_Print(root);
-    cJSON_Delete(root);
-    if (!json_str) return false;
-
-    bool ok = file_write_atomic(path, json_str, strlen(json_str));
-    free(json_str);
-    return ok;
+    return json_write_file(root, path, true);
 }
 
 bool config_load(FrenConfig *cfg)
@@ -123,11 +106,7 @@ bool config_load(FrenConfig *cfg)
     wchar_t path[MAX_PATH];
     if (!config_get_path(path, MAX_PATH)) return false;
 
-    char *buf = file_read_all(path, NULL);
-    if (!buf) return false;
-
-    cJSON *root = cJSON_Parse(buf);
-    free(buf);
+    cJSON *root = json_read_file(path);
     if (!root) return false;
 
     cJSON *item;
@@ -178,10 +157,8 @@ bool config_load(FrenConfig *cfg)
             if (count >= MAX_INDEXED_DIRS) break;
             if (!cJSON_IsString(d) || !d->valuestring[0]) continue;
             wchar_t *slot = cfg->indexed_directories[count];
-            if (MultiByteToWideChar(CP_UTF8, 0, d->valuestring, -1, slot, MAX_PATH) > 1)
+            if (wide_from_utf8_exact(d->valuestring, slot, MAX_PATH) && slot[0])
                 count++;
-            else
-                slot[0] = L'\0';
         }
         cfg->indexed_dir_count = count;
     }

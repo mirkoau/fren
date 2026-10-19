@@ -8,6 +8,8 @@
 #define ALIAS_KEY_MAX      32
 #define ALIAS_TARGET_MAX  260
 
+#define ALIASES_FILE      L"aliases.json"   /* in the fren data dir */
+
 /* Forward decl to avoid pulling search.h into aliases.h */
 struct IndexEntry;
 
