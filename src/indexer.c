@@ -145,6 +145,13 @@ static void file_scan_cb(const wchar_t *full_path, void *user)
     }
 }
 
+static void destroy_index_icons(Index *ix)
+{
+    for (int i = 0; i < ix->count; i++) {
+        if (ix->entries[i].icon) DestroyIcon(ix->entries[i].icon);
+    }
+}
+
 static void build_index(Indexer *idx, const FrenConfig *cfg)
 {
     /* Index is ~17MB — must be heap-allocated, not stack */
@@ -193,10 +200,16 @@ static void build_index(Indexer *idx, const FrenConfig *cfg)
 
     dedup_destroy(dedup);
 
-    AcquireSRWLockExclusive(&idx->lock);
-    for (int i = 0; i < idx->index.count; i++) {
-        if (idx->index.entries[i].icon) DestroyIcon(idx->index.entries[i].icon);
+    /* Quit arrived mid-build: indexer_stop may already have given up waiting
+       and be tearing down, so don't swap into (or free icons of) shared state. */
+    if (!idx->running) {
+        destroy_index_icons(new_index);
+        free(new_index);
+        return;
     }
+
+    AcquireSRWLockExclusive(&idx->lock);
+    destroy_index_icons(&idx->index);
     idx->index = *new_index;
     ReleaseSRWLockExclusive(&idx->lock);
 
@@ -219,6 +232,7 @@ static DWORD WINAPI indexer_thread_proc(LPVOID param)
         ReleaseSRWLockShared(&idx->config_lock);
 
         build_index(idx, cfg);
+        if (!idx->running) break;
         /* Persist the freshly-swapped index so the next cold start has full
            results before this rebuild finishes. Reads idx->index between
            builds on this thread only (no concurrent writer), so no lock. */
@@ -273,15 +287,16 @@ void indexer_stop(Indexer *idx)
     idx->running = FALSE;
     SetEvent(idx->wake_event);
     if (idx->thread) {
-        WaitForSingleObject(idx->thread, 5000);
+        DWORD wait = WaitForSingleObject(idx->thread, 5000);
         CloseHandle(idx->thread);
         idx->thread = NULL;
+        /* A build that outlives the timeout still touches the wake event and the
+           index; leave both for process exit to reclaim rather than freeing them
+           out from under the running thread. */
+        if (wait != WAIT_OBJECT_0) return;
     }
     CloseHandle(idx->wake_event);
-
-    for (int i = 0; i < idx->index.count; i++) {
-        if (idx->index.entries[i].icon) DestroyIcon(idx->index.entries[i].icon);
-    }
+    destroy_index_icons(&idx->index);
 }
 
 const Index *indexer_lock_read(Indexer *idx)
