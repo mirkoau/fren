@@ -1,6 +1,7 @@
 #include "steam_appinfo.h"
 #include "steam.h"
 #include "file_util.h"
+#include "strconv.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -338,7 +339,7 @@ HICON steam_appinfo_icon(unsigned appid)
 
     if (clienticon[0]) {
         wchar_t whash[64];
-        MultiByteToWideChar(CP_UTF8, 0, clienticon, -1, whash, 64);
+        wide_from_utf8_buf(clienticon, whash, 64);
         wchar_t wpath[MAX_PATH];
         _snwprintf(wpath, MAX_PATH, L"%s\\steam\\games\\%s.ico", g_steam_path, whash);
         wpath[MAX_PATH - 1] = L'\0';
@@ -348,7 +349,7 @@ HICON steam_appinfo_icon(unsigned appid)
 
     if (icon_hash[0]) {
         wchar_t whash[64];
-        MultiByteToWideChar(CP_UTF8, 0, icon_hash, -1, whash, 64);
+        wide_from_utf8_buf(icon_hash, whash, 64);
 
         wchar_t candidate[MAX_PATH];
         _snwprintf(candidate, MAX_PATH, L"%s\\appcache\\librarycache\\%u\\%s.jpg",

@@ -2,6 +2,8 @@
 #include "icon_util.h"
 #include "dedup.h"
 #include "steam_appinfo.h"
+#include "file_util.h"
+#include "strconv.h"
 
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -137,44 +139,13 @@ static void unquote_to_wide(const char *src, size_t srclen,
         }
     }
     tmp[j] = '\0';
-    MultiByteToWideChar(CP_UTF8, 0, tmp, -1, out, (int)cap);
+    wide_from_utf8_buf(tmp, out, (int)cap);
 }
 
 static bool key_equals(const char *key, size_t klen, const char *lit)
 {
     size_t n = strlen(lit);
     return klen == n && _strnicmp(key, lit, n) == 0;
-}
-
-/* Read entire file to a null-terminated heap buffer. Caller frees.
- * Returns NULL on any error or files over 16 MB. */
-static char *read_file_to_bytes(const wchar_t *path, size_t *out_size)
-{
-    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
-
-    LARGE_INTEGER fs;
-    if (!GetFileSizeEx(h, &fs) || fs.QuadPart <= 0 ||
-        fs.QuadPart > 16 * 1024 * 1024) {
-        CloseHandle(h);
-        return NULL;
-    }
-
-    DWORD size = (DWORD)fs.QuadPart;
-    char *buf = (char *)malloc(size + 1);
-    if (!buf) { CloseHandle(h); return NULL; }
-
-    DWORD got = 0;
-    if (!ReadFile(h, buf, size, &got, NULL) || got != size) {
-        free(buf);
-        CloseHandle(h);
-        return NULL;
-    }
-    buf[size] = '\0';
-    CloseHandle(h);
-    *out_size = size;
-    return buf;
 }
 
 /* --- Library-folder enumeration ----------------------------------------- */
@@ -192,7 +163,7 @@ static int parse_library_folders(const wchar_t *vdf_path,
                                  SteamLibrary *libs, int max_libs)
 {
     size_t size = 0;
-    char *buf = read_file_to_bytes(vdf_path, &size);
+    char *buf = file_read_all(vdf_path, &size);
     if (!buf) return 0;
 
     int count = 0;
@@ -251,7 +222,7 @@ static bool parse_manifest(const wchar_t *path, unsigned *out_appid,
                            wchar_t *out_installdir, size_t installdir_cap)
 {
     size_t size = 0;
-    char *buf = read_file_to_bytes(path, &size);
+    char *buf = file_read_all(path, &size);
     if (!buf) return false;
 
     bool have_appid = false, have_name = false, have_installdir = false;
