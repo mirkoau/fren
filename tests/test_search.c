@@ -1188,12 +1188,40 @@ static int test_search_key_build(void)
     return fails;
 }
 
+static int test_typo_accent_and_gates(void)
+{
+    int fails = 0;
+    printf("  test_typo_accent_and_gates...\n");
+
+    IndexEntry chrome = make_entry(L"Google Chrome", NULL, NULL);
+    ASSERT(search_score_full(L"chrmoe", &chrome) > 0, "'chrmoe' still finds Google Chrome");
+
+    /* An accented typo scores exactly like its unaccented equivalent. */
+    IndexEntry plain  = make_entry(L"Cafe Manager", NULL, NULL);
+    IndexEntry accent = make_entry(L"Café Manager", NULL, NULL);
+    int sp = search_score_full(L"cafr", &plain);
+    int sa = search_score_full(L"cafr", &accent);
+    ASSERT(sp > 0, "typo 'cafr' matches 'Cafe Manager'");
+    ASSERT(sp == sa, "accented name scores like the unaccented one");
+
+    /* edit_distance: folds accents, early exit still reports 'over the cap'. */
+    ASSERT(edit_distance(L"cafe", 4, L"café", 4, 2) == 0, "edit_distance folds accents");
+    ASSERT(edit_distance(L"abcdefgh", 8, L"zzzzzzzz", 8, 2) == 3, "early exit returns max_dist+1");
+    ASSERT(edit_distance(L"ab", 2, L"ba", 2, 1) == 1, "transposition within cap");
+
+    /* Prefilter: a query sharing almost no letters with the name never typo-matches. */
+    IndexEntry cal = make_entry(L"Calculator", NULL, NULL);
+    ASSERT(search_score_full(L"xyzqwv", &cal) == 0, "unrelated query scores 0");
+    return fails;
+}
+
 int test_search_run(void)
 {
     int fails = 0;
     printf("[search]\n");
 
     fails += test_search_key_build();
+    fails += test_typo_accent_and_gates();
     fails += test_exact_prefix();
     fails += test_case_insensitive();
     fails += test_prefix_beats_substring();

@@ -112,10 +112,11 @@ int edit_distance(const wchar_t *a, int alen, const wchar_t *b, int blen, int ma
     for (i = 0; i <= alen; i++) d[i][0] = i;
     for (j = 0; j <= blen; j++) d[0][j] = j;
 
+    int prev_min = 0;   /* min of row i-1 (row 0's minimum is 0) */
     for (i = 1; i <= alen; i++) {
         int row_min = alen + blen; /* large sentinel */
         for (j = 1; j <= blen; j++) {
-            int cost = (towlower(a[i - 1]) == towlower(b[j - 1])) ? 0 : 1;
+            int cost = (fold_char(a[i - 1]) == fold_char(b[j - 1])) ? 0 : 1;
             d[i][j] = d[i - 1][j] + 1;             /* deletion */
             if (d[i][j - 1] + 1 < d[i][j])
                 d[i][j] = d[i][j - 1] + 1;          /* insertion */
@@ -124,17 +125,19 @@ int edit_distance(const wchar_t *a, int alen, const wchar_t *b, int blen, int ma
 
             /* transposition (Damerau) */
             if (i > 1 && j > 1 &&
-                towlower(a[i - 1]) == towlower(b[j - 2]) &&
-                towlower(a[i - 2]) == towlower(b[j - 1])) {
+                fold_char(a[i - 1]) == fold_char(b[j - 2]) &&
+                fold_char(a[i - 2]) == fold_char(b[j - 1])) {
                 if (d[i - 2][j - 2] + cost < d[i][j])
                     d[i][j] = d[i - 2][j - 2] + cost;
             }
 
             if (d[i][j] < row_min) row_min = d[i][j];
         }
-        /* Early exit: if the best in this row already exceeds max_dist,
-           we can't improve (remaining rows only add cost). But this is
-           just a heuristic — skip for correctness and keep it simple. */
+        /* Early exit: every later cell derives from rows i or i-1 (the
+           transposition term reaches back two rows), so once both rows'
+           minima exceed max_dist the result can't come back under it. */
+        if (row_min > max_dist && prev_min > max_dist) return max_dist + 1;
+        prev_min = row_min;
     }
 
     return d[alen][blen] <= max_dist ? d[alen][blen] : max_dist + 1;
@@ -191,6 +194,9 @@ static void key_build_from_strings(const wchar_t *name, const wchar_t *company,
         }
     }
     out->initials[out->word_count] = L'\0';
+
+    for (int i = 0; i < out->name_len; i++)
+        out->char_mask |= 1ull << (out->name[i] & 63);
 }
 
 void search_key_build(const IndexEntry *e, SearchKey *out)
@@ -345,11 +351,22 @@ static int score_full_key(const QueryKey *q, const SearchKey *k)
 
     /* Typo matching (only if query length >= 3 and nothing matched above) */
     if (qlen >= 3) {
+        /* Cheap prefilter: a query char absent from the name needs at least one
+         * edit to fix, so more than 2*max_dist (max_dist = 2) missing chars
+         * can't be within reach. The mask is a 64-bit bloom, so a false
+         * "present" only skips less. */
+        int missing = 0;
+        for (int i = 0; i < qlen; i++)
+            if (!((k->char_mask >> (q->text[i] & 63)) & 1)) missing++;
+        if (missing > 4) return 0;
+
         /* Typo prefix: compare query against first min(qlen+2, nlen) chars of name */
         int check_len = qlen + 2;
         if (check_len > nlen) check_len = nlen;
 
-        int dist = edit_distance(q->text, qlen, k->name, check_len, 2);
+        int dist = 3;
+        if (abs(check_len - qlen) <= 2)   /* length gate: can't be within 2 edits otherwise */
+            dist = edit_distance(q->text, qlen, k->name, check_len, 2);
         if (dist <= 1) return SCORE_TYPO_PREFIX;
         if (dist <= 2) return SCORE_TYPO_PREFIX - 15;
 
@@ -363,7 +380,7 @@ static int score_full_key(const QueryKey *q, const SearchKey *k)
                 name_ptr++;
 
             int wlen = (int)(name_ptr - word_start);
-            if (wlen > 0) {
+            if (wlen > 0 && abs(wlen - qlen) <= 1) {
                 dist = edit_distance(q->text, qlen, word_start, wlen, 1);
                 if (dist <= 1) return SCORE_TYPO_SUBSTRING;
             }

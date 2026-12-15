@@ -56,6 +56,7 @@ typedef struct SearchKey {
     uint8_t  word_count;                        /* <= SEARCH_KEY_MAX_WORDS */
     uint16_t word_start[SEARCH_KEY_MAX_WORDS];  /* offsets into name (u16: names reach 259 chars) */
     wchar_t  initials[SEARCH_KEY_MAX_WORDS + 1];/* folded first char of each word, NUL-terminated */
+    uint64_t char_mask;                         /* bloom of the name's folded chars: bit (c & 63) */
     uint64_t boundary_bits[5];                  /* bit i set = is_word_boundary(name, i), exact for any name length */
 } SearchKey;
 
