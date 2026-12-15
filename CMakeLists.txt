@@ -36,6 +36,8 @@ add_executable(fren WIN32
     src/theme.c
     src/sound.c
     src/system_shortcuts.c
+    src/fold.c
+    src/file_store.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -72,6 +74,7 @@ add_executable(fren_tests
     tests/test_steam_appinfo.c
     tests/test_strconv.c
     tests/test_icon_cache.c
+    tests/test_file_store.c
     src/search.c
     src/config.c
     src/index_cache.c
@@ -95,6 +98,8 @@ add_executable(fren_tests
     src/blocklist.c
     src/calc.c
     src/theme.c
+    src/fold.c
+    src/file_store.c
     vendor/cJSON.c
 )
 
