@@ -15,7 +15,7 @@ typedef struct {
 } Index;
 
 typedef struct {
-    Index index;
+    Index *index;   /* heap; never NULL after indexer_init */
     SRWLOCK lock;
     HANDLE thread;
     HANDLE wake_event;

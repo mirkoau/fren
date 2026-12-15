@@ -211,16 +211,20 @@ static void build_index(Indexer *idx, const FrenConfig *cfg)
         return;
     }
 
+    /* Invariant: a reader only obtains an Index* via indexer_lock_read and must
+       not keep it past indexer_unlock_read, so once the exclusive lock is
+       released `old` is unreachable and can be freed without the lock. */
     AcquireSRWLockExclusive(&idx->lock);
-    destroy_index_icons(&idx->index);
-    idx->index = *new_index;
+    Index *old = idx->index;
+    idx->index = new_index;
     HWND notify_hwnd = idx->notify_hwnd;
     UINT notify_msg  = idx->notify_msg;
     ReleaseSRWLockExclusive(&idx->lock);
 
-    if (notify_hwnd) PostMessageW(notify_hwnd, notify_msg, 0, 0);
+    destroy_index_icons(old);
+    free(old);
 
-    free(new_index);
+    if (notify_hwnd) PostMessageW(notify_hwnd, notify_msg, 0, 0);
 }
 
 static DWORD WINAPI indexer_thread_proc(LPVOID param)
@@ -243,7 +247,7 @@ static DWORD WINAPI indexer_thread_proc(LPVOID param)
         /* Persist the freshly-swapped index so the next cold start has full
            results before this rebuild finishes. Reads idx->index between
            builds on this thread only (no concurrent writer), so no lock. */
-        index_cache_save(&idx->index);
+        index_cache_save(idx->index);
 
         DWORD interval = config_frequency_to_ms(cfg->index_frequency);
         if (interval == 0) {
@@ -262,6 +266,7 @@ static DWORD WINAPI indexer_thread_proc(LPVOID param)
 void indexer_init(Indexer *idx)
 {
     memset(idx, 0, sizeof(Indexer));
+    idx->index = (Index *)calloc(1, sizeof(Index));
     InitializeSRWLock(&idx->lock);
     InitializeSRWLock(&idx->config_lock);
     idx->wake_event = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -274,7 +279,7 @@ void indexer_start(Indexer *idx, const FrenConfig *cfg)
        lazily by the UI) so the first Alt+Space searches real data before the
        background thread's first build lands. Safe without the lock: the thread
        isn't running yet. Fail-soft to an empty index on missing/corrupt. */
-    index_cache_load(&idx->index);
+    index_cache_load(idx->index);
     idx->running = TRUE;
     idx->thread = CreateThread(NULL, 0, indexer_thread_proc, idx, 0, NULL);
 }
@@ -311,13 +316,15 @@ void indexer_stop(Indexer *idx)
         if (wait != WAIT_OBJECT_0) return;
     }
     CloseHandle(idx->wake_event);
-    destroy_index_icons(&idx->index);
+    destroy_index_icons(idx->index);
+    free(idx->index);
+    idx->index = NULL;
 }
 
 const Index *indexer_lock_read(Indexer *idx)
 {
     AcquireSRWLockShared(&idx->lock);
-    return &idx->index;
+    return idx->index;
 }
 
 void indexer_unlock_read(Indexer *idx)
