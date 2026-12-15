@@ -3,7 +3,7 @@
 
 #include <windows.h>
 #include <stdbool.h>
-#include "indexer.h"
+#include "segments.h"
 
 struct DedupSet;
 
@@ -17,6 +17,6 @@ void uwp_build_launch_uri(const wchar_t *parsing_name,
                           wchar_t *out, size_t out_cap);
 
 /* Enumerates the shell AppsFolder namespace and appends UWP entries. */
-void uwp_apps_scan(Index *idx, struct DedupSet *dedup);
+void uwp_apps_scan(Segment *idx, struct DedupSet *dedup);
 
 #endif

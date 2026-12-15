@@ -4,7 +4,7 @@
 #include <windows.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "indexer.h"
+#include "segments.h"
 
 struct DedupSet;
 
@@ -18,7 +18,7 @@ bool steam_detect(wchar_t *out_install_path, size_t cap);
  * fallback). Safe no-op if steam_install_path is empty. The dedup set may
  * be NULL; if non-NULL, each game's launch URI is registered to prevent
  * later indexer sources from adding a duplicate for the same Steam game. */
-void steam_scan_games(Index *idx, const wchar_t *steam_install_path,
+void steam_scan_games(Segment *idx, const wchar_t *steam_install_path,
                       struct DedupSet *dedup);
 
 #endif

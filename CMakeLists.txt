@@ -11,6 +11,7 @@ add_executable(fren WIN32
     src/config.c
     src/index_cache.c
     src/index.c
+    src/segments.c
     src/tray.c
     src/settings.c
     src/settings_render.c
@@ -74,10 +75,12 @@ add_executable(fren_tests
     tests/test_steam_appinfo.c
     tests/test_strconv.c
     tests/test_icon_cache.c
+    tests/test_segments.c
     src/search.c
     src/config.c
     src/index_cache.c
     src/index.c
+    src/segments.c
     src/usage.c
     src/frequent.c
     src/dedup.c

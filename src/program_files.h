@@ -3,7 +3,7 @@
 
 #include <windows.h>
 #include <stdbool.h>
-#include "indexer.h"
+#include "segments.h"
 
 struct DedupSet;
 
@@ -18,6 +18,6 @@ bool program_files_should_include(const wchar_t *full_path,
 
 /* Walks Program Files, Program Files (x86), and %LocalAppData%\Programs
    (depth 2), applying the filter above. Appends surviving entries to idx. */
-void program_files_scan(Index *idx, struct DedupSet *dedup);
+void program_files_scan(Segment *idx, struct DedupSet *dedup);
 
 #endif

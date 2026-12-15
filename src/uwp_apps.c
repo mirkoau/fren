@@ -25,27 +25,25 @@ void uwp_build_launch_uri(const wchar_t *parsing_name,
     out[out_cap - 1] = L'\0';
 }
 
-static void add_uwp_entry(Index *idx, const wchar_t *display_name,
+static void add_uwp_entry(Segment *idx, const wchar_t *display_name,
                           const wchar_t *parsing_name, DedupSet *dedup)
 {
-    if (idx->count >= MAX_INDEX_ENTRIES) return;
 
     wchar_t uri[MAX_PATH];
     uwp_build_launch_uri(parsing_name, uri, MAX_PATH);
 
     if (!dedup_try_insert_named(dedup, uri, display_name)) return;
 
-    IndexEntry *e = &idx->entries[idx->count];
-    memset(e, 0, sizeof(*e));
+    IndexEntry *e = segment_push(idx);
+    if (!e) return;
     wcsncpy(e->name, display_name, 259);
     e->name[259] = L'\0';
     wcsncpy(e->path, uri, MAX_PATH - 1);
     e->path[MAX_PATH - 1] = L'\0';
     e->type = INDEX_TYPE_APP;
-    idx->count++;
 }
 
-void uwp_apps_scan(Index *idx, struct DedupSet *dedup)
+void uwp_apps_scan(Segment *idx, struct DedupSet *dedup)
 {
     IShellItem *apps_folder = NULL;
     IEnumShellItems *enumer = NULL;

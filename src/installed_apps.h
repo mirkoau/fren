@@ -3,7 +3,7 @@
 
 #include <windows.h>
 #include <stdbool.h>
-#include "indexer.h"
+#include "segments.h"
 
 struct DedupSet;
 
@@ -32,6 +32,6 @@ bool installed_apps_is_junk_exe(const wchar_t *path);
 
 /* Scans HKLM (64+32) and HKCU Uninstall hives and appends surviving
    entries to idx. */
-void installed_apps_scan(Index *idx, struct DedupSet *dedup);
+void installed_apps_scan(Segment *idx, struct DedupSet *dedup);
 
 #endif

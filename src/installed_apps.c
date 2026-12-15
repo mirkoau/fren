@@ -101,17 +101,16 @@ bool installed_apps_parse_display_icon(const wchar_t *raw,
     return true;
 }
 
-static void append_entry(Index *idx, const wchar_t *name,
+static void append_entry(Segment *idx, const wchar_t *name,
                          const wchar_t *target,
                          const wchar_t *publisher,
                          const wchar_t *version,
                          DedupSet *dedup)
 {
-    if (idx->count >= MAX_INDEX_ENTRIES) return;
     if (!dedup_try_insert_named(dedup, target, name)) return;
 
-    IndexEntry *e = &idx->entries[idx->count];
-    memset(e, 0, sizeof(*e));
+    IndexEntry *e = segment_push(idx);
+    if (!e) return;
     wcsncpy(e->name, name, 259);
     e->name[259] = L'\0';
     wcsncpy(e->path, target, MAX_PATH - 1);
@@ -192,7 +191,7 @@ static bool read_dword(HKEY key, const wchar_t *name, DWORD *out)
 }
 
 static void scan_hive(HKEY root, const wchar_t *subpath, REGSAM wow64_flag,
-                      Index *idx, DedupSet *dedup)
+                      Segment *idx, DedupSet *dedup)
 {
     HKEY parent = NULL;
     LONG r = RegOpenKeyExW(root, subpath, 0, KEY_READ | wow64_flag, &parent);
@@ -266,7 +265,7 @@ static void scan_hive(HKEY root, const wchar_t *subpath, REGSAM wow64_flag,
     RegCloseKey(parent);
 }
 
-void installed_apps_scan(Index *idx, struct DedupSet *dedup)
+void installed_apps_scan(Segment *idx, struct DedupSet *dedup)
 {
     const wchar_t *subpath =
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";

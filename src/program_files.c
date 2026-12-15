@@ -123,7 +123,7 @@ bool program_files_should_include(const wchar_t *full_path,
 }
 
 typedef struct {
-    Index           *idx;
+    Segment         *idx;
     struct DedupSet *dedup;
 } PfCtx;
 
@@ -144,12 +144,11 @@ static void pf_scan_cb(const wchar_t *full_path, void *user)
     extract_pe_metadata(full_path, company, 128, desc, 256);
     if (desc[0] == L'\0') return;                                    /* rule 6 */
 
-    if (ctx->idx->count >= MAX_INDEX_ENTRIES) return;
 
     if (!dedup_try_insert_named(ctx->dedup, full_path, desc)) return;
 
-    IndexEntry *e = &ctx->idx->entries[ctx->idx->count];
-    memset(e, 0, sizeof(*e));
+    IndexEntry *e = segment_push(ctx->idx);
+    if (!e) return;
     wcsncpy(e->name, desc, 259);             e->name[259] = L'\0';
     wcsncpy(e->path, full_path, MAX_PATH - 1); e->path[MAX_PATH - 1] = L'\0';
     wcsncpy(e->company, company, 127);       e->company[127] = L'\0';
@@ -158,7 +157,6 @@ static void pf_scan_cb(const wchar_t *full_path, void *user)
     /* The catch-all walk indexes exes with no launchability declaration, so its
      * entries are speculative — search demotes uncorroborated ones. */
     e->source = ENTRY_SOURCE_SPECULATIVE;
-    ctx->idx->count++;
 }
 
 static void scan_root_env(const wchar_t *env_var, PfCtx *ctx)
@@ -169,7 +167,7 @@ static void scan_root_env(const wchar_t *env_var, PfCtx *ctx)
     dir_scan_recursive(root, 2, pf_scan_cb, ctx);
 }
 
-void program_files_scan(Index *idx, struct DedupSet *dedup)
+void program_files_scan(Segment *idx, struct DedupSet *dedup)
 {
     PfCtx ctx = { .idx = idx, .dedup = dedup };
 

@@ -157,14 +157,13 @@ static void shortcut_icon_src(const wchar_t *winroot, const ShortcutRow *row,
     out[cap - 1] = L'\0';
 }
 
-static void add_shortcut_entry(Index *idx, DedupSet *dedup, const wchar_t *name,
+static void add_shortcut_entry(Segment *idx, DedupSet *dedup, const wchar_t *name,
                                const wchar_t *path, const wchar_t *keywords,
                                const wchar_t *icon_src)
 {
-    if (idx->count >= MAX_INDEX_ENTRIES) return;
     if (!dedup_try_insert_named(dedup, path, name)) return;
-    IndexEntry *e = &idx->entries[idx->count];
-    memset(e, 0, sizeof(*e));
+    IndexEntry *e = segment_push(idx);
+    if (!e) return;
     wcsncpy(e->name, name, 259);
     e->name[259] = L'\0';
     wcsncpy(e->path, path, MAX_PATH - 1);
@@ -181,10 +180,9 @@ static void add_shortcut_entry(Index *idx, DedupSet *dedup, const wchar_t *name,
         wcsncpy(e->icon_src, icon_src, MAX_PATH - 1);
         e->icon_src[MAX_PATH - 1] = L'\0';
     }
-    idx->count++;
 }
 
-void system_shortcuts_scan(Index *idx, DedupSet *dedup)
+void system_shortcuts_scan(Segment *idx, DedupSet *dedup)
 {
     if (!idx || !dedup) return;
 

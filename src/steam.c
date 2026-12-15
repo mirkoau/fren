@@ -384,10 +384,9 @@ static bool resolve_game_icon_path(const wchar_t *library_path,
 
 /* --- Public scan -------------------------------------------------------- */
 
-static void add_game_entry(Index *idx, const wchar_t *name, unsigned appid,
+static void add_game_entry(Segment *idx, const wchar_t *name, unsigned appid,
                            const wchar_t *icon_src, DedupSet *dedup)
 {
-    if (idx->count >= MAX_INDEX_ENTRIES) return;
 
     wchar_t uri[MAX_PATH];
     _snwprintf(uri, MAX_PATH, L"steam://rungameid/%u", appid);
@@ -395,8 +394,8 @@ static void add_game_entry(Index *idx, const wchar_t *name, unsigned appid,
 
     if (!dedup_try_insert_named(dedup, uri, name)) return;
 
-    IndexEntry *e = &idx->entries[idx->count];
-    memset(e, 0, sizeof(*e));
+    IndexEntry *e = segment_push(idx);
+    if (!e) return;
     wcsncpy(e->name, name, 259);
     e->name[259] = L'\0';
     wcsncpy(e->path, uri, MAX_PATH - 1);
@@ -404,10 +403,9 @@ static void add_game_entry(Index *idx, const wchar_t *name, unsigned appid,
     e->type = INDEX_TYPE_APP;
     wcsncpy(e->icon_src, icon_src, MAX_PATH - 1);
     e->icon_src[MAX_PATH - 1] = L'\0';
-    idx->count++;
 }
 
-void steam_scan_games(Index *idx, const wchar_t *steam_install_path,
+void steam_scan_games(Segment *idx, const wchar_t *steam_install_path,
                       DedupSet *dedup)
 {
     if (!idx || !steam_install_path || !*steam_install_path) return;

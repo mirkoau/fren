@@ -9,6 +9,7 @@
 #include "program_files.h"
 #include "lnk_parse.h"
 #include "index_cache.h"
+#include "segments.h"
 #include "system_shortcuts.h"
 #include "steam_appinfo.h"
 #include <shlobj.h>
@@ -20,32 +21,30 @@
 #include <string.h>
 
 typedef struct {
-    Index    *idx;
+    Segment  *seg;
     DedupSet *dedup;
 } ScanCtx;
 
-static void index_add_entry(Index *idx, const wchar_t *name,
+static void index_add_entry(Segment *idx, const wchar_t *name,
                             const wchar_t *path, int type, DedupSet *dedup)
 {
-    if (idx->count >= MAX_INDEX_ENTRIES) return;
-    /* Apps collapse on display name across sources (Start Menu wins by
-       running first); files keep path-only dedup so same-named files in
+    /* Apps collapse on display name (within a source here, across sources in
+       merge_segments); files keep path-only dedup so same-named files in
        different dirs remain distinct. */
     bool ok = (type == INDEX_TYPE_APP)
         ? dedup_try_insert_named(dedup, path, name)
         : dedup_try_insert(dedup, path);
     if (!ok) return;
-    IndexEntry *e = &idx->entries[idx->count];
-    memset(e, 0, sizeof(*e));
+    IndexEntry *e = segment_push(idx);
+    if (!e) return;
     wcsncpy(e->name, name, 259);
     e->name[259] = L'\0';
     wcsncpy(e->path, path, MAX_PATH - 1);
     e->path[MAX_PATH - 1] = L'\0';
     e->type = type;
-    idx->count++;
 }
 
-static void scan_lnk_file(const wchar_t *lnk_path, Index *idx, DedupSet *dedup)
+static void scan_lnk_file(const wchar_t *lnk_path, Segment *idx, DedupSet *dedup)
 {
     IShellLinkW *psl = NULL;
     IPersistFile *ppf = NULL;
@@ -120,72 +119,86 @@ static void lnk_scan_cb(const wchar_t *full_path, void *user)
 {
     ScanCtx *ctx = (ScanCtx *)user;
     const wchar_t *ext = PathFindExtensionW(full_path);
-    if (_wcsicmp(ext, L".lnk") == 0) scan_lnk_file(full_path, ctx->idx, ctx->dedup);
+    if (_wcsicmp(ext, L".lnk") == 0) scan_lnk_file(full_path, ctx->seg, ctx->dedup);
 }
 
 static void file_scan_cb(const wchar_t *full_path, void *user)
 {
     ScanCtx *ctx = (ScanCtx *)user;
     const wchar_t *name = PathFindFileNameW(full_path);
-    int count_before = ctx->idx->count;
-    index_add_entry(ctx->idx, name, full_path, INDEX_TYPE_FILE, ctx->dedup);
+    int count_before = ctx->seg->count;
+    index_add_entry(ctx->seg, name, full_path, INDEX_TYPE_FILE, ctx->dedup);
 
-    if (ctx->idx->count > count_before) {
-        IndexEntry *e = &ctx->idx->entries[ctx->idx->count - 1];
+    if (ctx->seg->count > count_before) {
+        IndexEntry *e = &ctx->seg->entries[ctx->seg->count - 1];
         extract_pe_metadata(full_path, e->company, 128, e->description, 256);
     }
 }
 
-static void build_index(Indexer *idx, const FrenConfig *cfg)
+/* Rescan one source into its segment (the segment is emptied first). A
+ * disabled source ends up empty. Scanners dedupe within their own source only;
+ * cross-source dedup and priority happen in merge_segments. */
+static void scan_source(ScanSource src, const FrenConfig *cfg, Segment *seg)
 {
-    /* Index is ~17MB — must be heap-allocated, not stack */
-    Index *new_index = (Index *)calloc(1, sizeof(Index));
-    if (!new_index) return;
-
-    if (cfg->index_steam) steam_appinfo_prewarm();
+    segment_clear(seg);
 
     DedupSet *dedup = dedup_create();
-    ScanCtx ctx = { .idx = new_index, .dedup = dedup };
+    if (!dedup) return;
+    ScanCtx ctx = { .seg = seg, .dedup = dedup };
 
-    wchar_t start_menu[MAX_PATH];
-
-    /* Scanner order is source priority — first to claim a display name wins.
-       1. Start Menu     — curated by installers/users, canonical names
-       2. Indexed dirs   — user-configured files (file namespace, path-only dedup)
-       3. Steam          — steam://rungameid/<id>, own namespace
-       4. UWP AppsFolder — modern Store/system apps, clean display names
-       5. Uninstall reg  — authoritative but noisy (per-package helper rows)
-       6. Program Files  — catch-all for orphaned installs
-       7. System shortcuts — curated ms-settings:/.cpl/.msc pages, speculative */
-
-    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, start_menu)))
-        dir_scan_recursive(start_menu, -1, lnk_scan_cb, &ctx);
-
-    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, start_menu)))
-        dir_scan_recursive(start_menu, -1, lnk_scan_cb, &ctx);
-
-    for (int i = 0; i < cfg->indexed_dir_count; i++) {
-        dir_scan_recursive(cfg->indexed_directories[i], -1,
-                           file_scan_cb, &ctx);
+    switch (src) {
+    case SRC_START_MENU: {
+        /* Curated by installers/users: canonical names. */
+        wchar_t start_menu[MAX_PATH];
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, start_menu)))
+            dir_scan_recursive(start_menu, -1, lnk_scan_cb, &ctx);
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, start_menu)))
+            dir_scan_recursive(start_menu, -1, lnk_scan_cb, &ctx);
+        break;
     }
-
-    if (cfg->index_steam) {
-        wchar_t steam_install_path[MAX_PATH];
-        if (steam_detect(steam_install_path, MAX_PATH))
-            steam_scan_games(new_index, steam_install_path, dedup);
+    case SRC_INDEXED_DIRS:
+        /* User-configured files (file namespace, path-only dedup). */
+        for (int i = 0; i < cfg->indexed_dir_count; i++)
+            dir_scan_recursive(cfg->indexed_directories[i], -1, file_scan_cb, &ctx);
+        break;
+    case SRC_STEAM:
+        if (cfg->index_steam) {
+            wchar_t steam_install_path[MAX_PATH];
+            if (steam_detect(steam_install_path, MAX_PATH))
+                steam_scan_games(seg, steam_install_path, dedup);
+        }
+        break;
+    case SRC_UWP:
+        uwp_apps_scan(seg, dedup);   /* modern Store/system apps, clean names */
+        break;
+    case SRC_APP_PATHS:
+        break;                       /* filled in by task 1.4 */
+    case SRC_UNINSTALL:
+        installed_apps_scan(seg, dedup);   /* authoritative but noisy */
+        break;
+    case SRC_PROGRAM_FILES:
+        if (cfg->index_program_files) program_files_scan(seg, dedup);   /* catch-all */
+        break;
+    case SRC_SYSTEM_SHORTCUTS:
+        if (cfg->index_system_shortcuts) system_shortcuts_scan(seg, dedup);
+        break;
+    default:
+        break;
     }
-
-    uwp_apps_scan(new_index, dedup);
-    installed_apps_scan(new_index, dedup);
-
-    if (cfg->index_program_files)
-        program_files_scan(new_index, dedup);
-
-    if (cfg->index_system_shortcuts)
-        system_shortcuts_scan(new_index, dedup);
 
     dedup_destroy(dedup);
-    index_finalize(new_index);
+}
+
+/* Rescan every source, merge by priority, swap the result in. */
+static void build_index(Indexer *idx, const FrenConfig *cfg, Segment segs[SRC_COUNT])
+{
+    if (cfg->index_steam) steam_appinfo_prewarm();
+
+    for (int s = 0; s < SRC_COUNT; s++)
+        scan_source((ScanSource)s, cfg, &segs[s]);
+
+    Index *new_index = merge_segments(segs);
+    if (!new_index) return;
 
     /* Quit arrived mid-build: indexer_stop may already have given up waiting
        and be tearing down, so don't swap into shared state. */
@@ -219,12 +232,17 @@ static DWORD WINAPI indexer_thread_proc(LPVOID param)
     FrenConfig *cfg = (FrenConfig *)malloc(sizeof(FrenConfig));
     if (!cfg) { CoUninitialize(); return 0; }
 
+    /* Per-source results live across builds so a single source can later be
+     * rescanned without touching the others. */
+    Segment segs[SRC_COUNT];
+    for (int s = 0; s < SRC_COUNT; s++) segment_init(&segs[s]);
+
     while (idx->running) {
         AcquireSRWLockShared(&idx->config_lock);
         *cfg = idx->config;
         ReleaseSRWLockShared(&idx->config_lock);
 
-        build_index(idx, cfg);
+        build_index(idx, cfg, segs);
         if (!idx->running) break;
         /* Persist the freshly-swapped index so the next cold start has full
            results before this rebuild finishes. Reads idx->index between
@@ -240,6 +258,7 @@ static DWORD WINAPI indexer_thread_proc(LPVOID param)
         ResetEvent(idx->wake_event);
     }
 
+    for (int s = 0; s < SRC_COUNT; s++) segment_free(&segs[s]);
     free(cfg);
     CoUninitialize();
     return 0;
