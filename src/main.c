@@ -242,6 +242,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
         return 1;
     }
     icon_loader_start(g_launcher.hwnd, WM_FREN_ICON_READY);
+    file_search_worker_start(g_launcher.hwnd, WM_FREN_FILE_RESULTS, &g_usage);
+    file_search_set_include_hidden(g_config.file_include_hidden);
     g_launcher.usage = &g_usage;
     g_launcher.query_memory = &g_query_memory;
     g_launcher.aliases = &g_aliases;
@@ -292,6 +294,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     UnregisterHotKey(hMsg, HOTKEY_ID);
     tray_destroy();
     icon_loader_stop();
+    file_search_worker_stop();
     window_destroy(&g_launcher);
     file_indexer_stop();
     indexer_stop(&g_indexer);

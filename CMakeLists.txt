@@ -48,6 +48,7 @@ add_executable(fren WIN32
     src/file_search.c
     src/file_indexer.c
     src/file_search_worker.c
+    src/result_merge.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -92,6 +93,8 @@ add_executable(fren_tests
     tests/test_file_persist.c
     tests/test_file_search.c
     tests/test_file_indexer.c
+    tests/test_result_merge.c
+    src/result_merge.c
     src/file_indexer.c
     src/file_search_worker.c
     src/search.c

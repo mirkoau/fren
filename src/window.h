@@ -9,6 +9,7 @@
 #include "query_memory.h"
 #include "theme.h"
 #include "icon_util.h"
+#include "file_result.h"
 
 typedef struct AliasData AliasData;
 typedef struct BlockList BlockList;
@@ -71,6 +72,16 @@ struct LauncherWindow {
     int        preview_entry_idx;
 
     wchar_t    calc_text[64];   /* formatted math result for the calc row + clipboard */
+
+    /* File tier: update_results snapshots the app rows here; when the file worker's
+     * FileResultSet for file_gen arrives, merge_file_results rebuilds results[] from
+     * these plus the file rows (result_merge.h). */
+    SearchResult  app_results[MAX_RESULTS];
+    ResultTarget  app_targets[MAX_RESULTS];
+    int           app_count;
+    FileResultSet *file_set;         /* owned; NULL until the worker answers file_gen */
+    uint32_t      file_gen;          /* bumped per keystroke; stale replies are dropped */
+    bool          selection_touched; /* the user moved the highlight since the keystroke */
 
     bool       dropdown_visible;
     UINT_PTR   dropdown_timer;

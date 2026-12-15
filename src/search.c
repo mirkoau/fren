@@ -622,9 +622,13 @@ int search_query(const wchar_t *query,
 
     /* Pinned first, then the ranked rest in order. */
     int count = 0;
-    for (int j = 0; j < n_pins && count < MAX_RESULTS; j++)
-        results[count++] = pins[j].sr;
-    for (int j = 0; j < n_top && count < MAX_RESULTS; j++)
-        results[count++] = top[j];
+    for (int j = 0; j < n_pins && count < MAX_RESULTS; j++) {
+        results[count] = pins[j].sr;
+        results[count++].pinned = true;
+    }
+    for (int j = 0; j < n_top && count < MAX_RESULTS; j++) {
+        results[count] = top[j];
+        results[count++].pinned = false;
+    }
     return count;
 }

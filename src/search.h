@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #define INDEX_TYPE_APP     0
 #define INDEX_TYPE_FILE    1
@@ -62,10 +63,16 @@ typedef struct SearchKey {
 
 void search_key_build(const IndexEntry *e, SearchKey *out);
 
+/* Rows that are not real index entries use a negative SearchResult.index. */
+#define SETTINGS_SENTINEL  -1   /* built-in "fren Settings" row */
+#define CALC_SENTINEL      -2   /* math-evaluator answer row, pinned on top */
+#define FILE_SENTINEL      -3   /* file-tier row; data lives in the window's ResultTarget */
+
 typedef struct {
     int index;
     int score;
     int base_score;
+    bool pinned;   /* resolved from a query-memory pin (set by search_query) */
 } SearchResult;
 
 /* Forward declare usage data (defined in usage.h) */
