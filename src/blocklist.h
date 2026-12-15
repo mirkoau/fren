@@ -41,6 +41,12 @@ void blocklist_save_to(const BlockList *bl, const wchar_t *json_path);
 /* Drop every entry (and the lookup table). */
 void blocklist_clear(BlockList *bl);
 
+/* Built-in, non-persisted filter for uninstallers: true when the folded display
+ * name or the file name of `path` contains an "uninstall" word in a handful of
+ * languages, or the file name starts with "unins0" (Inno Setup's unins000.exe).
+ * Pure. Applied by merge_segments to Start Menu / App Paths / Program Files apps. */
+bool blocklist_is_uninstaller(const wchar_t *name, const wchar_t *path);
+
 /* Case-insensitive membership test on `path`. NULL list -> false. */
 bool blocklist_contains(const BlockList *bl, const wchar_t *path);
 

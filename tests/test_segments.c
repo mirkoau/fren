@@ -85,12 +85,51 @@ static int test_priority_dedup(void)
     return fails;
 }
 
+static int test_store_and_uninstaller_filters(void)
+{
+    int fails = 0;
+    printf("  test_store_and_uninstaller_filters...\n");
+
+    Segment segs[SRC_COUNT];
+    for (int i = 0; i < SRC_COUNT; i++) segment_init(&segs[i]);
+
+    push(&segs[SRC_UWP], L"Calculator", L"shell:AppsFolder\\Calc!App", INDEX_TYPE_APP);
+    /* Raw exe of the same packaged app, found by a later source. */
+    push(&segs[SRC_PROGRAM_FILES], L"calculator",
+         L"C:\\Program Files\\WindowsApps\\Calc_1.0\\Calc.exe", INDEX_TYPE_APP);
+    /* Same name outside WindowsApps is a real duplicate-by-name, handled by dedup. */
+    push(&segs[SRC_PROGRAM_FILES], L"Paint Pro", L"C:\\Program Files\\WindowsApps\\Paint\\p.exe", INDEX_TYPE_APP);
+    push(&segs[SRC_START_MENU], L"Uninstall Foo", L"C:\\Menu\\Uninstall Foo.lnk", INDEX_TYPE_APP);
+    push(&segs[SRC_START_MENU], L"Foo", L"C:\\Menu\\Foo.lnk", INDEX_TYPE_APP);
+    push(&segs[SRC_PROGRAM_FILES], L"Foo Cleaner", L"C:\\Program Files\\Foo\\unins000.exe", INDEX_TYPE_APP);
+    /* Indexed-dir files are never filtered. */
+    push(&segs[SRC_INDEXED_DIRS], L"uninstall notes.txt", L"D:\\docs\\uninstall notes.txt", INDEX_TYPE_FILE);
+
+    Index *ix = merge_segments(segs);
+    ASSERT(ix != NULL, "merge succeeds");
+    if (ix) {
+        ASSERT(find_path(ix, L"shell:AppsFolder\\Calc!App") != NULL, "UWP entry kept");
+        ASSERT(find_path(ix, L"C:\\Program Files\\WindowsApps\\Calc_1.0\\Calc.exe") == NULL,
+               "WindowsApps Win32 duplicate of a UWP app dropped");
+        ASSERT(find_path(ix, L"C:\\Program Files\\WindowsApps\\Paint\\p.exe") != NULL,
+               "WindowsApps exe with no UWP twin kept");
+        ASSERT(find_path(ix, L"C:\\Menu\\Uninstall Foo.lnk") == NULL, "uninstaller shortcut hidden");
+        ASSERT(find_path(ix, L"C:\\Menu\\Foo.lnk") != NULL, "real app kept");
+        ASSERT(find_path(ix, L"C:\\Program Files\\Foo\\unins000.exe") == NULL, "unins000.exe hidden");
+        ASSERT(find_path(ix, L"D:\\docs\\uninstall notes.txt") != NULL, "files are not filtered");
+        free(ix);
+    }
+    for (int i = 0; i < SRC_COUNT; i++) segment_free(&segs[i]);
+    return fails;
+}
+
 int test_segments_run(void)
 {
     int fails = 0;
     printf("[segments]\n");
     fails += test_push_grows_and_caps();
     fails += test_priority_dedup();
+    fails += test_store_and_uninstaller_filters();
     printf("[segments] %d failures\n\n", fails);
     return fails;
 }

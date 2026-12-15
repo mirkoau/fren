@@ -2,6 +2,7 @@
 #include "file_util.h"
 #include "json_io.h"
 #include "path_hash.h"
+#include "fold.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,52 @@ static void table_rebuild(BlockList *bl)
         while (bl->table[p]) p = (p + 1) & (BLOCK_TABLE_SIZE - 1);
         bl->table[p] = (short)(i + 1);
     }
+}
+
+/* Already in fold_char form (lowercase, accents stripped). */
+static const wchar_t *const UNINSTALL_WORDS[] = {
+    L"uninstall",                 /* also covers "uninstaller" */
+    L"deinstallieren",
+    L"desinstaller",              /* d\u00e9sinstaller */
+    L"desinstalar",
+    L"disinstalla",
+    L"verwijderen",
+    L"\u0443\u0434\u0430\u043b\u0438\u0442\u044c",
+    L"\u5378\u8f7d",
+    L"\u30a2\u30f3\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb",
+};
+
+static bool folded_contains_word(const wchar_t *folded)
+{
+    for (size_t i = 0; i < sizeof(UNINSTALL_WORDS) / sizeof(UNINSTALL_WORDS[0]); i++)
+        if (wcsstr(folded, UNINSTALL_WORDS[i])) return true;
+    return false;
+}
+
+bool blocklist_is_uninstaller(const wchar_t *name, const wchar_t *path)
+{
+    wchar_t buf[MAX_PATH];
+
+    if (name && name[0]) {
+        int n = (int)wcslen(name);
+        if (n > MAX_PATH - 1) n = MAX_PATH - 1;
+        fold_chars(buf, name, n);
+        buf[n] = L'\0';
+        CharLowerBuffW(buf, (DWORD)n);   /* towlower is ASCII-only in the C locale */
+        if (folded_contains_word(buf)) return true;
+    }
+    if (path && path[0]) {
+        const wchar_t *base = wcsrchr(path, L'\\');
+        base = base ? base + 1 : path;
+        int n = (int)wcslen(base);
+        if (n > MAX_PATH - 1) n = MAX_PATH - 1;
+        fold_chars(buf, base, n);
+        buf[n] = L'\0';
+        CharLowerBuffW(buf, (DWORD)n);
+        if (folded_contains_word(buf)) return true;
+        if (wcsncmp(buf, L"unins0", 6) == 0) return true;
+    }
+    return false;
 }
 
 void blocklist_clear(BlockList *bl)

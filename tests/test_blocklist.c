@@ -222,6 +222,30 @@ static int test_hash_set_membership(void)
     return fails;
 }
 
+static int test_uninstaller_filter(void)
+{
+    int fails = 0;
+    printf("  test_uninstaller_filter...\n");
+
+    ASSERT(blocklist_is_uninstaller(L"Uninstall Foo", L"C:\\a\\foo.lnk"), "english 'Uninstall'");
+    ASSERT(blocklist_is_uninstaller(L"FOO UNINSTALLER", L"C:\\a\\x.exe"), "case-insensitive 'Uninstaller'");
+    ASSERT(blocklist_is_uninstaller(L"Foo deinstallieren", NULL), "german");
+    ASSERT(blocklist_is_uninstaller(L"D\u00e9sinstaller Foo", NULL), "french with accent folded");
+    ASSERT(blocklist_is_uninstaller(L"Desinstalar Foo", NULL), "spanish");
+    ASSERT(blocklist_is_uninstaller(L"Disinstalla Foo", NULL), "italian");
+    ASSERT(blocklist_is_uninstaller(L"Foo verwijderen", NULL), "dutch");
+    ASSERT(blocklist_is_uninstaller(L"\u0423\u0434\u0430\u043b\u0438\u0442\u044c Foo", NULL), "russian (case-folded)");
+    ASSERT(blocklist_is_uninstaller(L"\u5378\u8f7d Foo", NULL), "chinese");
+    ASSERT(blocklist_is_uninstaller(L"\u30a2\u30f3\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb Foo", NULL), "japanese");
+    ASSERT(blocklist_is_uninstaller(L"Foo", L"C:\\Program Files\\Foo\\unins000.exe"), "unins0 exe prefix");
+    ASSERT(blocklist_is_uninstaller(L"Setup", L"C:\\x\\Uninstall.exe"), "exe base name contains 'uninstall'");
+
+    ASSERT(!blocklist_is_uninstaller(L"Firefox", L"C:\\apps\\firefox.exe"), "ordinary app kept");
+    ASSERT(!blocklist_is_uninstaller(L"Union Settings", L"C:\\apps\\union.exe"), "'unin' alone is not enough");
+    ASSERT(!blocklist_is_uninstaller(L"", NULL), "empty -> false");
+    return fails;
+}
+
 int test_blocklist_run(void)
 {
     int fails = 0;
@@ -234,6 +258,7 @@ int test_blocklist_run(void)
     fails += test_search_skips_blocked();
     fails += test_blocked_pin_not_resurrected();
     fails += test_hash_set_membership();
+    fails += test_uninstaller_filter();
 
     printf("[blocklist] %d failures\n\n", fails);
     return fails;

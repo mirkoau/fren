@@ -1,5 +1,6 @@
 #include "segments.h"
 #include "dedup.h"
+#include "blocklist.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,6 +38,29 @@ IndexEntry *segment_push(Segment *s)
     return e;
 }
 
+/* Packaged (Store) apps install under ...\WindowsApps\; a Win32 entry there that
+ * duplicates a UWP entry by name is just the package's raw exe. */
+static bool under_windowsapps(const wchar_t *path)
+{
+    for (const wchar_t *p = path; *p; p++)
+        if (_wcsnicmp(p, L"\\WindowsApps\\", 13) == 0) return true;
+    return false;
+}
+
+static bool uwp_has_name(const Segment *uwp, const wchar_t *name)
+{
+    for (int i = 0; i < uwp->count; i++)
+        if (_wcsicmp(uwp->entries[i].name, name) == 0) return true;
+    return false;
+}
+
+/* Sources whose apps are filtered for uninstallers (Uninstall-registry rows
+ * have their own filter; indexed dirs produce files, which are left alone). */
+static bool filters_uninstallers(int src)
+{
+    return src == SRC_START_MENU || src == SRC_APP_PATHS || src == SRC_PROGRAM_FILES;
+}
+
 Index *merge_segments(const Segment segs[SRC_COUNT])
 {
     /* Index is tens of MB: heap only. */
@@ -52,6 +76,11 @@ Index *merge_segments(const Segment segs[SRC_COUNT])
         const Segment *seg = &segs[src];
         for (int i = 0; i < seg->count && ix->count < MAX_INDEX_ENTRIES; i++) {
             const IndexEntry *e = &seg->entries[i];
+            if (e->type == INDEX_TYPE_APP) {
+                if (filters_uninstallers(src) && blocklist_is_uninstaller(e->name, e->path)) continue;
+                if (src != SRC_UWP && under_windowsapps(e->path) &&
+                    uwp_has_name(&segs[SRC_UWP], e->name)) continue;
+            }
             /* Apps collapse on display name across sources (the higher-priority
              * source wins); files keep path-only dedup so same-named files in
              * different dirs remain distinct. */
