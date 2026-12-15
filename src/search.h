@@ -2,6 +2,7 @@
 #define SEARCH_H
 
 #include <windows.h>
+#include <stdint.h>
 
 #define INDEX_TYPE_APP     0
 #define INDEX_TYPE_FILE    1
@@ -42,6 +43,24 @@ typedef struct IndexEntry {
     wchar_t icon_src[MAX_PATH];
 } IndexEntry;
 
+/* Per-entry folded strings and word structure, computed once at index time so
+ * the per-keystroke scan never re-folds anything. Built by search_key_build
+ * and stored in a parallel array (Index.keys). All strings are fold_char'd. */
+#define SEARCH_KEY_MAX_WORDS 32
+
+typedef struct SearchKey {
+    wchar_t  name[260];
+    wchar_t  company[128];
+    wchar_t  description[256];
+    uint16_t name_len, company_len, description_len;
+    uint8_t  word_count;                        /* <= SEARCH_KEY_MAX_WORDS */
+    uint16_t word_start[SEARCH_KEY_MAX_WORDS];  /* offsets into name (u16: names reach 259 chars) */
+    wchar_t  initials[SEARCH_KEY_MAX_WORDS + 1];/* folded first char of each word, NUL-terminated */
+    uint64_t boundary_bits[5];                  /* bit i set = is_word_boundary(name, i), exact for any name length */
+} SearchKey;
+
+void search_key_build(const IndexEntry *e, SearchKey *out);
+
 typedef struct {
     int index;
     int score;
@@ -67,11 +86,11 @@ int search_score(const wchar_t *query, const wchar_t *name);
 /* Score a query against a full index entry (name + metadata) */
 int search_score_full(const wchar_t *query, const IndexEntry *entry);
 
-/* Search with usage boost and optional query-conditioned pin memory.
+/* `keys` is parallel to `entries` (Index.keys). Search with usage boost and optional query-conditioned pin memory.
  * `usage`, `query_memory`, `aliases`, and `blocklist` may be NULL. Entries whose
  * path is in `blocklist` are skipped entirely (never scored, never pinned). */
 int search_query(const wchar_t *query,
-                 const IndexEntry *entries, int entry_count,
+                 const IndexEntry *entries, const SearchKey *keys, int entry_count,
                  const UsageData *usage,
                  const QueryMemory *query_memory,
                  const AliasData *aliases,

@@ -185,6 +185,7 @@ static void build_index(Indexer *idx, const FrenConfig *cfg)
         system_shortcuts_scan(new_index, dedup);
 
     dedup_destroy(dedup);
+    index_finalize(new_index);
 
     /* Quit arrived mid-build: indexer_stop may already have given up waiting
        and be tearing down, so don't swap into shared state. */

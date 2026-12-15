@@ -353,7 +353,7 @@ static void update_results(LauncherWindow *win)
     } else {
         const Index *idx = indexer_lock_read(win->indexer);
         win->result_count = search_query(win->query,
-                                         idx->entries, idx->count,
+                                         idx->entries, idx->keys, idx->count,
                                          win->usage,
                                          win->query_memory,
                                          win->aliases,

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <time.h>
 
 #define SCORE_EXACT_FULL       2000
@@ -30,6 +31,7 @@
 #define CONFIDENCE_SPECULATIVE  0.3
 
 static const IndexEntry *g_sort_entries;
+static const SearchKey  *g_sort_keys;
 
 static int is_word_boundary(const wchar_t *str, int pos)
 {
@@ -138,31 +140,85 @@ int edit_distance(const wchar_t *a, int alen, const wchar_t *b, int blen, int ma
     return d[alen][blen] <= max_dist ? d[alen][blen] : max_dist + 1;
 }
 
-int search_score(const wchar_t *query, const wchar_t *name)
+/* ------------------------------------------------------------------ */
+/*  Precomputed keys                                                  */
+/* ------------------------------------------------------------------ */
+
+#define QUERY_KEY_MAX 260
+
+typedef struct {
+    wchar_t text[QUERY_KEY_MAX];   /* fold_char applied */
+    int     len;                   /* clamped to QUERY_KEY_MAX - 1 */
+} QueryKey;
+
+static void query_key_build(const wchar_t *query, QueryKey *q)
 {
-    int qlen = (int)wcslen(query);
-    int nlen = (int)wcslen(name);
+    int len = (int)wcslen(query);
+    if (len > QUERY_KEY_MAX - 1) len = QUERY_KEY_MAX - 1;
+    for (int i = 0; i < len; i++) q->text[i] = fold_char(query[i]);
+    q->text[len] = L'\0';
+    q->len = len;
+}
+
+static int fold_into(wchar_t *dst, int cap, const wchar_t *src)
+{
+    int n = 0;
+    if (src) {
+        while (src[n] && n < cap - 1) { dst[n] = fold_char(src[n]); n++; }
+    }
+    dst[n] = L'\0';
+    return n;
+}
+
+static void key_build_from_strings(const wchar_t *name, const wchar_t *company,
+                                   const wchar_t *description, SearchKey *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->name_len        = (uint16_t)fold_into(out->name, 260, name);
+    out->company_len     = (uint16_t)fold_into(out->company, 128, company);
+    out->description_len = (uint16_t)fold_into(out->description, 256, description);
+
+    /* Word starts: exactly the positions is_word_boundary() accepts on the
+     * original-case name. The bitmap answers "is pos a boundary" for every
+     * position; word_start/initials keep the first SEARCH_KEY_MAX_WORDS. */
+    for (int i = 0; i < out->name_len; i++) {
+        if (!is_word_boundary(name, i)) continue;
+        out->boundary_bits[i >> 6] |= 1ull << (i & 63);
+        if (out->word_count < SEARCH_KEY_MAX_WORDS) {
+            out->word_start[out->word_count] = (uint16_t)i;
+            out->initials[out->word_count] = out->name[i];
+            out->word_count++;
+        }
+    }
+    out->initials[out->word_count] = L'\0';
+}
+
+void search_key_build(const IndexEntry *e, SearchKey *out)
+{
+    key_build_from_strings(e->name, e->company, e->description, out);
+}
+
+static inline bool key_boundary(const SearchKey *k, int pos)
+{
+    return (k->boundary_bits[pos >> 6] >> (pos & 63)) & 1;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Scoring (key-based)                                               */
+/* ------------------------------------------------------------------ */
+
+static int score_name_key(const QueryKey *q, const SearchKey *k)
+{
+    int qlen = q->len;
+    int nlen = k->name_len;
     if (qlen == 0 || nlen == 0) return 0;
 
-    wchar_t qlower[260], nlower[260];
-    int i;
-    for (i = 0; i <= qlen && i < 259; i++)
-        qlower[i] = fold_char(query[i]);
-    for (i = 0; i <= nlen && i < 259; i++)
-        nlower[i] = fold_char(name[i]);
-    /* Explicitly terminate: the i<259 guard stops before copying the '\0' for a
-     * name/query of exactly 259 chars, which would leave the buffer unterminated
-     * for the wcsstr/wcsncmp below. */
-    qlower[(qlen < 259) ? qlen : 259] = L'\0';
-    nlower[(nlen < 259) ? nlen : 259] = L'\0';
-
     /* Exact full match */
-    if (qlen == nlen && wcsncmp(qlower, nlower, qlen) == 0) {
+    if (qlen == nlen && wcsncmp(q->text, k->name, qlen) == 0)
         return SCORE_EXACT_FULL;
-    }
 
     /* Exact prefix */
-    if (wcsncmp(qlower, nlower, qlen) == 0) {
+    if (wcsncmp(q->text, k->name, qlen) == 0) {
         int leftover = nlen - qlen;
         int bonus = 100 - (100 * leftover / nlen);
         if (bonus < 0) bonus = 0;
@@ -177,12 +233,11 @@ int search_score(const wchar_t *query, const wchar_t *name)
         int word_idx = 0;
         int expected_word = 0;
         int all_consecutive = 1;
-        int ni;
-        for (ni = 0; ni < nlen && qi < qlen; ni++) {
-            int at_boundary = is_word_boundary(name, ni);
+        for (int ni = 0; ni < nlen && qi < qlen; ni++) {
+            bool at_boundary = key_boundary(k, ni);
             if (at_boundary && ni > 0) word_idx++;
 
-            if (at_boundary && fold_char(name[ni]) == qlower[qi]) {
+            if (at_boundary && k->name[ni] == q->text[qi]) {
                 if (word_idx != expected_word) all_consecutive = 0;
                 qi++;
                 boundary_matches++;
@@ -199,16 +254,16 @@ int search_score(const wchar_t *query, const wchar_t *name)
 
     /* Substring */
     {
-        const wchar_t *pos = wcsstr(nlower, qlower);
+        const wchar_t *pos = wcsstr(k->name, q->text);
         if (pos != NULL) {
-            int offset = (int)(pos - nlower);
+            int offset = (int)(pos - k->name);
             int bonus = 100 - offset;
             if (bonus < 0) bonus = 0;
             /* A substring that begins on a word boundary ("code" in "VS Code")
              * is the more intentional match than a mid-word hit at a smaller
              * offset ("code" in "Xcode"), so give it a small boundary bonus.
              * Kept well under the word-boundary tier (800) so tiers don't invert. */
-            if (is_word_boundary(name, offset))
+            if (key_boundary(k, offset))
                 bonus += SCORE_SUBSTRING_BOUNDARY_BONUS;
             return SCORE_SUBSTRING + bonus;
         }
@@ -221,14 +276,13 @@ int search_score(const wchar_t *query, const wchar_t *name)
      * so a ranked subsequence never inverts a higher tier. */
     {
         int qi = 0, first = -1, last = -1, run = 0, bonus = 0;
-        int ni;
-        for (ni = 0; ni < nlen && qi < qlen; ni++) {
-            if (nlower[ni] == qlower[qi]) {
+        for (int ni = 0; ni < nlen && qi < qlen; ni++) {
+            if (k->name[ni] == q->text[qi]) {
                 if (first < 0) first = ni;
                 last = ni;
                 run++;
-                if (run >= 2)                   bonus += 5;   /* consecutive */
-                if (is_word_boundary(name, ni)) bonus += 8;   /* boundary landing */
+                if (run >= 2)              bonus += 5;   /* consecutive */
+                if (key_boundary(k, ni))   bonus += 8;   /* boundary landing */
                 qi++;
             } else {
                 run = 0;
@@ -246,112 +300,100 @@ int search_score(const wchar_t *query, const wchar_t *name)
     return 0;
 }
 
-static int search_score_metadata(const wchar_t *query, const wchar_t *company, const wchar_t *description)
+static int score_metadata_key(const QueryKey *q, const SearchKey *k)
 {
-    int qlen = (int)wcslen(query);
+    int qlen = q->len;
     int best = 0;
-    const wchar_t *fields[2];
-    int f;
-
     if (qlen == 0) return 0;
 
-    fields[0] = company;
-    fields[1] = description;
-
-    wchar_t qlower[260];
-    {
-        int i;
-        for (i = 0; i <= qlen && i < 259; i++)
-            qlower[i] = fold_char(query[i]);
-        qlower[(qlen < 259) ? qlen : 259] = L'\0';
-    }
-
-    for (f = 0; f < 2; f++) {
-        int flen;
-        wchar_t flower[512];
-        const wchar_t *pos;
-        int score;
-        int i;
-
-        if (fields[f] == NULL || fields[f][0] == L'\0') continue;
-
-        flen = (int)wcslen(fields[f]);
-        if (flen > 511) flen = 511;
-        for (i = 0; i <= flen && i < 511; i++)
-            flower[i] = fold_char(fields[f][i]);
-        flower[(flen < 511) ? flen : 511] = L'\0';
+    const wchar_t *fields[2] = { k->company, k->description };
+    for (int f = 0; f < 2; f++) {
+        const wchar_t *flower = fields[f];
+        if (flower[0] == L'\0') continue;
 
         /* Prefix match */
-        if (wcsncmp(qlower, flower, qlen) == 0) {
+        if (wcsncmp(q->text, flower, qlen) == 0) {
             if (SCORE_METADATA_PREFIX > best) best = SCORE_METADATA_PREFIX;
             continue;
         }
 
         /* Substring match */
-        pos = wcsstr(flower, qlower);
+        const wchar_t *pos = wcsstr(flower, q->text);
         if (pos != NULL) {
             int offset = (int)(pos - flower);
-            score = SCORE_METADATA_SUBSTR + (100 - offset);
+            int score = SCORE_METADATA_SUBSTR + (100 - offset);
             if (score < SCORE_METADATA_SUBSTR) score = SCORE_METADATA_SUBSTR;
             if (score > best) best = score;
         }
     }
-
     return best;
 }
 
-int search_score_full(const wchar_t *query, const IndexEntry *entry)
+static int score_full_key(const QueryKey *q, const SearchKey *k)
 {
-    int qlen = (int)wcslen(query);
-    int nlen = (int)wcslen(entry->name);
+    int qlen = q->len;
+    int nlen = k->name_len;
 
     /* Best-of name vs metadata (Issue 4): a weak name subsequence must not
      * shadow a strong metadata signal (e.g. an exact-prefix company match).
      * Metadata tiers cap below the substring tier, so taking the max of the
      * two never inverts a higher name tier. */
-    int name_score = search_score(query, entry->name);
-    int meta_score = search_score_metadata(query, entry->company, entry->description);
+    int name_score = score_name_key(q, k);
+    int meta_score = score_metadata_key(q, k);
     int best = name_score > meta_score ? name_score : meta_score;
     if (best > 0) return best;
 
     /* Typo matching (only if query length >= 3 and nothing matched above) */
     if (qlen >= 3) {
-        int check_len;
-        int dist;
-
         /* Typo prefix: compare query against first min(qlen+2, nlen) chars of name */
-        check_len = qlen + 2;
+        int check_len = qlen + 2;
         if (check_len > nlen) check_len = nlen;
 
-        dist = edit_distance(query, qlen, entry->name, check_len, 2);
+        int dist = edit_distance(q->text, qlen, k->name, check_len, 2);
         if (dist <= 1) return SCORE_TYPO_PREFIX;
         if (dist <= 2) return SCORE_TYPO_PREFIX - 15;
 
         /* Typo substring: check each word in name */
-        {
-            const wchar_t *name_ptr = entry->name;
-            while (*name_ptr) {
-                const wchar_t *word_start = name_ptr;
-                int wlen;
+        const wchar_t *name_ptr = k->name;
+        while (*name_ptr) {
+            const wchar_t *word_start = name_ptr;
 
-                /* Skip separators */
-                while (*name_ptr && *name_ptr != L' ' && *name_ptr != L'-' && *name_ptr != L'_')
-                    name_ptr++;
+            /* Skip separators */
+            while (*name_ptr && *name_ptr != L' ' && *name_ptr != L'-' && *name_ptr != L'_')
+                name_ptr++;
 
-                wlen = (int)(name_ptr - word_start);
-                if (wlen > 0) {
-                    dist = edit_distance(query, qlen, word_start, wlen, 1);
-                    if (dist <= 1) return SCORE_TYPO_SUBSTRING;
-                }
-
-                /* Skip separator chars */
-                while (*name_ptr == L' ' || *name_ptr == L'-' || *name_ptr == L'_')
-                    name_ptr++;
+            int wlen = (int)(name_ptr - word_start);
+            if (wlen > 0) {
+                dist = edit_distance(q->text, qlen, word_start, wlen, 1);
+                if (dist <= 1) return SCORE_TYPO_SUBSTRING;
             }
+
+            /* Skip separator chars */
+            while (*name_ptr == L' ' || *name_ptr == L'-' || *name_ptr == L'_')
+                name_ptr++;
         }
     }
 
     return 0;
+}
+
+/* Public wrappers (tests, window.c): build throwaway keys. */
+int search_score(const wchar_t *query, const wchar_t *name)
+{
+    QueryKey q;
+    SearchKey k;
+    query_key_build(query, &q);
+    key_build_from_strings(name, NULL, NULL, &k);
+    return score_name_key(&q, &k);
+}
+
+int search_score_full(const wchar_t *query, const IndexEntry *entry)
+{
+    QueryKey q;
+    SearchKey k;
+    query_key_build(query, &q);
+    search_key_build(entry, &k);
+    return score_full_key(&q, &k);
 }
 
 static int result_compare(const void *a, const void *b)
@@ -364,8 +406,8 @@ static int result_compare(const void *a, const void *b)
 
     /* Tie-break: shorter name first */
     {
-        int la = (int)wcslen(g_sort_entries[ra->index].name);
-        int lb = (int)wcslen(g_sort_entries[rb->index].name);
+        int la = g_sort_keys[ra->index].name_len;
+        int lb = g_sort_keys[rb->index].name_len;
         if (la != lb) return la - lb;
     }
 
@@ -387,11 +429,11 @@ static const Alias *query_alias(const AliasData *aliases, const wchar_t *query)
 
 /* Rank one entry into out->base_score/score. Returns false when the entry
  * doesn't qualify as a candidate at all. */
-static bool score_entry(const wchar_t *query, const IndexEntry *e,
+static bool score_entry(const QueryKey *q, const IndexEntry *e, const SearchKey *key,
                         const UsageData *usage, const Alias *active_alias,
                         SearchResult *out)
 {
-    int raw_score = search_score_full(query, e);
+    int raw_score = score_full_key(q, key);
     bool alias_hit = (active_alias != NULL && alias_matches_entry(active_alias, e));
 
     /* Drop entries below threshold UNLESS an alias points at them — alias
@@ -514,7 +556,7 @@ static int collect_pins(const wchar_t *query,
 }
 
 int search_query(const wchar_t *query,
-                 const IndexEntry *entries, int entry_count,
+                 const IndexEntry *entries, const SearchKey *keys, int entry_count,
                  const UsageData *usage,
                  const QueryMemory *query_memory,
                  const AliasData *aliases,
@@ -532,9 +574,11 @@ int search_query(const wchar_t *query,
     if (wcslen(query) == 0) return 0;
 
     const Alias *active_alias = query_alias(aliases, query);
+    QueryKey qkey;
+    query_key_build(query, &qkey);
 
     for (int i = 0; i < entry_count && match_count < SEARCH_MAX_CANDIDATES; i++) {
-        if (!score_entry(query, &entries[i], usage, active_alias, &all[match_count]))
+        if (!score_entry(&qkey, &entries[i], &keys[i], usage, active_alias, &all[match_count]))
             continue;
         /* User-hidden entries never make the results. Checked after scoring so
          * only actual matches pay for the blocklist's linear scan. */
@@ -544,6 +588,7 @@ int search_query(const wchar_t *query,
     }
 
     g_sort_entries = entries;
+    g_sort_keys = keys;
     qsort(all, match_count, sizeof(SearchResult), result_compare);
 
     SearchResult pinned[MAX_QUERY_PINS];

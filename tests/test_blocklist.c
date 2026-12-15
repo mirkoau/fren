@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "blocklist.h"
 #include "search.h"
+#include "search_test_util.h"
 #include "query_memory.h"
 
 #define ASSERT(cond, msg) do { \
@@ -129,7 +130,7 @@ static int test_search_skips_blocked(void)
     SearchResult results[MAX_RESULTS];
 
     /* No blocklist: both match. */
-    int n = search_query(L"firefox", entries, 2, NULL, NULL, NULL, NULL, results);
+    int n = search_query_ek(L"firefox", entries, 2, NULL, NULL, NULL, NULL, results);
     ASSERT(n == 2, "both match without blocklist");
 
     /* Block the first: only the second should remain. */
@@ -137,7 +138,7 @@ static int test_search_skips_blocked(void)
     blocklist_init(&bl);
     blocklist_add(&bl, L"C:\\apps\\firefox.exe", L"Firefox");
 
-    n = search_query(L"firefox", entries, 2, NULL, NULL, NULL, &bl, results);
+    n = search_query_ek(L"firefox", entries, 2, NULL, NULL, NULL, &bl, results);
     ASSERT(n == 1, "blocked entry is filtered out");
     if (n >= 1)
         ASSERT(wcscmp(entries[results[0].index].name, L"Firefox Nightly") == 0,
@@ -175,14 +176,14 @@ static int test_blocked_pin_not_resurrected(void)
     SearchResult results[MAX_RESULTS];
 
     /* Pin alone resurrects it. */
-    int n = search_query(L"xyzpin", entries, 1, NULL, qm, NULL, NULL, results);
+    int n = search_query_ek(L"xyzpin", entries, 1, NULL, qm, NULL, NULL, results);
     ASSERT(n == 1, "pin resurrects the entry when not blocked");
 
     /* Blocked: pin must not resurrect. */
     BlockList bl;
     blocklist_init(&bl);
     blocklist_add(&bl, entries[0].path, entries[0].name);
-    n = search_query(L"xyzpin", entries, 1, NULL, qm, NULL, &bl, results);
+    n = search_query_ek(L"xyzpin", entries, 1, NULL, qm, NULL, &bl, results);
     ASSERT(n == 0, "blocked entry is not resurrected by a stale pin");
 
     free(qm);

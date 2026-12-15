@@ -10,6 +10,7 @@ add_executable(fren WIN32
     src/indexer.c
     src/config.c
     src/index_cache.c
+    src/index.c
     src/tray.c
     src/settings.c
     src/settings_render.c
@@ -76,6 +77,7 @@ add_executable(fren_tests
     src/search.c
     src/config.c
     src/index_cache.c
+    src/index.c
     src/usage.c
     src/frequent.c
     src/dedup.c

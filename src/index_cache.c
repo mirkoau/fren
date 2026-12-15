@@ -1,5 +1,6 @@
 #include "index_cache.h"
 #include "file_util.h"
+#include "indexer.h"
 #include "json_io.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,6 +93,7 @@ bool index_cache_load_from(Index *idx, const wchar_t *json_path)
     }
 
     cJSON_Delete(root);
+    index_finalize(idx);
     return idx->count > 0;
 }
 

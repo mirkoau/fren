@@ -11,8 +11,13 @@ _Static_assert(MAX_INDEX_ENTRIES <= SEARCH_MAX_CANDIDATES,
 
 typedef struct {
     IndexEntry entries[MAX_INDEX_ENTRIES];
+    SearchKey  keys[MAX_INDEX_ENTRIES];   /* parallel to entries; built by index_finalize */
     int count;
 } Index;
+
+/* Derived data (search keys) for entries [0, count). Call after a build and
+ * after loading a snapshot, once the entries are complete (PE metadata filled). */
+void index_finalize(Index *ix);
 
 typedef struct {
     Index *index;   /* heap; never NULL after indexer_init */

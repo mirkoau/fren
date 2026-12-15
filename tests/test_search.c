@@ -4,6 +4,7 @@
 #include <time.h>
 #include "file_util.h"
 #include "search.h"
+#include "search_test_util.h"
 #include "usage.h"
 #include "query_memory.h"
 #include "aliases.h"
@@ -113,7 +114,7 @@ static int test_query_results_ordering(void)
     wcscpy(entries[3].name, L"Music Player");   entries[3].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"cal", entries, 4, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"cal", entries, 4, NULL, NULL, NULL, NULL, results);
 
     ASSERT(count >= 2, "should find at least 2 matches for 'cal'");
     ASSERT(count <= 3, "Music Player should not match 'cal'");
@@ -134,7 +135,7 @@ static int test_max_six_results(void)
     }
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"App", entries, 10, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"App", entries, 10, NULL, NULL, NULL, NULL, results);
     ASSERT(count == MAX_RESULTS, "should cap at 6 results");
 
     return fails;
@@ -402,7 +403,7 @@ static int test_app_type_breaks_tie_over_file(void)
     entries[1].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"spotify", entries, 2, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"spotify", entries, 2, NULL, NULL, NULL, NULL, results);
     ASSERT(count == 2, "both identically-named entries match");
     ASSERT(results[0].index == 1, "app must rank before identically-named file");
 
@@ -491,7 +492,7 @@ static int test_path_depth_tiebreak_ordering(void)
     entries[1].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"Firefox", entries, 2, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"Firefox", entries, 2, NULL, NULL, NULL, NULL, results);
 
     ASSERT(count == 2, "both Firefox entries should match");
     ASSERT(results[0].index == 1, "shallow (index 1) must rank before deep (index 0)");
@@ -522,7 +523,7 @@ static int test_path_depth_preserves_tier_gap(void)
     entries[1].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"fire", entries, 2, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"fire", entries, 2, NULL, NULL, NULL, NULL, results);
 
     ASSERT(count == 2, "both entries should match 'fire'");
     ASSERT(results[0].index == 0,
@@ -548,7 +549,7 @@ static int test_path_depth_clamps_to_zero(void)
     entries[0].type = INDEX_TYPE_APP;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"frf", entries, 1, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"frf", entries, 1, NULL, NULL, NULL, NULL, results);
 
     ASSERT(count == 1, "entry should still be included (threshold checks pre-penalty score)");
     ASSERT(results[0].base_score == 0, "post-penalty negative score must clamp to 0");
@@ -607,7 +608,7 @@ static int test_pin_overrides_base_score(void)
 
     /* Without pin: Mozilla Maintenance Service wins (name prefix beats metadata). */
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"mozilla", entries, 2, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"mozilla", entries, 2, NULL, NULL, NULL, NULL, results);
     ASSERT(count >= 2, "both entries match 'mozilla'");
     ASSERT(wcscmp(entries[results[0].index].name, L"Mozilla Maintenance Service") == 0,
            "without pin, MMS ranks first");
@@ -619,7 +620,7 @@ static int test_pin_overrides_base_score(void)
     query_memory_init(qm);
     query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)time(NULL));
 
-    count = search_query(L"mozilla", entries, 2, NULL, qm, NULL, NULL, results);
+    count = search_query_ek(L"mozilla", entries, 2, NULL, qm, NULL, NULL, results);
     ASSERT(count >= 2, "both entries still appear");
     ASSERT(wcscmp(entries[results[0].index].name, L"Firefox") == 0,
            "with pin, Firefox ranks first");
@@ -648,7 +649,7 @@ static int test_pin_prefix_trigger(void)
 
     /* Typing 'moz' (prefix of 'mozilla') should still pin Firefox first. */
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"moz", entries, 2, NULL, qm, NULL, NULL, results);
+    int count = search_query_ek(L"moz", entries, 2, NULL, qm, NULL, NULL, results);
     ASSERT(count >= 1, "at least one match for 'moz'");
     ASSERT(wcscmp(entries[results[0].index].name, L"Firefox") == 0,
            "'moz' prefix triggers pin -> Firefox first");
@@ -677,7 +678,7 @@ static int test_pin_does_not_trigger_for_longer_query(void)
 
     /* Typing 'mozilla' is LONGER than recorded 'moz' â€” no pin. */
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"mozilla", entries, 2, NULL, qm, NULL, NULL, results);
+    int count = search_query_ek(L"mozilla", entries, 2, NULL, qm, NULL, NULL, results);
     ASSERT(count >= 2, "still matches");
     ASSERT(wcscmp(entries[results[0].index].name, L"Mozilla Maintenance Service") == 0,
            "longer-than-recorded query -> normal ranking (MMS first)");
@@ -704,7 +705,7 @@ static int test_pin_resurrects_below_threshold(void)
 
     /* Baseline: no pin -> no results. */
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"xyzpin", entries, 1, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"xyzpin", entries, 1, NULL, NULL, NULL, NULL, results);
     ASSERT(count == 0, "no baseline match for 'xyzpin'");
 
     /* Pin the entry for 'xyzpin' and re-search â€” should resurrect. */
@@ -714,7 +715,7 @@ static int test_pin_resurrects_below_threshold(void)
     query_memory_init(qm);
     query_memory_record_at(qm, L"xyzpin", entries[0].path, (ULONGLONG)time(NULL));
 
-    count = search_query(L"xyzpin", entries, 1, NULL, qm, NULL, NULL, results);
+    count = search_query_ek(L"xyzpin", entries, 1, NULL, qm, NULL, NULL, results);
     ASSERT(count == 1, "pin resurrects entry that scored 0");
     if (count == 1) {
         ASSERT(results[0].index == 0, "resurrected index points at the right entry");
@@ -744,7 +745,7 @@ static int test_pin_missing_path_is_ignored(void)
     query_memory_record_at(qm, L"mozilla", L"C:\\gone\\gone.exe", (ULONGLONG)time(NULL));
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"mozilla", entries, 2, NULL, qm, NULL, NULL, results);
+    int count = search_query_ek(L"mozilla", entries, 2, NULL, qm, NULL, NULL, results);
     ASSERT(count == 2, "stale pin ignored, normal results returned");
     ASSERT(wcscmp(entries[results[0].index].name, L"Mozilla Maintenance Service") == 0,
            "no resurrection of missing path -> normal ranking");
@@ -793,7 +794,7 @@ static int test_cold_exact_match_bypasses_penalty(void)
     if (!ud) return fails;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"chrome", entries, 2, ud, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"chrome", entries, 2, ud, NULL, NULL, NULL, results);
 
     ASSERT(count >= 2, "both entries match 'chrome'");
     ASSERT(results[0].index == 0,
@@ -826,7 +827,7 @@ static int test_cold_prefix_match_bypasses_penalty(void)
     if (!ud) return fails;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"chrom", entries, 2, ud, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"chrom", entries, 2, ud, NULL, NULL, NULL, results);
 
     ASSERT(count >= 2, "both entries match 'chrom'");
     ASSERT(results[0].index == 0,
@@ -861,7 +862,7 @@ static int test_warm_beats_cold_same_tier(void)
     if (!ud) return fails;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"cs", entries, 2, ud, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"cs", entries, 2, ud, NULL, NULL, NULL, results);
 
     ASSERT(count == 2, "both entries match 'cs'");
     ASSERT(results[0].index == 1,
@@ -897,7 +898,7 @@ static int test_cold_initials_beats_warm_loose(void)
     if (!ud) return fails;
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"vsc", entries, 2, ud, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"vsc", entries, 2, ud, NULL, NULL, NULL, results);
 
     ASSERT(count >= 2, "both entries match 'vsc'");
     ASSERT(results[0].index == 0,
@@ -925,8 +926,8 @@ static int test_alias_bonus_adds_500(void)
     parse_defaults_json(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]");
 
     SearchResult with_alias[MAX_RESULTS], without_alias[MAX_RESULTS];
-    int n_with    = search_query(L"ff", entries, 1, NULL, NULL, &ad,  NULL, with_alias);
-    int n_without = search_query(L"ff", entries, 1, NULL, NULL, NULL, NULL, without_alias);
+    int n_with    = search_query_ek(L"ff", entries, 1, NULL, NULL, &ad,  NULL, with_alias);
+    int n_without = search_query_ek(L"ff", entries, 1, NULL, NULL, NULL, NULL, without_alias);
 
     ASSERT(n_with == 1,    "with alias -> 1 match");
     ASSERT(n_without == 1, "without alias -> still 1 match (subsequence)");
@@ -952,8 +953,8 @@ static int test_alias_bonus_does_not_apply_when_target_absent(void)
     parse_defaults_json(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]");
 
     SearchResult with_alias[MAX_RESULTS], without_alias[MAX_RESULTS];
-    int n_with = search_query(L"ff", entries, 1, NULL, NULL, &ad, NULL, with_alias);
-    int n_without = search_query(L"ff", entries, 1, NULL, NULL, NULL, NULL, without_alias);
+    int n_with = search_query_ek(L"ff", entries, 1, NULL, NULL, &ad, NULL, with_alias);
+    int n_without = search_query_ek(L"ff", entries, 1, NULL, NULL, NULL, NULL, without_alias);
 
     ASSERT(n_with == n_without, "same match count whether alias active or not");
     if (n_with >= 1 && n_without >= 1) {
@@ -978,8 +979,8 @@ static int test_alias_with_no_key_match_is_zero_overhead(void)
     parse_defaults_json(&ad, "[ { \"key\": \"ff\", \"target\": \"Firefox\" } ]");
 
     SearchResult with_alias[MAX_RESULTS], without_alias[MAX_RESULTS];
-    int n_with = search_query(L"firef", entries, 1, NULL, NULL, &ad, NULL, with_alias);
-    int n_without = search_query(L"firef", entries, 1, NULL, NULL, NULL, NULL, without_alias);
+    int n_with = search_query_ek(L"firef", entries, 1, NULL, NULL, &ad, NULL, with_alias);
+    int n_without = search_query_ek(L"firef", entries, 1, NULL, NULL, NULL, NULL, without_alias);
 
     ASSERT(n_with == n_without && n_with >= 1, "same count");
     if (n_with >= 1 && n_without >= 1) {
@@ -1019,7 +1020,7 @@ static int test_provenance_gate_hides_uncorroborated_speculative(void)
                                 ENTRY_SOURCE_SPECULATIVE);
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"wgt", entries, 2, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"wgt", entries, 2, NULL, NULL, NULL, NULL, results);
 
     ASSERT(count == 1, "only the trusted subsequence match survives the gate");
     if (count >= 1)
@@ -1036,7 +1037,7 @@ static int test_provenance_launch_corroboration_ungates(void)
                                   ENTRY_SOURCE_SPECULATIVE);
 
     SearchResult r1[MAX_RESULTS];
-    int cold = search_query(L"wgt", &e, 1, NULL, NULL, NULL, NULL, r1);
+    int cold = search_query_ek(L"wgt", &e, 1, NULL, NULL, NULL, NULL, r1);
     ASSERT(cold == 0, "uncorroborated speculative subsequence is gated");
 
     UsageData *ud = make_usage_with_warm(e.path);
@@ -1044,7 +1045,7 @@ static int test_provenance_launch_corroboration_ungates(void)
     if (!ud) return fails;
 
     SearchResult r2[MAX_RESULTS];
-    int warm = search_query(L"wgt", &e, 1, ud, NULL, NULL, NULL, r2);
+    int warm = search_query_ek(L"wgt", &e, 1, ud, NULL, NULL, NULL, r2);
     ASSERT(warm == 1, "one prior launch corroborates and ungates the entry");
 
     free(ud);
@@ -1064,8 +1065,8 @@ static int test_provenance_alias_corroboration_ungates(void)
     parse_defaults_json(&ad, "[ { \"key\": \"wgt\", \"target\": \"Widget\" } ]");
 
     SearchResult r1[MAX_RESULTS], r2[MAX_RESULTS];
-    int no_alias   = search_query(L"wgt", &e, 1, NULL, NULL, NULL, NULL, r1);
-    int with_alias = search_query(L"wgt", &e, 1, NULL, NULL, &ad,  NULL, r2);
+    int no_alias   = search_query_ek(L"wgt", &e, 1, NULL, NULL, NULL, NULL, r1);
+    int with_alias = search_query_ek(L"wgt", &e, 1, NULL, NULL, &ad,  NULL, r2);
 
     ASSERT(no_alias == 0,   "without alias the speculative entry is gated");
     ASSERT(with_alias == 1, "an alias hit corroborates and ungates the entry");
@@ -1084,7 +1085,7 @@ static int test_provenance_pin_corroboration_resurrects(void)
                                   ENTRY_SOURCE_SPECULATIVE);
 
     SearchResult r1[MAX_RESULTS];
-    int no_pin = search_query(L"wgt", &e, 1, NULL, NULL, NULL, NULL, r1);
+    int no_pin = search_query_ek(L"wgt", &e, 1, NULL, NULL, NULL, NULL, r1);
     ASSERT(no_pin == 0, "without a pin the speculative entry is gated");
 
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
@@ -1094,7 +1095,7 @@ static int test_provenance_pin_corroboration_resurrects(void)
     query_memory_record_at(qm, L"wgt", e.path, (ULONGLONG)time(NULL));
 
     SearchResult r2[MAX_RESULTS];
-    int with_pin = search_query(L"wgt", &e, 1, NULL, qm, NULL, NULL, r2);
+    int with_pin = search_query_ek(L"wgt", &e, 1, NULL, qm, NULL, NULL, r2);
     ASSERT(with_pin == 1, "a matching pin resurrects the gated speculative entry");
     if (with_pin >= 1)
         ASSERT(r2[0].index == 0, "the resurrected entry is placed on top");
@@ -1120,7 +1121,7 @@ static int test_provenance_speculative_demoted_below_trusted(void)
                                 ENTRY_SOURCE_SPECULATIVE);
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"wizard", entries, 2, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"wizard", entries, 2, NULL, NULL, NULL, NULL, results);
 
     ASSERT(count == 2, "both prefix matches clear the visibility gate");
     if (count == 2) {
@@ -1148,11 +1149,42 @@ static int test_late_exact_match_not_dropped(void)
     wcscpy(entries[N - 1].path, L"C:\\s.exe");
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query(L"s", entries, N, NULL, NULL, NULL, NULL, results);
+    int count = search_query_ek(L"s", entries, N, NULL, NULL, NULL, NULL, results);
     ASSERT(count > 0 && results[0].index == N - 1,
            "exact match at the end of a large index should rank first");
 
     free(entries);
+    return fails;
+}
+
+static int test_search_key_build(void)
+{
+    int fails = 0;
+    printf("  test_search_key_build...\n");
+
+    IndexEntry e = make_entry(L"Visual Studio Code", L"Microsoft", L"Code editor");
+    SearchKey k;
+    search_key_build(&e, &k);
+    ASSERT(k.word_count == 3, "Visual Studio Code has 3 words");
+    ASSERT(wcscmp(k.initials, L"vsc") == 0, "initials are 'vsc'");
+    ASSERT(wcscmp(k.name, L"visual studio code") == 0, "name is folded");
+    ASSERT(k.name_len == 18, "name_len");
+    ASSERT(k.word_start[0] == 0 && k.word_start[1] == 7 && k.word_start[2] == 14, "word starts");
+    ASSERT(wcscmp(k.company, L"microsoft") == 0, "company folded");
+
+    /* Accents fold exactly as fold_char does (so "cafe" matches "Café"). */
+    IndexEntry acc = make_entry(L"Café Müller", NULL, NULL);
+    search_key_build(&acc, &k);
+    ASSERT(wcscmp(k.name, L"cafe muller") == 0, "accented name folds like fold_char");
+    ASSERT(wcscmp(k.initials, L"cm") == 0, "accented initials folded");
+
+    /* More than 32 words keeps the first 32 starts but the boundary test stays exact. */
+    wchar_t many[260] = L"";
+    for (int i = 0; i < 40; i++) wcscat(many, L"a ");
+    IndexEntry big = make_entry(many, NULL, NULL);
+    search_key_build(&big, &k);
+    ASSERT(k.word_count == SEARCH_KEY_MAX_WORDS, "word_count capped at 32");
+    ASSERT(wcslen(k.initials) == SEARCH_KEY_MAX_WORDS, "initials capped at 32");
     return fails;
 }
 
@@ -1161,6 +1193,7 @@ int test_search_run(void)
     int fails = 0;
     printf("[search]\n");
 
+    fails += test_search_key_build();
     fails += test_exact_prefix();
     fails += test_case_insensitive();
     fails += test_prefix_beats_substring();
