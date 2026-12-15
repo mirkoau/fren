@@ -71,6 +71,7 @@ add_executable(fren_tests
     tests/test_index_cache.c
     tests/test_steam_appinfo.c
     tests/test_strconv.c
+    tests/test_icon_cache.c
     src/search.c
     src/config.c
     src/index_cache.c

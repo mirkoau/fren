@@ -1774,6 +1774,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
 bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
 {
     memset(win, 0, sizeof(LauncherWindow));
+    icon_cache_init(&win->icon_cache);
     win->hInstance    = hInstance;
     win->indexer      = indexer;
     win->cursor_visible = true;

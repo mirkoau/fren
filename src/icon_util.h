@@ -2,32 +2,42 @@
 #define FREN_ICON_UTIL_H
 
 #include <windows.h>
+#include <stdbool.h>
 
 HICON icon_get_for_path(const wchar_t *path);
 
-/* Bounded path->HICON cache for lazily rehydrating icons of entries loaded
- * from the on-disk index snapshot (which carry no HICON). UI-thread only, not
- * thread-safe. It OWNS every HICON it holds â€” callers must not DestroyIcon the
- * returned handle; icon_cache_free releases the lot. Ring eviction once full;
- * 128 slots comfortably covers every path painted during the boot window. */
-#define ICON_CACHE_CAP 128
+/* Bounded path->HICON cache for lazily rehydrating icons. UI-thread only, not
+ * thread-safe. It OWNS every HICON it holds — callers must not DestroyIcon the
+ * returned handle; icon_cache_free releases the lot. Hashed lookup (FNV-1a of
+ * the lowercased path); when full, the least-recently-used slot is evicted. */
+#define ICON_CACHE_CAP 512
 
 typedef struct {
-    wchar_t path[MAX_PATH];
-    HICON   icon;
+    wchar_t  path[MAX_PATH];
+    HICON    icon;
+    unsigned hash;
+    unsigned last_used;
 } IconCacheSlot;
 
 typedef struct {
     IconCacheSlot slots[ICON_CACHE_CAP];
-    int           cursor;   /* next slot to overwrite when full */
-    int           count;    /* occupied slots, <= ICON_CACHE_CAP */
+    short         table[ICON_CACHE_CAP * 2];  /* slot index or -1; open addressing */
+    unsigned      tick;                       /* bumped on every get/put */
+    int           count;                      /* occupied slots, <= ICON_CACHE_CAP */
 } IconCache;
+
+/* Case-insensitive FNV-1a of a path (the cache key). */
+unsigned icon_path_hash(const wchar_t *path);
 
 void  icon_cache_init(IconCache *c);
 /* Cache-owned icon for `path` (extract + cache on a miss). May be NULL if
  * extraction fails (cached, so a hopeless path isn't re-probed each paint).
  * Never transfers ownership. */
 HICON icon_cache_get(IconCache *c, const wchar_t *path);
+/* Insert `icon` for `path`, taking ownership. An existing slot for the same
+ * path has its old icon destroyed and replaced. */
+void  icon_cache_put(IconCache *c, const wchar_t *path, HICON icon);
+bool  icon_cache_contains(const IconCache *c, const wchar_t *path);
 void  icon_cache_free(IconCache *c);
 
 #endif
