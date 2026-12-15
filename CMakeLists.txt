@@ -40,6 +40,12 @@ add_executable(fren WIN32
     src/theme.c
     src/sound.c
     src/system_shortcuts.c
+    src/fold.c
+    src/file_store.c
+    src/file_crawl.c
+    src/file_watch.c
+    src/file_persist.c
+    src/file_search.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -78,6 +84,11 @@ add_executable(fren_tests
     tests/test_icon_cache.c
     tests/test_segments.c
     tests/test_watcher.c
+    tests/test_file_store.c
+    tests/test_file_crawl.c
+    tests/test_file_watch.c
+    tests/test_file_persist.c
+    tests/test_file_search.c
     src/search.c
     src/config.c
     src/index_cache.c
@@ -104,6 +115,12 @@ add_executable(fren_tests
     src/blocklist.c
     src/calc.c
     src/theme.c
+    src/fold.c
+    src/file_store.c
+    src/file_crawl.c
+    src/file_watch.c
+    src/file_persist.c
+    src/file_search.c
     vendor/cJSON.c
 )
 
