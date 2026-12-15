@@ -188,6 +188,60 @@ static int test_indexed_dirs_skip_invalid(void)
     return fails;
 }
 
+static int test_file_search_defaults_and_roundtrip(void)
+{
+    int fails = 0;
+    printf("  test_file_search_defaults_and_roundtrip...\n");
+
+    FrenConfig cfg;
+    config_defaults(&cfg);
+    ASSERT(cfg.index_files, "index_files defaults on");
+    ASSERT(cfg.file_root_count == 0 && cfg.file_exclude_count == 0, "no roots/excludes by default");
+    ASSERT(!cfg.file_include_hidden, "hidden files off by default");
+    ASSERT(cfg.use_everything, "use_everything defaults on");
+
+    cfg.index_files = false;
+    cfg.file_include_hidden = true;
+    cfg.use_everything = false;
+    wcscpy(cfg.file_roots[0], L"D:\\");
+    wcscpy(cfg.file_roots[1], L"E:\\data");
+    cfg.file_root_count = 2;
+    wcscpy(cfg.file_excludes[0], L"C:\\Windows");
+    cfg.file_exclude_count = 1;
+    ASSERT(config_save(&cfg), "save should succeed");
+
+    FrenConfig loaded;
+    ASSERT(config_load(&loaded), "load should succeed");
+    ASSERT(!loaded.index_files && loaded.file_include_hidden && !loaded.use_everything, "flags round-trip");
+    ASSERT(loaded.file_root_count == 2 && wcscmp(loaded.file_roots[1], L"E:\\data") == 0, "roots round-trip");
+    ASSERT(loaded.file_exclude_count == 1 && wcscmp(loaded.file_excludes[0], L"C:\\Windows") == 0,
+           "excludes round-trip");
+    return fails;
+}
+
+static int test_file_search_missing_keys_default(void)
+{
+    int fails = 0;
+    printf("  test_file_search_missing_keys_default...\n");
+
+    wchar_t path[MAX_PATH];
+    config_get_path(path, MAX_PATH);
+    FILE *f = _wfopen(path, L"wb");
+    ASSERT(f != NULL, "open config.json");
+    if (!f) return fails;
+    fputs("{\"index_files\": \"yes\", \"file_roots\": [1, \"\", \"F:/x\"], \"unknown\": 5}", f);
+    fclose(f);
+
+    FrenConfig loaded;
+    ASSERT(config_load(&loaded), "load should succeed");
+    ASSERT(loaded.index_files, "wrong-typed bool keeps default");
+    ASSERT(loaded.use_everything && !loaded.file_include_hidden, "missing keys keep defaults");
+    ASSERT(loaded.file_root_count == 1 && wcscmp(loaded.file_roots[0], L"F:/x") == 0,
+           "invalid root entries dropped");
+    ASSERT(loaded.file_exclude_count == 0, "missing excludes -> empty");
+    return fails;
+}
+
 int test_config_run(void)
 {
     int fails = 0;
@@ -202,6 +256,8 @@ int test_config_run(void)
     fails += test_show_popular();
     fails += test_sound_effects();
     fails += test_indexed_dirs_skip_invalid();
+    fails += test_file_search_defaults_and_roundtrip();
+    fails += test_file_search_missing_keys_default();
 
     printf("[config] %d failures\n\n", fails);
     return fails;

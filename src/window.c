@@ -12,10 +12,14 @@
 #include "frequent.h"
 #include "sound.h"
 #include "icon_loader.h"
+#include "result_merge.h"
+#include "file_search.h"
+#include "file_search_worker.h"
 
 #include <objbase.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <wchar.h>
 #include <string.h>
 #include <stdio.h>
@@ -300,9 +304,7 @@ static void set_dropdown_visible(LauncherWindow *win, bool visible)
 #define DROPDOWN_DELAY_MS   1000
 #define DROPDOWN_GRACE_MS   1000
 
-/* Result sentinels stored in SearchResult.index (real entries are >= 0). */
-#define SETTINGS_SENTINEL   -1   /* built-in "fren Settings" row */
-#define CALC_SENTINEL       -2   /* math-evaluator answer row, pinned on top */
+/* Result sentinels (SETTINGS_/CALC_/FILE_SENTINEL) live in search.h. */
 
 static void start_icon_anim(LauncherWindow *win, int target);
 
@@ -337,6 +339,37 @@ static void compute_preview(LauncherWindow *win, const wchar_t *name)
     win->preview[MAX_QUERY_LEN - 1] = L'\0';
     win->preview_len = tail_len;
     win->has_preview = true;
+}
+
+/* Decides whether/when the dropdown shows for the current result_count. */
+static void settle_dropdown(LauncherWindow *win)
+{
+    KillTimer(win->hwnd, DROPDOWN_TIMER_ID);
+    win->dropdown_timer = 0;
+
+    if (win->result_count == 0) {
+        set_dropdown_visible(win, false);
+    } else if (win->dropdown_visible) {
+        /* Already open — keep it open, just resize + repaint */
+        int height = calc_window_height(win->result_count);
+        SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(win->hwnd, NULL, TRUE);
+    } else {
+        /* Dropdown hidden — decide whether/when to show */
+        bool past_grace = (win->typing_start_tick == 0) ||
+                          (GetTickCount() - win->typing_start_tick >= DROPDOWN_GRACE_MS);
+
+        if (!win->has_preview && past_grace) {
+            /* Not confident and past grace — show now */
+            set_dropdown_visible(win, true);
+        } else {
+            /* Confident or within grace — start idle timer */
+            win->dropdown_timer = SetTimer(win->hwnd, DROPDOWN_TIMER_ID,
+                                           DROPDOWN_DELAY_MS, NULL);
+            InvalidateRect(win->hwnd, NULL, TRUE);
+        }
+    }
 }
 
 static void update_results(LauncherWindow *win)
@@ -402,6 +435,8 @@ static void update_results(LauncherWindow *win)
         if (settings_score > 0 && win->result_count < MAX_RESULTS) {
             win->results[win->result_count].index = -1; /* sentinel */
             win->results[win->result_count].score = settings_score;
+            win->results[win->result_count].base_score = settings_score;
+            win->results[win->result_count].pinned = false;
             win->result_count++;
         }
 
@@ -438,10 +473,25 @@ static void update_results(LauncherWindow *win)
             win->results[0].index      = CALC_SENTINEL;
             win->results[0].score      = 0;
             win->results[0].base_score = 0;
+            win->results[0].pinned     = false;
             win->result_count          = keep + 1;
             win->selected              = 0;
         }
     }
+
+    /* File tier: remember the app rows, drop the previous query's file rows and ask
+     * the worker for this query. The merge happens when the answer arrives. */
+    win->app_count = win->result_count;
+    for (int i = 0; i < win->app_count; i++) {
+        win->app_results[i] = win->results[i];
+        win->app_targets[i] = win->result_targets[i];
+    }
+    free(win->file_set);
+    win->file_set = NULL;
+    win->file_gen++;
+    win->selection_touched = false;
+    if (win->query_len >= FILE_SEARCH_MIN_QUERY && win->config && win->config->index_files)
+        file_search_submit(win->query, win->file_gen);
 
     /* Trigger icon animation if the confident match changed */
     {
@@ -452,33 +502,67 @@ static void update_results(LauncherWindow *win)
         }
     }
 
-    /* Decide dropdown visibility */
-    KillTimer(win->hwnd, DROPDOWN_TIMER_ID);
-    win->dropdown_timer = 0;
+    settle_dropdown(win);
+}
 
-    if (win->result_count == 0) {
-        set_dropdown_visible(win, false);
-    } else if (win->dropdown_visible) {
-        /* Already open — keep it open, just resize + repaint */
-        int height = calc_window_height(win->result_count);
-        SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        InvalidateRect(win->hwnd, NULL, TRUE);
-    } else {
-        /* Dropdown hidden — decide whether/when to show */
-        bool past_grace = (win->typing_start_tick == 0) ||
-                          (GetTickCount() - win->typing_start_tick >= DROPDOWN_GRACE_MS);
+/* Merges the file worker's rows into the snapshotted app rows (rules in
+ * result_merge.h) and rebuilds results[]/result_targets[] from them. */
+static void merge_file_results(LauncherWindow *win)
+{
+    MergeAppInfo info[MAX_RESULTS];
+    MergedRow rows[MAX_RESULTS];
+    const FileResultSet *fs = win->file_set;
 
-        if (!win->has_preview && past_grace) {
-            /* Not confident and past grace — show now */
-            set_dropdown_visible(win, true);
-        } else {
-            /* Confident or within grace — start idle timer */
-            win->dropdown_timer = SetTimer(win->hwnd, DROPDOWN_TIMER_ID,
-                                           DROPDOWN_DELAY_MS, NULL);
-            InvalidateRect(win->hwnd, NULL, TRUE);
-        }
+    for (int i = 0; i < win->app_count; i++) {
+        bool real = win->app_results[i].index >= 0;
+        info[i].path = real ? win->app_targets[i].path : NULL;
+        info[i].icon_src = real ? win->app_targets[i].icon_src : NULL;
     }
+    int n = merge_results(win->app_results, info, win->app_count,
+                          fs ? fs->rows : NULL, fs ? fs->count : 0, rows);
+
+    /* Identity of the highlighted row: a sentinel index, or a path. */
+    int old_idx = 0;
+    wchar_t old_path[MAX_PATH] = L"";
+    if (win->selected >= 0 && win->selected < win->result_count) {
+        old_idx = win->results[win->selected].index;
+        if (old_idx >= 0 || old_idx == FILE_SENTINEL)
+            wcsncpy_s(old_path, MAX_PATH, win->result_targets[win->selected].path, _TRUNCATE);
+    }
+    int old_selected = win->selected;
+
+    int found = -1;
+    for (int i = 0; i < n; i++) {
+        SearchResult *r = &win->results[i];
+        ResultTarget *t = &win->result_targets[i];
+        if (rows[i].kind == MERGED_APP) {
+            *r = win->app_results[rows[i].src];
+            *t = win->app_targets[rows[i].src];
+        } else {
+            const FileResult *f = &fs->rows[rows[i].src];
+            r->index = FILE_SENTINEL;
+            r->score = r->base_score = f->score;
+            r->pinned = false;
+            wcsncpy_s(t->path, MAX_PATH, f->path, _TRUNCATE);
+            wcsncpy_s(t->name, 260, f->name, _TRUNCATE);
+            t->icon_src[0] = L'\0';
+            t->type = INDEX_TYPE_FILE;
+            if (!icon_cache_contains(&win->icon_cache, t->path))
+                icon_loader_request(t->path);
+        }
+        bool same = (r->index == old_idx) &&
+                    (r->index >= 0 || r->index == FILE_SENTINEL
+                         ? _wcsicmp(t->path, old_path) == 0 : true);
+        if (same && found < 0 && win->result_count > 0) found = i;
+    }
+    win->result_count = n;
+    win->selected = merge_selection_after(win->selection_touched, found, old_selected, n);
+
+    /* Don't re-arm a pending reveal timer for a late arrival. */
+    if (win->dropdown_visible || win->dropdown_timer == 0)
+        settle_dropdown(win);
+    else
+        InvalidateRect(win->hwnd, NULL, TRUE);
 }
 
 /* -----------------------------------------------------------------------
@@ -524,14 +608,25 @@ static void execute_selected(LauncherWindow *win)
         return;
     }
 
-    if (entry_idx < 0) return;
+    if (entry_idx < 0 && entry_idx != FILE_SENTINEL) return;
     /* Local copy: ShellExecuteW can pump messages, and an index-swap refresh
      * would rewrite result_targets mid-launch. */
     wchar_t path_copy[MAX_PATH];
     wcsncpy_s(path_copy, MAX_PATH, win->result_targets[win->selected].path, _TRUNCATE);
     int type = win->result_targets[win->selected].type;
 
-    if (type == INDEX_TYPE_APP) {
+    if (entry_idx == FILE_SENTINEL) {
+        /* Enter opens the file/folder; Ctrl+Enter reveals it in Explorer. */
+        if (GetKeyState(VK_CONTROL) & 0x8000) {
+            PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(path_copy);
+            if (pidl) {
+                SHOpenFolderAndSelectItems(pidl, 0, NULL, 0);
+                ILFree(pidl);
+            }
+        } else {
+            ShellExecuteW(NULL, L"open", path_copy, NULL, NULL, SW_SHOWNORMAL);
+        }
+    } else if (type == INDEX_TYPE_APP) {
         ShellExecuteW(NULL, L"open", path_copy, NULL, NULL, SW_SHOWNORMAL);
     } else {
         wchar_t cmd[MAX_PATH + 20];
@@ -556,7 +651,7 @@ static void pin_selected(LauncherWindow *win, bool pin)
     if (!win->query_memory || win->result_count == 0 || win->query[0] == L'\0') return;
 
     int entry_idx = win->results[win->selected].index;
-    if (entry_idx < 0) return;   /* SETTINGS_SENTINEL / CALC_SENTINEL */
+    if (entry_idx < 0 && entry_idx != FILE_SENTINEL) return;   /* settings/calc rows have no path; file rows can be pinned */
 
     const ResultTarget *t = &win->result_targets[win->selected];
     wchar_t path_copy[MAX_PATH];
@@ -908,6 +1003,42 @@ static void paint_query(LauncherWindow *win, HDC memDC, HDC hdc_screen, int w)
     }
 }
 
+#define FILE_ENTER_RESERVE  80   /* keeps a file row's folder text off the Enter pill */
+
+/* Parent folder of `path` (a drive root keeps its backslash), shortened in the
+ * middle with an ellipsis to fit max_px; empty when there is no room. */
+static void folder_label(HDC ref, HFONT font, const wchar_t *path, int max_px,
+                         wchar_t *out, int cap)
+{
+    const wchar_t *sl = wcsrchr(path, L'\\');
+    int len = sl ? (int)(sl - path) : 0;
+    out[0] = L'\0';
+    if (len == 2 && path[1] == L':') len = 3;
+    if (len <= 0 || len >= cap - 2 || max_px < 40) return;
+    wmemcpy(out, path, (size_t)len);
+    out[len] = L'\0';
+    if (measure_text_width(ref, font, out, len) <= max_px) return;
+
+    /* Binary search the largest number of kept characters that fits. */
+    wchar_t cut[MAX_PATH];
+    int lo = 0, hi = len - 1;
+    while (lo < hi) {
+        int keep = (lo + hi + 1) / 2;
+        int head = (keep + 1) / 2, tail = keep / 2;
+        wmemcpy(cut, path, (size_t)head);
+        cut[head] = L'\x2026';
+        wmemcpy(cut + head + 1, path + len - tail, (size_t)tail);
+        cut[head + 1 + tail] = L'\0';
+        if (measure_text_width(ref, font, cut, head + 1 + tail) <= max_px) lo = keep;
+        else hi = keep - 1;
+    }
+    int head = (lo + 1) / 2, tail = lo / 2;
+    wmemcpy(out, path, (size_t)head);
+    out[head] = L'\x2026';
+    wmemcpy(out + head + 1, path + len - tail, (size_t)tail);
+    out[head + 1 + tail] = L'\0';
+}
+
 /* Draws result row i. Caller holds the index read lock (idx). */
 static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
                              GpGraphics *g, int w, const Index *idx, int i)
@@ -916,8 +1047,19 @@ static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
     const wchar_t *display_name;
     const wchar_t *type_label;
     HICON display_icon = NULL;
+    wchar_t file_label[MAX_PATH];
+    bool is_file = false;
 
-    if (entry_idx == CALC_SENTINEL) {
+    if (entry_idx == FILE_SENTINEL) {
+        const ResultTarget *t = &win->result_targets[i];
+        display_name = t->name;
+        type_label = L"";
+        is_file = true;
+        if (!icon_cache_lookup(&win->icon_cache, t->path, &display_icon)) {
+            icon_loader_request(t->path);
+            display_icon = NULL;
+        }
+    } else if (entry_idx == CALC_SENTINEL) {
         display_name = win->calc_text;
         type_label = L"Copy answer";
     } else if (entry_idx == SETTINGS_SENTINEL) {
@@ -985,6 +1127,15 @@ static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
     TEXTMETRICW tmType;
     GetTextMetricsW(memDC, &tmType);
     int type_top = name_baseline - tmType.tmAscent;
+
+    if (is_file) {
+        /* Secondary text = parent folder, middle-ellipsized; clear of the Enter pill. */
+        int avail = w - TEXT_RIGHT_MARGIN - FILE_ENTER_RESERVE -
+                    (TEXT_LEFT_MARGIN + name_px + TYPE_LABEL_GAP);
+        folder_label(hdc_screen, win->hFontType, win->result_targets[i].path, avail,
+                     file_label, MAX_PATH);
+        type_label = file_label;
+    }
 
     RECT typeRect = { TEXT_LEFT_MARGIN + name_px + TYPE_LABEL_GAP, type_top,
                       w - TEXT_RIGHT_MARGIN, type_top + tmType.tmHeight };
@@ -1596,6 +1747,19 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         return 0;
     }
 
+    case WM_FREN_FILE_RESULTS: {
+        FileResultSet *set = (FileResultSet *)lParam;
+        if (!set) return 0;
+        if (!win || set->gen != win->file_gen || win->query_len == 0) {
+            free(set);   /* answer to a superseded keystroke */
+            return 0;
+        }
+        free(win->file_set);
+        win->file_set = set;
+        merge_file_results(win);
+        return 0;
+    }
+
     case WM_INDEX_SWAPPED:
         if (!win) break;
         on_index_swapped(win);
@@ -1704,6 +1868,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         case VK_DOWN:
             if (win->result_count > 0) {
                 win->selected = (win->selected + 1) % win->result_count;
+                win->selection_touched = true;
                 sound_play(SOUND_TICK);
                 InvalidateRect(hwnd, NULL, TRUE);
             }
@@ -1712,6 +1877,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             if (win->result_count > 0) {
                 win->selected =
                     (win->selected - 1 + win->result_count) % win->result_count;
+                win->selection_touched = true;
                 sound_play(SOUND_TICK);
                 InvalidateRect(hwnd, NULL, TRUE);
             }
@@ -1730,6 +1896,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         int i = result_row_at_y(win, (int)(short)HIWORD(lParam));
         if (i >= 0 && i != win->selected) {
             win->selected = i;
+            win->selection_touched = true;
             sound_play(SOUND_TICK);
             InvalidateRect(hwnd, NULL, TRUE);
         }
@@ -1933,6 +2100,10 @@ void window_show(LauncherWindow *win)
     win->query_len        = 0;
     win->result_count     = 0;
     win->selected         = 0;
+    win->app_count        = 0;
+    free(win->file_set);          /* an in-flight reply carries the old file_gen: dropped */
+    win->file_set         = NULL;
+    win->file_gen++;
     win->cursor_visible   = true;
     win->preview[0]       = L'\0';
     win->preview_len      = 0;
@@ -2056,6 +2227,8 @@ void window_destroy(LauncherWindow *win)
     window_hide(win);
     chips_destroy(win);
     icon_cache_free(&win->icon_cache);
+    free(win->file_set);
+    win->file_set = NULL;
 
     if (win->hFontName)        { DeleteObject(win->hFontName);        win->hFontName        = NULL; }
     if (win->hFontNameBold)    { DeleteObject(win->hFontNameBold);    win->hFontNameBold    = NULL; }
