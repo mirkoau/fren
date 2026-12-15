@@ -290,7 +290,7 @@ static int test_initials_consecutive_wins(void)
     int loose = search_score(L"vsc", L"Visual Basic Shell Creator");
 
     ASSERT(tight > loose, "consecutive initials must beat gapped boundary match");
-    ASSERT(tight == 1230, "Visual Studio Code: 800 + 3*10 + 400 = 1230");
+    ASSERT(tight == 1332, "Visual Studio Code: 800 + 3*10 + 400 + 2 short + 100 coverage = 1332");
     ASSERT(loose == 830,  "Visual Basic Shell Creator: 800 + 3*10 = 830");
 
     return fails;
@@ -303,7 +303,7 @@ static int test_initials_skip_no_bonus(void)
 
     /* 'vc' skips the 'Studio' word, so no bonus. */
     int s = search_score(L"vc", L"Visual Studio Code");
-    ASSERT(s == 820, "vc on Visual Studio Code: 800 + 2*10 = 820 (no bonus)");
+    ASSERT(s == 822, "vc on Visual Studio Code: 800 + 2*10 + 2 short = 822 (no initials bonus)");
 
     return fails;
 }
@@ -317,7 +317,7 @@ static int test_initials_single_char_no_bonus(void)
        (the prefix tier requires the query to match the start of the name).
        Word-boundary tier + 1 match + NO initials bonus (qlen < 2) = 810. */
     int s = search_score(L"c", L"Visual Studio Code");
-    ASSERT(s == 810, "1-char word-boundary match must not get initials bonus");
+    ASSERT(s == 812, "1-char word-boundary match must not get initials bonus (800 + 10 + 2 short)");
 
     return fails;
 }
@@ -332,7 +332,7 @@ static int test_initials_two_char_consecutive(void)
        'visual'), so scan falls to the word-boundary tier. Both letters
        land on consecutive words (0, 1) starting from word 0 → bonus applies. */
     int s = search_score(L"vs", L"Visual Studio Code");
-    ASSERT(s == 1220, "vs on Visual Studio Code: 800 + 2*10 + 400 = 1220");
+    ASSERT(s == 1288, "vs on Visual Studio Code: 800 + 2*10 + 400 + 2 short + 66 coverage = 1288");
 
     return fails;
 }
@@ -358,7 +358,7 @@ static int test_allcaps_acronym_boundaries(void)
        boundary, so "naw" lands on consecutive words (New, A, W) from word 0
        and earns the consecutive-initials bonus. Not a prefix of "new aws". */
     int naw = search_score(L"naw", L"New AWS");
-    ASSERT(naw == 1230, "naw -> New AWS: 800 + 3*10 + 400 = 1230 (all-caps initials)");
+    ASSERT(naw == 1318, "naw -> New AWS: 800 + 3*10 + 400 + 13 short + 75 coverage = 1318 (all-caps initials)");
 
     return fails;
 }
@@ -1334,12 +1334,93 @@ static int test_alt_name_fallback(void)
     return fails;
 }
 
+static int test_camel_and_digit_word_starts(void)
+{
+    int fails = 0;
+    printf("  test_camel_and_digit_word_starts...\n");
+
+    SearchKey k;
+    IndexEntry vs = make_entry(L"Visual Studio 2019", NULL, NULL);
+    search_key_build(&vs, &k);
+    ASSERT(k.word_count == 3, "digit run is one word: visual, studio, 2019");
+    ASSERT(wcscmp(k.initials, L"vs2") == 0, "initials are 'vs2'");
+
+    IndexEntry camel = make_entry(L"camelCaseName", NULL, NULL);
+    search_key_build(&camel, &k);
+    ASSERT(wcscmp(k.initials, L"ccn") == 0, "camelCase transitions start words");
+
+    IndexEntry py = make_entry(L"Python3", NULL, NULL);
+    search_key_build(&py, &k);
+    ASSERT(wcscmp(k.initials, L"p3") == 0, "a digit run after letters starts a word");
+    return fails;
+}
+
+static int test_digit_run_initials(void)
+{
+    int fails = 0;
+    printf("  test_digit_run_initials...\n");
+
+    int vs19 = search_score(L"vs19", L"Visual Studio 2019");
+    ASSERT(vs19 >= SCORE_WORD_BOUNDARY + 400, "'vs19' matches as consecutive initials (3 of 3 words)");
+    int vs2 = search_score(L"vs2", L"Visual Studio 2019");
+    ASSERT(vs2 >= SCORE_WORD_BOUNDARY, "'vs2' matches");
+    ASSERT(search_score(L"vs20", L"Visual Studio 2019") >= SCORE_WORD_BOUNDARY, "digits only need to be a substring of the run");
+    ASSERT(search_score(L"vs77", L"Visual Studio 2019") < SCORE_WORD_BOUNDARY, "digits that are not in the run do not match");
+    return fails;
+}
+
+static int test_initials_coverage_bonus(void)
+{
+    int fails = 0;
+    printf("  test_initials_coverage_bonus...\n");
+
+    int full = search_score(L"vsc", L"Visual Studio Code");
+    int partial = search_score(L"vsc", L"Visual Studio Code Insiders Preview");
+    ASSERT(full > partial, "3/3 words beats 3/5 words");
+    ASSERT(full - partial >= 30, "coverage bonus separates them clearly");
+    return fails;
+}
+
+static int test_multi_term_queries(void)
+{
+    int fails = 0;
+    printf("  test_multi_term_queries...\n");
+
+    int in_order = search_score(L"visual code", L"Visual Studio Code");
+    ASSERT(in_order >= 500, "'visual code' matches Visual Studio Code");
+    int reversed = search_score(L"code visual", L"Visual Studio Code");
+    ASSERT(reversed < in_order, "terms out of order score lower");
+    ASSERT(search_score(L"visual zzzz", L"Visual Studio Code") < SCORE_WORD_BOUNDARY, "every term must match");
+
+    /* multi-term only raises a weaker whole-query score. */
+    int prefix = search_score(L"visual studio", L"Visual Studio Code");
+    ASSERT(prefix >= 1500, "a whole-query prefix still wins");
+    return fails;
+}
+
+static int test_short_name_bonus(void)
+{
+    int fails = 0;
+    printf("  test_short_name_bonus...\n");
+
+    int short_name = search_score(L"note", L"Notepad");
+    int long_name = search_score(L"note", L"Notepad Plus Plus Extended Edition");
+    ASSERT(short_name > long_name, "shorter name ranks higher at the same tier");
+    ASSERT(search_score(L"pad", L"Notepad") == search_score(L"pad", L"Notepad"), "substring tier unchanged");
+    return fails;
+}
+
 int test_search_run(void)
 {
     int fails = 0;
     printf("[search]\n");
 
     fails += test_search_key_build();
+    fails += test_camel_and_digit_word_starts();
+    fails += test_digit_run_initials();
+    fails += test_initials_coverage_bonus();
+    fails += test_multi_term_queries();
+    fails += test_short_name_bonus();
     fails += test_alt_name_fallback();
     fails += test_typo_accent_and_gates();
     fails += test_topk_matches_full_sort();

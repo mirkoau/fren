@@ -27,6 +27,8 @@
 #define SCORE_MIN_THRESHOLD      55
 #define SCORE_ALIAS_BONUS       500
 #define SCORE_TYPE_APP_BONUS      5
+#define SCORE_INITIALS_COVERAGE 100   /* x matched_words / word_count, initials case only */
+#define SCORE_MULTI_TERM_INORDER 50   /* all space-separated terms found, in order */
 
 /* Confidence multiplier for an uncorroborated speculative (Program Files
  * catch-all) entry. */
@@ -47,6 +49,10 @@ static int is_word_boundary(const wchar_t *str, int pos)
      * starting a CamelWord after an acronym is caught (the 'V' in "PDFViewer").
      * Common for the dev tooling this launcher indexes. */
     if (iswupper(prev) && iswupper(cur))
+        return 1;
+    /* A run of digits is one word: only its first digit starts it ("Studio 2019",
+     * "Python3"). */
+    if (iswdigit(cur) && !iswdigit(prev))
         return 1;
     return 0;
 }
@@ -110,9 +116,14 @@ int edit_distance(const wchar_t *a, int alen, const wchar_t *b, int blen, int ma
 
 #define QUERY_KEY_MAX 260
 
+#define QUERY_MAX_TERMS 8
+
 typedef struct {
     wchar_t text[QUERY_KEY_MAX];   /* fold_char applied */
     int     len;                   /* clamped to QUERY_KEY_MAX - 1 */
+    int     term_count;            /* space-separated terms; only filled when >= 2 */
+    int     term_off[QUERY_MAX_TERMS];
+    int     term_len[QUERY_MAX_TERMS];
 } QueryKey;
 
 static void query_key_build(const wchar_t *query, QueryKey *q)
@@ -122,6 +133,16 @@ static void query_key_build(const wchar_t *query, QueryKey *q)
     for (int i = 0; i < len; i++) q->text[i] = fold_char(query[i]);
     q->text[len] = L'\0';
     q->len = len;
+
+    /* Split on spaces for multi-term matching. */
+    int n = 0;
+    for (int i = 0; i < len && n < QUERY_MAX_TERMS;) {
+        while (i < len && q->text[i] == L' ') i++;
+        int start = i;
+        while (i < len && q->text[i] != L' ') i++;
+        if (i > start) { q->term_off[n] = start; q->term_len[n] = i - start; n++; }
+    }
+    q->term_count = n >= 2 ? n : 0;
 }
 
 static int fold_into(wchar_t *dst, int cap, const wchar_t *src)
@@ -178,6 +199,22 @@ static inline bool bits_boundary(const uint64_t *bits, int pos)
 /*  Scoring (key-based)                                               */
 /* ------------------------------------------------------------------ */
 
+/* Is the digit string `needle` a substring of the digit string `word`? */
+static bool digit_run_contains(const wchar_t *word, int wlen, const wchar_t *needle, int nlen)
+{
+    for (int i = 0; i + nlen <= wlen; i++)
+        if (wcsncmp(word + i, needle, nlen) == 0) return true;
+    return false;
+}
+
+/* Number of word starts in the first `nlen` positions of a boundary bitmap. */
+static int bits_popcount(const uint64_t *bits, int nlen)
+{
+    int n = 0;
+    for (int i = 0; i < nlen; i++) n += bits_boundary(bits, i);
+    return n;
+}
+
 /* Name-tier score of a folded string with its boundary bitmap. `initials`
  * enables the consecutive-initials bonus (the alt-name fallback never gets it). */
 static int score_name_generic(const QueryKey *q, const wchar_t *name, int nlen,
@@ -190,13 +227,17 @@ static int score_name_generic(const QueryKey *q, const wchar_t *name, int nlen,
     if (qlen == nlen && wcsncmp(q->text, name, qlen) == 0)
         return SCORE_EXACT_FULL;
 
+    /* Short names are the more specific hit: a small bonus, prefix and
+     * word-boundary tiers only. */
+    int short_bonus = nlen < 20 ? 20 - nlen : 0;
+
     /* Exact prefix */
     if (wcsncmp(q->text, name, qlen) == 0) {
         int leftover = nlen - qlen;
         int bonus = 100 - (100 * leftover / nlen);
         if (bonus < 0) bonus = 0;
         if (bonus > 99) bonus = 99;
-        return SCORE_EXACT_PREFIX + bonus;
+        return SCORE_EXACT_PREFIX + bonus + short_bonus;
     }
 
     /* Word boundary (with consecutive-initials bonus) */
@@ -206,21 +247,41 @@ static int score_name_generic(const QueryKey *q, const wchar_t *name, int nlen,
         int word_idx = 0;
         int expected_word = 0;
         int all_consecutive = 1;
+        /* Matching rule: each query letter matches the first letter of the next
+         * unmatched word. A RUN of digits in the query matches ONE digit-run word
+         * if the query digits are a substring of that word's digits ("19" in
+         * "2019"; "vs19" -> "Visual Studio 2019" is 3 of 3 words). */
         for (int ni = 0; ni < nlen && qi < qlen; ni++) {
-            bool at_boundary = bits_boundary(bits, ni);
-            if (at_boundary && ni > 0) word_idx++;
+            if (!bits_boundary(bits, ni)) continue;
+            if (ni > 0) word_idx++;
 
-            if (at_boundary && name[ni] == q->text[qi]) {
+            int advance = 0;
+            if (iswdigit(name[ni]) && iswdigit(q->text[qi])) {
+                int qj = qi, wj = ni;
+                while (qj < qlen && iswdigit(q->text[qj])) qj++;
+                while (wj < nlen && iswdigit(name[wj])) wj++;
+                if (digit_run_contains(name + ni, wj - ni, q->text + qi, qj - qi))
+                    advance = qj - qi;
+            } else if (name[ni] == q->text[qi]) {
+                advance = 1;
+            }
+
+            if (advance) {
                 if (word_idx != expected_word) all_consecutive = 0;
-                qi++;
+                qi += advance;
                 boundary_matches++;
                 expected_word = word_idx + 1;
             }
         }
         if (qi == qlen) {
-            int score = SCORE_WORD_BOUNDARY + boundary_matches * 10;
-            if (initials && all_consecutive && qlen >= 2)
+            int score = SCORE_WORD_BOUNDARY + boundary_matches * 10 + short_bonus;
+            if (initials && all_consecutive && qlen >= 2) {
                 score += SCORE_INITIALS_BONUS;
+                /* Cover more of the name: "vsc" beats the 3-of-5-words match. */
+                int words = bits_popcount(bits, nlen);
+                if (words > 0)
+                    score += SCORE_INITIALS_COVERAGE * boundary_matches / words;
+            }
             return score;
         }
     }
@@ -273,9 +334,40 @@ static int score_name_generic(const QueryKey *q, const wchar_t *name, int nlen,
     return 0;
 }
 
+/* Multi-term query ("visual code"): every space-separated term must match the
+ * name (any tier but typo), left to right. Score = the weakest term + a bonus.
+ * Terms that match as plain substrings must also appear in order. */
+static int score_multi_term(const QueryKey *q, const SearchKey *k)
+{
+    int weakest = 0;
+    int from = 0;
+    for (int t = 0; t < q->term_count; t++) {
+        QueryKey tq;
+        tq.len = q->term_len[t];
+        wmemcpy(tq.text, q->text + q->term_off[t], tq.len);
+        tq.text[tq.len] = L'\0';
+        tq.term_count = 0;
+
+        int s = score_name_generic(&tq, k->name, k->name_len, k->boundary_bits, true);
+        if (s < SCORE_MIN_THRESHOLD) return 0;
+
+        const wchar_t *hit = wcsstr(k->name + from, tq.text);
+        if (hit) from = (int)(hit - k->name) + tq.len;
+        else if (wcsstr(k->name, tq.text)) return 0;   /* present, but only before the previous term */
+
+        if (t == 0 || s < weakest) weakest = s;
+    }
+    return weakest + SCORE_MULTI_TERM_INORDER;
+}
+
 static int score_name_key(const QueryKey *q, const SearchKey *k)
 {
-    return score_name_generic(q, k->name, k->name_len, k->boundary_bits, true);
+    int whole = score_name_generic(q, k->name, k->name_len, k->boundary_bits, true);
+    if (q->term_count >= 2) {
+        int multi = score_multi_term(q, k);
+        if (multi > whole) return multi;
+    }
+    return whole;
 }
 
 /* Fallback key (target exe base name): scored like a name at 3/4 weight, and
