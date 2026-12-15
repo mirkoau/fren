@@ -1,5 +1,7 @@
 #include "settings.h"
 #include "settings_widgets.h"
+#include "svc_client.h"
+#include "svc_install.h"
 #include <dwmapi.h>
 #include <wchar.h>
 #include <string.h>
@@ -333,6 +335,42 @@ static bool settings_dispatch_button(SettingsState *st, int id)
     case SET_BTN_REMOVE_DIR:
     case SET_BTN_REMOVE_ROOT:
     case SET_BTN_REMOVE_EXCL:    return settings_remove_directory(st);
+    case SET_BTN_SVC_INSTALL:
+        /* Machine-state change: always an explicit confirm, then UAC on top. */
+        if (MessageBoxW(st->hwnd,
+                L"Install the fren indexing service?\n\n"
+                L"It runs in the background as the LocalSystem account and starts with Windows. "
+                L"It lists file names from your NTFS drives and only returns files you can already "
+                L"access; it never reads file contents.\n\n"
+                L"Windows will ask for administrator permission.",
+                L"fren indexing service", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
+            svc_install_request_elevated(true, false, NULL);
+        return false;
+    case SET_BTN_SVC_UNINSTALL:
+        if (MessageBoxW(st->hwnd,
+                L"Remove the fren indexing service?\n\nWindows will ask for administrator permission.",
+                L"fren indexing service", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
+            svc_install_request_elevated(false, false, NULL);
+        return false;
+    case SET_BTN_SVC_JOURNAL: {
+        SvcStatusInfo s;
+        svc_client_status_get(&s);
+        wchar_t letter = 0;
+        for (int i = 0; s.reachable && i < s.n && !letter; i++)
+            if (s.vol[i].state == SVC_VOL_JOURNAL_ABSENT) letter = s.vol[i].letter;
+        if (!letter) return false;
+        wchar_t msg[640];
+        _snwprintf(msg, 639,
+            L"Drive %c: has no NTFS change journal, so the service cannot index it yet.\n\n"
+            L"Creating one CHANGES THE DRIVE: Windows will reserve up to 32 MB on %c: for a log "
+            L"of file changes. It is harmless and Windows creates one on most drives by default, "
+            L"but fren will not do it unless you say so, and it needs an administrator account.\n\n"
+            L"Create the change journal on %c: now?", letter, letter, letter);
+        msg[639] = L'\0';
+        if (MessageBoxW(st->hwnd, msg, L"Create USN journal", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
+            svc_client_create_journal_async(letter);
+        return false;
+    }
     case SET_BTN_ALIAS_ADD:      settings_alias_begin_add(st);  return true;
     case SET_BTN_ALIAS_EDIT:     settings_alias_begin_edit(st); return true;
     case SET_BTN_ALIAS_REMOVE:   return settings_alias_remove(st);

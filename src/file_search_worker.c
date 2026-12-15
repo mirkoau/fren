@@ -1,6 +1,7 @@
 #include "file_search_worker.h"
 #include "file_indexer.h"
 #include "everything_ipc.h"
+#include "svc_client.h"
 #include "file_search.h"
 #include "usage.h"
 #include "search.h"
@@ -250,6 +251,38 @@ static void rescore_everything(const wchar_t *q, const EverythingHit *eh, int n,
     post_set(set, ui_gen, internal);
 }
 
+/* Optional fren service (USN-journal index, rows already filtered to what this user may
+ * open). Returns true when it answered with rows or the query was superseded while
+ * waiting; false means "nothing usable" and the caller falls back to the local index. Its rows go through
+ * the same re-scoring as Everything's, so ranking, frecency and the hidden filter match. */
+static bool run_service_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
+{
+    if (!svc_client_pipe_exists()) return false;
+    SvcRow *rows = (SvcRow *)malloc(sizeof(SvcRow) * SVC_MAX_ROWS);
+    EverythingHit *eh = (EverythingHit *)malloc(sizeof(EverythingHit) * SVC_MAX_ROWS);
+    bool handled = false;
+    if (rows && eh) {
+        int n = svc_client_query(q, ui_gen, rows, SVC_MAX_ROWS, &g_file_query_gen, internal);
+        /* 0 rows (still enumerating, journal absent, nothing the user may see, or a
+         * non-NTFS drive) falls through to the local index rather than showing nothing. */
+        if (n > 0) {
+            for (int i = 0; i < n; i++) {
+                wcsncpy(eh[i].path, rows[i].path, MAX_PATH - 1);
+                eh[i].path[MAX_PATH - 1] = L'\0';
+                eh[i].flags = rows[i].flags;
+            }
+            w.prev_valid = false;
+            rescore_everything(q, eh, n, ui_gen, internal);
+            handled = true;
+        } else if (internal != g_file_query_gen) {
+            handled = true;   /* superseded while waiting */
+        }
+    }
+    free(rows);
+    free(eh);
+    return handled;
+}
+
 static void run_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
 {
     if (everything_active()) {
@@ -265,6 +298,8 @@ static void run_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
         if (internal != g_file_query_gen) return;   /* superseded while waiting */
         /* no usable reply: fall through to the local index */
     }
+
+    if (run_service_query(q, ui_gen, internal)) return;
 
     uint32_t epoch;
     const FileStore *fs = file_indexer_lock_read(&epoch);

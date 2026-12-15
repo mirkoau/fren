@@ -33,6 +33,7 @@ int test_file_indexer_run(void);
 int test_result_merge_run(void);
 int test_everything_ipc_run(void);
 int test_usn_run(void);
+int test_svc_proto_run(void);
 
 /* The suites exercise the real config/usage/etc. save+load code, which writes to
  * %APPDATA%\fren\*.json — the very files the user's running fren reads. Without
@@ -149,6 +150,7 @@ int main(void)
     failures += test_result_merge_run();
     failures += test_everything_ipc_run();
     failures += test_usn_run();
+    failures += test_svc_proto_run();
 
     restore_user_data();
 

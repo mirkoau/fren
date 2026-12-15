@@ -51,6 +51,8 @@ add_executable(fren WIN32
     src/file_search_worker.c
     src/result_merge.c
     src/everything_ipc.c
+    src/svc_proto.c
+    src/svc_client.c
     src/svc_install.c
     vendor/cJSON.c
     res/fren.rc
@@ -100,8 +102,11 @@ add_executable(fren_tests
     tests/test_result_merge.c
     tests/test_everything_ipc.c
     tests/test_usn.c
+    tests/test_svc_proto.c
     src/usn_parse.c
     src/usn_index.c
+    src/svc_proto.c
+    src/svc_client.c
     src/result_merge.c
     src/everything_ipc.c
     src/file_indexer.c
@@ -145,13 +150,15 @@ add_executable(fren_tests
 # Optional LocalSystem indexing service (installed on demand by `fren.exe --install-service`).
 add_executable(fren_svc
     src/svc_main.c
+    src/svc_proto.c
     src/usn_parse.c
     src/usn_index.c
+    src/file_search.c
     src/file_store.c
     src/fold.c
 )
 target_include_directories(fren_svc PRIVATE src)
-target_link_libraries(fren_svc PRIVATE advapi32)
+target_link_libraries(fren_svc PRIVATE advapi32 wtsapi32)
 target_compile_definitions(fren_svc PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS

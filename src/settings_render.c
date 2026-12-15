@@ -1,5 +1,6 @@
 #include "settings_widgets.h"
 #include "file_indexer.h"
+#include "svc_client.h"
 #include <wchar.h>
 #include <string.h>
 #include <stdio.h>
@@ -386,14 +387,39 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
 #define FILES_ROWS     3
 static int files_row_top(int i) { return SET_CONTENT_Y + i * (FILES_ROW_H + FILES_ROW_GAP); }
 
+/* Optional indexing service block below the status line: title, status text, buttons. */
+#define SVC_TITLE_Y  (SET_CONTENT_Y + FILES_ROWS * (FILES_ROW_H + FILES_ROW_GAP) + 36)
+#define SVC_STATUS_Y (SVC_TITLE_Y + 24)
+#define SVC_BTN_Y    (SVC_STATUS_Y + 58)
+
+/* First volume whose USN journal is absent, or 0. */
+static wchar_t svc_absent_volume(const SvcStatusInfo *s)
+{
+    for (int i = 0; s->reachable && i < s->n; i++)
+        if (s->vol[i].state == SVC_VOL_JOURNAL_ABSENT) return s->vol[i].letter;
+    return 0;
+}
+
 static void build_files(SettingsState *st, SettingsItem *o, int *n, int max)
 {
-    (void)st;
     static const int ids[FILES_ROWS] = { SET_TOG_FILES, SET_TOG_HIDDEN, SET_TOG_EVERYTHING };
     for (int i = 0; i < FILES_ROWS; i++) {
         int ty = files_row_top(i) + (FILES_ROW_H - SET_TOGGLE_H) / 2;
         push_item(o, n, max, SI_TOGGLE, ids[i], false,
                   SET_ROW_RIGHT - SET_TOGGLE_W, ty, SET_ROW_RIGHT, ty + SET_TOGGLE_H);
+    }
+
+    SvcStatusInfo s;
+    svc_client_status_get(&s);
+    int bh = 19 + SET_BTN_PY * 2;
+    const wchar_t *lbl = s.installed ? L"Remove service" : L"Install service";
+    int w = set_measure(st->hFontBody, lbl) + SET_BTN_PX * 2;
+    push_item(o, n, max, SI_BUTTON, s.installed ? SET_BTN_SVC_UNINSTALL : SET_BTN_SVC_INSTALL, false,
+              SET_CONTENT_X, SVC_BTN_Y, SET_CONTENT_X + w, SVC_BTN_Y + bh);
+    if (svc_absent_volume(&s)) {
+        int jw = set_measure(st->hFontBody, L"Create USN journal...") + SET_BTN_PX * 2;
+        int jx = SET_CONTENT_X + w + 12;
+        push_item(o, n, max, SI_BUTTON, SET_BTN_SVC_JOURNAL, false, jx, SVC_BTN_Y, jx + jw, SVC_BTN_Y + bh);
     }
 }
 
@@ -774,6 +800,47 @@ static void paint_files_text(SettingsState *st, HDC dc)
     RECT s = { SET_CONTENT_X, files_row_top(FILES_ROWS) + 4, SET_ROW_RIGHT,
                files_row_top(FILES_ROWS) + 4 + GEN_TITLE_H };
     DrawTextW(dc, status, -1, &s, DT_LEFT | DT_TOP | DT_SINGLELINE);
+
+    /* optional indexing service */
+    SvcStatusInfo si;
+    svc_client_status_get(&si);
+    wchar_t txt[512];
+    if (!si.installed) {
+        wcscpy(txt, L"Not installed. It adds a Windows service (runs as LocalSystem, starts with "
+                    L"Windows) that indexes NTFS drives from the file-change journal, for instant "
+                    L"results without fren's own crawl. Windows asks for administrator permission.");
+    } else if (!si.reachable) {
+        wcscpy(txt, L"Installed, but not answering yet (it may still be starting).");
+    } else {
+        wchar_t part[64];
+        txt[0] = L'\0';
+        for (int i = 0; i < si.n; i++) {
+            const SvcVolume *v = &si.vol[i];
+            if (v->state == SVC_VOL_READY)
+                _snwprintf(part, 63, L"%c: ready (%llu files)   ", v->letter, (unsigned long long)v->files);
+            else if (v->state == SVC_VOL_JOURNAL_ABSENT)
+                _snwprintf(part, 63, L"%c: no change journal   ", v->letter);
+            else if (v->state == SVC_VOL_ENUMERATING)
+                _snwprintf(part, 63, L"%c: scanning...   ", v->letter);
+            else
+                _snwprintf(part, 63, L"%c: error   ", v->letter);
+            part[63] = L'\0';
+            if (wcslen(txt) + wcslen(part) < ARRAYSIZE(txt) - 1) wcscat(txt, part);
+        }
+        if (si.n == 0) wcscpy(txt, L"Running, but it found no NTFS drives.");
+        if (si.last_create == SVC_CREATE_ACCEPTED)
+            wcscat(txt, L"Journal requested.");
+        else if (si.last_create == SVC_CREATE_NOT_ALLOWED)
+            wcscat(txt, L"Journal request refused: needs an administrator account.");
+        else if (si.last_create >= 0)
+            wcscat(txt, L"Journal request not applied.");
+    }
+    SetTextColor(dc, SET_TXT_WHITE);
+    RECT tt = { SET_CONTENT_X, SVC_TITLE_Y, SET_ROW_RIGHT, SVC_TITLE_Y + GEN_TITLE_H };
+    DrawTextW(dc, L"Indexing service (optional)", -1, &tt, DT_LEFT | DT_TOP | DT_SINGLELINE);
+    SetTextColor(dc, SET_TXT_60);
+    RECT td = { SET_CONTENT_X, SVC_STATUS_Y, SET_ROW_RIGHT, SVC_STATUS_Y + 54 };
+    DrawTextW(dc, txt, -1, &td, DT_LEFT | DT_TOP | DT_WORDBREAK);
 }
 
 static void paint_general_text(SettingsState *st, HDC dc)
@@ -1086,6 +1153,9 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
             case SET_BTN_BLOCK_REMOVE: lbl = L"Remove"; icon = 2; break;
             case SET_BTN_ALIAS_EDIT: lbl = L"Edit"; icon = 0; break;
             case SET_BTN_CANCEL: lbl = L"Cancel"; icon = 0; break;
+            case SET_BTN_SVC_INSTALL: lbl = L"Install service"; icon = 0; break;
+            case SET_BTN_SVC_UNINSTALL: lbl = L"Remove service"; icon = 0; break;
+            case SET_BTN_SVC_JOURNAL: lbl = L"Create USN journal..."; icon = 0; break;
             default: lbl = L""; icon = 0; break;
             }
             draw_button(g, memDC, st->hFontBody, &it->rect, lbl, icon,
