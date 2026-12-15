@@ -58,7 +58,7 @@ static void settings_do_revert(SettingsState *st)
     if (r != IDYES) return;
     config_defaults(st->cfg);
     if (st->aliases) aliases_restore_defaults(st->aliases);
-    if (st->blocklist) st->blocklist->count = 0;
+    if (st->blocklist) blocklist_clear(st->blocklist);
     st->list_sel = -1;
     st->editing = false;
     settings_caret_stop(st);

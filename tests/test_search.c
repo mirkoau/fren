@@ -1188,6 +1188,93 @@ static int test_search_key_build(void)
     return fails;
 }
 
+static const IndexEntry *g_ref_entries;
+
+static int ref_score(const wchar_t *q, const IndexEntry *e)
+{
+    int raw = search_score_full(q, e);
+    if (raw < 55) return -1;
+    int s = raw - path_depth_penalty(e->path);
+    if (e->type == INDEX_TYPE_APP) s += 5;
+    return s < 0 ? 0 : s;
+}
+
+static int ref_cmp(const void *a, const void *b)
+{
+    int ia = *(const int *)a, ib = *(const int *)b;
+    int sa = ref_score(L"item", &g_ref_entries[ia]), sb = ref_score(L"item", &g_ref_entries[ib]);
+    if (sa != sb) return sb - sa;
+    int la = (int)wcslen(g_ref_entries[ia].name), lb = (int)wcslen(g_ref_entries[ib].name);
+    if (la != lb) return la - lb;
+    return _wcsicmp(g_ref_entries[ia].name, g_ref_entries[ib].name);
+}
+
+static int test_topk_matches_full_sort(void)
+{
+    int fails = 0;
+    printf("  test_topk_matches_full_sort...\n");
+
+    enum { N = 2000 };
+    IndexEntry *entries = (IndexEntry *)calloc(N, sizeof(IndexEntry));
+    int *order = (int *)malloc(N * sizeof(int));
+    if (!entries || !order) { free(entries); free(order); ASSERT(0, "alloc"); return fails; }
+    for (int i = 0; i < N; i++) {
+        /* Varied lengths and prefixes so scores spread across tiers/ties. */
+        int pad = (i * 7) % 23;
+        wchar_t tail[40] = L"";
+        for (int k = 0; k < pad; k++) tail[k] = L'a' + (k + i) % 26;
+        tail[pad] = L'\0';
+        switch (i % 4) {
+            case 0: _snwprintf(entries[i].name, 260, L"Item%d%s", i, tail); break;
+            case 1: _snwprintf(entries[i].name, 260, L"My Item %d%s", i, tail); break;
+            case 2: _snwprintf(entries[i].name, 260, L"Bigitem%d%s", i, tail); break;
+            default: _snwprintf(entries[i].name, 260, L"Other%d", i); break;
+        }
+        _snwprintf(entries[i].path, MAX_PATH, L"C:\\d%d\\x\\%d.exe", i % 9, i);
+        entries[i].type = (i % 3) ? INDEX_TYPE_APP : INDEX_TYPE_FILE;
+        order[i] = i;
+    }
+
+    g_ref_entries = entries;
+    qsort(order, N, sizeof(int), ref_cmp);
+
+    SearchResult results[MAX_RESULTS];
+    int n = search_query_ek(L"item", entries, N, NULL, NULL, NULL, NULL, results);
+    ASSERT(n == MAX_RESULTS, "top-K returns MAX_RESULTS rows");
+    for (int r = 0; r < n; r++) {
+        ASSERT(ref_score(L"item", &entries[results[r].index]) ==
+               ref_score(L"item", &entries[order[r]]), "row score equals reference sort");
+        ASSERT(wcscmp(entries[results[r].index].name, entries[order[r]].name) == 0,
+               "row order equals reference full sort");
+    }
+    free(entries);
+    free(order);
+    return fails;
+}
+
+static int test_pathmap_lookup(void)
+{
+    int fails = 0;
+    printf("  test_pathmap_lookup...\n");
+    IndexEntry e[3];
+    memset(e, 0, sizeof(e));
+    wcscpy(e[0].path, L"C:\\A\\one.exe");
+    wcscpy(e[1].path, L"C:\\B\\two.exe");
+    wcscpy(e[2].path, L"C:\\a\\ONE.exe");     /* case-variant duplicate of [0] */
+    int slots[64], size = 0;
+    pathmap_build(e, 3, slots, &size);
+    ASSERT(size >= 6 && (size & (size - 1)) == 0, "size is a pow2 >= 2*count");
+
+    /* search_query resolves through the map exactly as through the linear scan. */
+    SearchKey keys[3];
+    for (int i = 0; i < 3; i++) { wcscpy(e[i].name, L"One"); search_key_build(&e[i], &keys[i]); }
+    SearchResult with_map[MAX_RESULTS], linear[MAX_RESULTS];
+    int a = search_query(L"one", e, keys, slots, size, 3, NULL, NULL, NULL, NULL, with_map);
+    int b = search_query(L"one", e, keys, NULL, 0, 3, NULL, NULL, NULL, NULL, linear);
+    ASSERT(a == b && a == 3, "same match count with and without the map");
+    return fails;
+}
+
 static int test_typo_accent_and_gates(void)
 {
     int fails = 0;
@@ -1222,6 +1309,8 @@ int test_search_run(void)
 
     fails += test_search_key_build();
     fails += test_typo_accent_and_gates();
+    fails += test_topk_matches_full_sort();
+    fails += test_pathmap_lookup();
     fails += test_exact_prefix();
     fails += test_case_insensitive();
     fails += test_prefix_beats_substring();

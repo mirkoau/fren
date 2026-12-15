@@ -1,6 +1,7 @@
 #include "blocklist.h"
 #include "file_util.h"
 #include "json_io.h"
+#include "path_hash.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,11 +16,30 @@ void blocklist_init(BlockList *bl)
     memset(bl, 0, sizeof(*bl));
 }
 
+static void table_rebuild(BlockList *bl)
+{
+    memset(bl->table, 0, sizeof(bl->table));
+    for (int i = 0; i < bl->count; i++) {
+        unsigned p = path_hash_i(bl->entries[i].path) & (BLOCK_TABLE_SIZE - 1);
+        while (bl->table[p]) p = (p + 1) & (BLOCK_TABLE_SIZE - 1);
+        bl->table[p] = (short)(i + 1);
+    }
+}
+
+void blocklist_clear(BlockList *bl)
+{
+    if (!bl) return;
+    bl->count = 0;
+    table_rebuild(bl);
+}
+
 bool blocklist_contains(const BlockList *bl, const wchar_t *path)
 {
-    if (!bl || !path || !path[0]) return false;
-    for (int i = 0; i < bl->count; i++) {
-        if (_wcsicmp(bl->entries[i].path, path) == 0) return true;
+    if (!bl || !path || !path[0] || bl->count == 0) return false;
+    unsigned p = path_hash_i(path) & (BLOCK_TABLE_SIZE - 1);
+    while (bl->table[p]) {
+        if (_wcsicmp(bl->entries[bl->table[p] - 1].path, path) == 0) return true;
+        p = (p + 1) & (BLOCK_TABLE_SIZE - 1);
     }
     return false;
 }
@@ -35,6 +55,7 @@ bool blocklist_add(BlockList *bl, const wchar_t *path, const wchar_t *name)
     wcsncpy_s(e->path, MAX_PATH, path, _TRUNCATE);
     if (name) wcsncpy_s(e->name, 260, name, _TRUNCATE);
     bl->count++;
+    table_rebuild(bl);
     return true;
 }
 
@@ -44,6 +65,7 @@ bool blocklist_remove_at(BlockList *bl, int index)
     for (int i = index; i < bl->count - 1; i++)
         bl->entries[i] = bl->entries[i + 1];
     bl->count--;
+    table_rebuild(bl);
     return true;
 }
 
@@ -73,6 +95,7 @@ void blocklist_load_from(BlockList *bl, const wchar_t *json_path)
     }
 
     cJSON_Delete(root);
+    table_rebuild(bl);
 }
 
 void blocklist_load(BlockList *bl)

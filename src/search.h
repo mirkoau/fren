@@ -10,8 +10,8 @@
 
 #define MAX_RESULTS 6
 
-/* Upper bound on entries search_query ranks; must cover MAX_INDEX_ENTRIES
- * (static-asserted in indexer.h) so no match is dropped before sorting. */
+/* Upper bound on index size; MAX_INDEX_ENTRIES must not exceed it
+ * (static-asserted in indexer.h). */
 #define SEARCH_MAX_CANDIDATES 16384
 
 /* Word-boundary scoring tier. Shared because window.c gates the autocomplete
@@ -91,12 +91,19 @@ int search_score_full(const wchar_t *query, const IndexEntry *entry);
  * `usage`, `query_memory`, `aliases`, and `blocklist` may be NULL. Entries whose
  * path is in `blocklist` are skipped entirely (never scored, never pinned). */
 int search_query(const wchar_t *query,
-                 const IndexEntry *entries, const SearchKey *keys, int entry_count,
+                 const IndexEntry *entries, const SearchKey *keys,
+                 const int *path_slots, int path_size, int entry_count,
                  const UsageData *usage,
                  const QueryMemory *query_memory,
                  const AliasData *aliases,
                  const BlockList *blocklist,
                  SearchResult *results);
+
+/* Open-addressed case-insensitive path -> entry map (slots hold index + 1,
+ * 0 = empty). `slots` must have room for the pow2 size written to *size_out
+ * (>= 2 * count, min 16). Built by index_finalize; search_query uses it to
+ * resolve pins without a linear scan (NULL slots = linear fallback). */
+void pathmap_build(const IndexEntry *entries, int count, int *slots, int *size_out);
 
 /* Depth penalty applied inside search_query before the usage multiplier.
    Returns 0 for depths 0–3, else (depth - 3) * 15. Depth = count of '\' in path. */

@@ -3,6 +3,7 @@
 #include "query_memory.h"
 #include "aliases.h"
 #include "blocklist.h"
+#include "path_hash.h"
 #include <wchar.h>
 #include <wctype.h>
 #include <string.h>
@@ -30,8 +31,6 @@
  * catch-all) entry. */
 #define CONFIDENCE_SPECULATIVE  0.3
 
-static const IndexEntry *g_sort_entries;
-static const SearchKey  *g_sort_keys;
 
 static int is_word_boundary(const wchar_t *str, int pos)
 {
@@ -413,23 +412,70 @@ int search_score_full(const wchar_t *query, const IndexEntry *entry)
     return score_full_key(&q, &k);
 }
 
-static int result_compare(const void *a, const void *b)
+/* True if `a` ranks ahead of `b`: score desc, then shorter name, then
+ * alphabetical. */
+static bool result_better(const SearchResult *a, const SearchResult *b,
+                          const IndexEntry *entries, const SearchKey *keys)
 {
-    const SearchResult *ra = (const SearchResult *)a;
-    const SearchResult *rb = (const SearchResult *)b;
+    if (a->score != b->score) return a->score > b->score;
+    int la = keys[a->index].name_len, lb = keys[b->index].name_len;
+    if (la != lb) return la < lb;
+    return _wcsicmp(entries[a->index].name, entries[b->index].name) < 0;
+}
 
-    /* Descending by score */
-    if (rb->score != ra->score) return rb->score - ra->score;
-
-    /* Tie-break: shorter name first */
-    {
-        int la = g_sort_keys[ra->index].name_len;
-        int lb = g_sort_keys[rb->index].name_len;
-        if (la != lb) return la - lb;
+/* Bounded sorted insert: keeps the best `k` results seen so far in `top`. */
+static void topk_insert(SearchResult *top, int *n, int k, const SearchResult *r,
+                        const IndexEntry *entries, const SearchKey *keys)
+{
+    int pos = *n;
+    if (*n == k) {
+        if (!result_better(r, &top[k - 1], entries, keys)) return;
+        pos = k - 1;
+    } else {
+        (*n)++;
     }
+    while (pos > 0 && result_better(r, &top[pos - 1], entries, keys)) {
+        top[pos] = top[pos - 1];
+        pos--;
+    }
+    top[pos] = *r;
+}
 
-    /* Tie-break: alphabetical */
-    return _wcsicmp(g_sort_entries[ra->index].name, g_sort_entries[rb->index].name);
+/* ------------------------------------------------------------------ */
+/*  Path map: case-insensitive path -> entry index                    */
+/* ------------------------------------------------------------------ */
+
+void pathmap_build(const IndexEntry *entries, int count, int *slots, int *size_out)
+{
+    int size = 16;
+    while (size < count * 2) size <<= 1;
+    memset(slots, 0, sizeof(int) * (size_t)size);
+    for (int i = 0; i < count; i++) {
+        unsigned p = path_hash_i(entries[i].path) & (unsigned)(size - 1);
+        bool dup = false;
+        while (slots[p]) {
+            if (_wcsicmp(entries[slots[p] - 1].path, entries[i].path) == 0) { dup = true; break; }
+            p = (p + 1) & (unsigned)(size - 1);
+        }
+        if (!dup) slots[p] = i + 1;   /* first entry with a given path wins */
+    }
+    *size_out = size;
+}
+
+static int pathmap_find(const IndexEntry *entries, int count,
+                        const int *slots, int size, const wchar_t *path)
+{
+    if (slots == NULL || size <= 0) {   /* no map (tests): linear fallback */
+        for (int j = 0; j < count; j++)
+            if (_wcsicmp(entries[j].path, path) == 0) return j;
+        return -1;
+    }
+    unsigned p = path_hash_i(path) & (unsigned)(size - 1);
+    while (slots[p]) {
+        if (_wcsicmp(entries[slots[p] - 1].path, path) == 0) return slots[p] - 1;
+        p = (p + 1) & (unsigned)(size - 1);
+    }
+    return -1;
 }
 
 /* Once-per-query alias lookup against the case-folded query, or NULL. */
@@ -505,118 +551,118 @@ static bool score_entry(const QueryKey *q, const IndexEntry *e, const SearchKey 
     return true;
 }
 
-/* Pin step (absolute top placement): each query-memory pin for `query` is
- * lifted out of the ranked all[] (index -1 marks it taken) or, if it didn't
- * score, resurrected from the index. Writes pins to pinned[] ordered by
- * strength desc, then score desc, and returns how many. */
-static int collect_pins(const wchar_t *query,
+/* A query-memory pin resolved against the index before the scan. */
+typedef struct {
+    int          index;      /* entry index */
+    double       strength;
+    bool         scored;     /* the scan produced a real SearchResult for it */
+    SearchResult sr;
+} PinSlot;
+
+/* Resolve each pin for `query` to an entry index up front (via the path map),
+ * dropping stale or user-blocked ones, so the scan can route a pinned entry
+ * straight to the pin list instead of the top-K. */
+static int resolve_pins(const wchar_t *query,
                         const IndexEntry *entries, int entry_count,
+                        const int *path_slots, int path_size,
                         const QueryMemory *query_memory,
                         const BlockList *blocklist,
-                        SearchResult *all, int match_count,
-                        SearchResult *pinned)
+                        PinSlot *slots)
 {
     if (query_memory == NULL) return 0;
 
-    double pinned_strength[MAX_QUERY_PINS];
-    int n_pinned = 0;
     QueryPin pins[MAX_QUERY_PINS];
     ULONGLONG now = (ULONGLONG)time(NULL);
     int n_pins = query_memory_lookup(query_memory, query, now, pins, MAX_QUERY_PINS);
 
+    int n = 0;
     for (int p = 0; p < n_pins; p++) {
-        int found = -1;
-        for (int j = 0; j < match_count; j++) {
-            if (all[j].index >= 0 &&
-                _wcsicmp(entries[all[j].index].path, pins[p].path) == 0) {
-                found = j;
-                break;
-            }
-        }
-        if (found >= 0) {
-            pinned[n_pinned] = all[found];
-            pinned_strength[n_pinned++] = pins[p].strength;
-            all[found].index = -1;
-            continue;
-        }
-        /* Not scored — resurrect if the path is in the index, unless the
-         * user has blocked it (a stale pin must not bring it back). */
-        if (blocklist != NULL && blocklist_contains(blocklist, pins[p].path))
-            continue;
-        for (int j = 0; j < entry_count; j++) {
-            if (_wcsicmp(entries[j].path, pins[p].path) == 0) {
-                pinned[n_pinned].index = j;
-                pinned[n_pinned].base_score = 1;
-                pinned[n_pinned].score = 1;
-                pinned_strength[n_pinned++] = pins[p].strength;
-                break;
-            }
-        }
+        int idx = pathmap_find(entries, entry_count, path_slots, path_size, pins[p].path);
+        if (idx < 0) continue;
+        /* A stale pin must not bring back an entry the user blocked. */
+        if (blocklist != NULL && blocklist_contains(blocklist, entries[idx].path)) continue;
+        bool dup = false;
+        for (int s = 0; s < n; s++) if (slots[s].index == idx) { dup = true; break; }
+        if (dup) continue;
+        slots[n].index = idx;
+        slots[n].strength = pins[p].strength;
+        slots[n].scored = false;
+        n++;
     }
-
-    /* Insertion sort, N <= MAX_QUERY_PINS. */
-    for (int a = 1; a < n_pinned; a++) {
-        SearchResult sr = pinned[a];
-        double st = pinned_strength[a];
-        int b = a - 1;
-        while (b >= 0 &&
-               (pinned_strength[b] < st ||
-                (pinned_strength[b] == st && pinned[b].score < sr.score))) {
-            pinned[b + 1] = pinned[b];
-            pinned_strength[b + 1] = pinned_strength[b];
-            b--;
-        }
-        pinned[b + 1] = sr;
-        pinned_strength[b + 1] = st;
-    }
-    return n_pinned;
+    return n;
 }
 
 int search_query(const wchar_t *query,
-                 const IndexEntry *entries, const SearchKey *keys, int entry_count,
+                 const IndexEntry *entries, const SearchKey *keys,
+                 const int *path_slots, int path_size, int entry_count,
                  const UsageData *usage,
                  const QueryMemory *query_memory,
                  const AliasData *aliases,
                  const BlockList *blocklist,
                  SearchResult *results)
 {
-    /* Sized to hold every index entry so no match is dropped before ranking
-     * (a fixed cap in index order would lose a late scanner's exact match to
-     * thousands of earlier loose ones). `static`: search runs single-threaded
-     * on the UI thread under the indexer read lock, the same invariant
-     * g_sort_entries relies on. */
-    static SearchResult all[SEARCH_MAX_CANDIDATES];
-    int match_count = 0;
-
     if (wcslen(query) == 0) return 0;
 
     const Alias *active_alias = query_alias(aliases, query);
     QueryKey qkey;
     query_key_build(query, &qkey);
 
-    for (int i = 0; i < entry_count && match_count < SEARCH_MAX_CANDIDATES; i++) {
-        if (!score_entry(&qkey, &entries[i], &keys[i], usage, active_alias, &all[match_count]))
+    PinSlot pins[MAX_QUERY_PINS];
+    int n_pins = resolve_pins(query, entries, entry_count, path_slots, path_size,
+                              query_memory, blocklist, pins);
+
+    enum { TOPK = MAX_RESULTS + MAX_QUERY_PINS };
+    SearchResult top[TOPK];
+    int n_top = 0;
+
+    for (int i = 0; i < entry_count; i++) {
+        SearchResult r;
+        if (!score_entry(&qkey, &entries[i], &keys[i], usage, active_alias, &r))
             continue;
         /* User-hidden entries never make the results. Checked after scoring so
-         * only actual matches pay for the blocklist's linear scan. */
+         * only actual matches pay for the (O(1)) blocklist lookup. */
         if (blocklist != NULL && blocklist_contains(blocklist, entries[i].path))
             continue;
-        all[match_count++].index = i;
+        r.index = i;
+
+        bool pinned = false;
+        for (int s = 0; s < n_pins; s++) {
+            if (pins[s].index == i) {
+                pins[s].sr = r;
+                pins[s].scored = true;
+                pinned = true;
+                break;
+            }
+        }
+        if (!pinned) topk_insert(top, &n_top, TOPK, &r, entries, keys);
     }
 
-    g_sort_entries = entries;
-    g_sort_keys = keys;
-    qsort(all, match_count, sizeof(SearchResult), result_compare);
+    /* A pin whose entry didn't score is resurrected with score 1. */
+    for (int s = 0; s < n_pins; s++) {
+        if (pins[s].scored) continue;
+        pins[s].sr.index = pins[s].index;
+        pins[s].sr.base_score = 1;
+        pins[s].sr.score = 1;
+    }
 
-    SearchResult pinned[MAX_QUERY_PINS];
-    int n_pinned = collect_pins(query, entries, entry_count, query_memory,
-                                blocklist, all, match_count, pinned);
+    /* Insertion sort, N <= MAX_QUERY_PINS: strength desc, then score desc. */
+    for (int a = 1; a < n_pins; a++) {
+        PinSlot cur = pins[a];
+        int b = a - 1;
+        while (b >= 0 &&
+               (pins[b].strength < cur.strength ||
+                (pins[b].strength == cur.strength && pins[b].sr.score < cur.sr.score))) {
+            pins[b + 1] = pins[b];
+            b--;
+        }
+        pins[b + 1] = cur;
+    }
 
     /* Pinned first, then the ranked rest in order. */
     int count = 0;
-    for (int j = 0; j < n_pinned && count < MAX_RESULTS; j++)
-        results[count++] = pinned[j];
-    for (int j = 0; j < match_count && count < MAX_RESULTS; j++)
-        if (all[j].index >= 0) results[count++] = all[j];
+    for (int j = 0; j < n_pins && count < MAX_RESULTS; j++)
+        results[count++] = pins[j].sr;
+    for (int j = 0; j < n_top && count < MAX_RESULTS; j++)
+        results[count++] = top[j];
     return count;
 }

@@ -190,6 +190,38 @@ static int test_blocked_pin_not_resurrected(void)
     return fails;
 }
 
+static int test_hash_set_membership(void)
+{
+    int fails = 0;
+    printf("  test_hash_set_membership...\n");
+
+    BlockList *bl = (BlockList *)malloc(sizeof(BlockList));
+    blocklist_init(bl);
+    wchar_t p[MAX_PATH];
+    for (int i = 0; i < MAX_BLOCKED_ENTRIES; i++) {
+        swprintf(p, MAX_PATH, L"C:\\apps\\app%d.exe", i);
+        ASSERT(blocklist_add(bl, p, L"x"), "add fills to capacity");
+    }
+    ASSERT(blocklist_contains(bl, L"c:\\APPS\\APP137.EXE"), "case-insensitive hit");
+    ASSERT(!blocklist_contains(bl, L"C:\\apps\\app999.exe"), "miss");
+
+    /* Removing from the middle keeps every other entry reachable. */
+    ASSERT(blocklist_remove_at(bl, 100), "remove");
+    ASSERT(!blocklist_contains(bl, L"C:\\apps\\app100.exe"), "removed entry gone");
+    int found = 0;
+    for (int i = 0; i < MAX_BLOCKED_ENTRIES; i++) {
+        if (i == 100) continue;
+        swprintf(p, MAX_PATH, L"C:\\apps\\app%d.exe", i);
+        if (blocklist_contains(bl, p)) found++;
+    }
+    ASSERT(found == MAX_BLOCKED_ENTRIES - 1, "all remaining entries still found");
+
+    blocklist_clear(bl);
+    ASSERT(!blocklist_contains(bl, L"C:\\apps\\app1.exe"), "clear empties the set");
+    free(bl);
+    return fails;
+}
+
 int test_blocklist_run(void)
 {
     int fails = 0;
@@ -201,6 +233,7 @@ int test_blocklist_run(void)
     fails += test_save_load_roundtrip();
     fails += test_search_skips_blocked();
     fails += test_blocked_pin_not_resurrected();
+    fails += test_hash_set_membership();
 
     printf("[blocklist] %d failures\n\n", fails);
     return fails;

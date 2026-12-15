@@ -18,9 +18,14 @@ typedef struct {
     wchar_t name[260];        /* display name, for the settings list */
 } BlockEntry;
 
+#define BLOCK_TABLE_SIZE 1024   /* pow2, 4x MAX_BLOCKED_ENTRIES */
+
 typedef struct BlockList {
     BlockEntry entries[MAX_BLOCKED_ENTRIES];
     int        count;
+    /* Open-addressed hash set over entries[].path (entry index + 1; 0 = empty),
+     * rebuilt by every mutator so blocklist_contains is O(1). */
+    short      table[BLOCK_TABLE_SIZE];
 } BlockList;
 
 void blocklist_init(BlockList *bl);
@@ -32,6 +37,9 @@ void blocklist_load_from(BlockList *bl, const wchar_t *json_path);
 /* Writes %APPDATA%\fren\blocklist.json. Silent on failure. */
 void blocklist_save(const BlockList *bl);
 void blocklist_save_to(const BlockList *bl, const wchar_t *json_path);
+
+/* Drop every entry (and the lookup table). */
+void blocklist_clear(BlockList *bl);
 
 /* Case-insensitive membership test on `path`. NULL list -> false. */
 bool blocklist_contains(const BlockList *bl, const wchar_t *path);
