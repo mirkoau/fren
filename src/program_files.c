@@ -148,7 +148,6 @@ static void pf_scan_cb(const wchar_t *full_path, void *user)
 
     if (!dedup_try_insert_named(ctx->dedup, full_path, desc)) return;
 
-    HICON icon = icon_get_for_path(full_path);
     IndexEntry *e = &ctx->idx->entries[ctx->idx->count];
     memset(e, 0, sizeof(*e));
     wcsncpy(e->name, desc, 259);             e->name[259] = L'\0';
@@ -159,7 +158,6 @@ static void pf_scan_cb(const wchar_t *full_path, void *user)
     /* The catch-all walk indexes exes with no launchability declaration, so its
      * entries are speculative — search demotes uncorroborated ones. */
     e->source = ENTRY_SOURCE_SPECULATIVE;
-    e->icon = icon;
     ctx->idx->count++;
 }
 

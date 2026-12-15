@@ -25,23 +25,16 @@ typedef struct {
 } ScanCtx;
 
 static void index_add_entry(Index *idx, const wchar_t *name,
-                            const wchar_t *path, int type, HICON icon,
-                            DedupSet *dedup)
+                            const wchar_t *path, int type, DedupSet *dedup)
 {
-    if (idx->count >= MAX_INDEX_ENTRIES) {
-        if (icon) DestroyIcon(icon);
-        return;
-    }
+    if (idx->count >= MAX_INDEX_ENTRIES) return;
     /* Apps collapse on display name across sources (Start Menu wins by
        running first); files keep path-only dedup so same-named files in
        different dirs remain distinct. */
     bool ok = (type == INDEX_TYPE_APP)
         ? dedup_try_insert_named(dedup, path, name)
         : dedup_try_insert(dedup, path);
-    if (!ok) {
-        if (icon) DestroyIcon(icon);
-        return;
-    }
+    if (!ok) return;
     IndexEntry *e = &idx->entries[idx->count];
     memset(e, 0, sizeof(*e));
     wcsncpy(e->name, name, 259);
@@ -49,7 +42,6 @@ static void index_add_entry(Index *idx, const wchar_t *name,
     wcsncpy(e->path, path, MAX_PATH - 1);
     e->path[MAX_PATH - 1] = L'\0';
     e->type = type;
-    e->icon = icon;
     idx->count++;
 }
 
@@ -99,10 +91,9 @@ static void scan_lnk_file(const wchar_t *lnk_path, Index *idx, DedupSet *dedup)
        — their .lnks invoke Update.exe with --processStart args that get
        dropped if we resolve to the target. Icon comes from the .lnk so
        IconLocation overrides (e.g. Discord's app.ico) are honored too. */
-    HICON icon = icon_get_for_path(lnk_path);
     int count_before = idx->count;
 
-    index_add_entry(idx, display_name, lnk_path, INDEX_TYPE_APP, icon, dedup);
+    index_add_entry(idx, display_name, lnk_path, INDEX_TYPE_APP, dedup);
 
     /* For PE metadata, prefer the real exe over the launch target: Squirrel
        stubs (Update.exe) carry "Squirrel"/"Update" branding instead of the
@@ -136,20 +127,12 @@ static void file_scan_cb(const wchar_t *full_path, void *user)
 {
     ScanCtx *ctx = (ScanCtx *)user;
     const wchar_t *name = PathFindFileNameW(full_path);
-    HICON icon = icon_get_for_path(full_path);
     int count_before = ctx->idx->count;
-    index_add_entry(ctx->idx, name, full_path, INDEX_TYPE_FILE, icon, ctx->dedup);
+    index_add_entry(ctx->idx, name, full_path, INDEX_TYPE_FILE, ctx->dedup);
 
     if (ctx->idx->count > count_before) {
         IndexEntry *e = &ctx->idx->entries[ctx->idx->count - 1];
         extract_pe_metadata(full_path, e->company, 128, e->description, 256);
-    }
-}
-
-static void destroy_index_icons(Index *ix)
-{
-    for (int i = 0; i < ix->count; i++) {
-        if (ix->entries[i].icon) DestroyIcon(ix->entries[i].icon);
     }
 }
 
@@ -204,9 +187,8 @@ static void build_index(Indexer *idx, const FrenConfig *cfg)
     dedup_destroy(dedup);
 
     /* Quit arrived mid-build: indexer_stop may already have given up waiting
-       and be tearing down, so don't swap into (or free icons of) shared state. */
+       and be tearing down, so don't swap into shared state. */
     if (!idx->running) {
-        destroy_index_icons(new_index);
         free(new_index);
         return;
     }
@@ -221,7 +203,6 @@ static void build_index(Indexer *idx, const FrenConfig *cfg)
     UINT notify_msg  = idx->notify_msg;
     ReleaseSRWLockExclusive(&idx->lock);
 
-    destroy_index_icons(old);
     free(old);
 
     if (notify_hwnd) PostMessageW(notify_hwnd, notify_msg, 0, 0);
@@ -275,8 +256,8 @@ void indexer_init(Indexer *idx)
 void indexer_start(Indexer *idx, const FrenConfig *cfg)
 {
     idx->config = *cfg;
-    /* Load last session's snapshot synchronously (icons NULL, rehydrated
-       lazily by the UI) so the first Alt+Space searches real data before the
+    /* Load last session's snapshot synchronously (the UI extracts icons
+       lazily) so the first Alt+Space searches real data before the
        background thread's first build lands. Safe without the lock: the thread
        isn't running yet. Fail-soft to an empty index on missing/corrupt. */
     index_cache_load(idx->index);
@@ -316,7 +297,6 @@ void indexer_stop(Indexer *idx)
         if (wait != WAIT_OBJECT_0) return;
     }
     CloseHandle(idx->wake_event);
-    destroy_index_icons(idx->index);
     free(idx->index);
     idx->index = NULL;
 }

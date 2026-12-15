@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define INDEX_CACHE_VERSION 1
+#define INDEX_CACHE_VERSION 2   /* v1 (no icon_src) still loads */
 #define INDEX_CACHE_FILE    L"index.json"
 
 /* ------------------------------------------------------------------ */
@@ -30,6 +30,7 @@ void index_cache_save_to(const Index *idx, const wchar_t *json_path)
         json_add_wstring(obj, "path", e->path);
         json_add_wstring(obj, "company", e->company);
         json_add_wstring(obj, "description", e->description);
+        if (e->icon_src[0]) json_add_wstring(obj, "icon_src", e->icon_src);
         cJSON_AddNumberToObject(obj, "type", e->type);
         cJSON_AddNumberToObject(obj, "source", (int)e->source);
         cJSON_AddItemToArray(arr, obj);
@@ -58,7 +59,7 @@ bool index_cache_load_from(Index *idx, const wchar_t *json_path)
     if (!root) return false;
 
     cJSON *jver = cJSON_GetObjectItemCaseSensitive(root, "version");
-    if (!cJSON_IsNumber(jver) || jver->valueint != INDEX_CACHE_VERSION) {
+    if (!cJSON_IsNumber(jver) || (jver->valueint != INDEX_CACHE_VERSION && jver->valueint != 1)) {
         cJSON_Delete(root);
         return false;
     }
@@ -71,7 +72,7 @@ bool index_cache_load_from(Index *idx, const wchar_t *json_path)
         if (idx->count >= MAX_INDEX_ENTRIES) break;
 
         IndexEntry *e = &idx->entries[idx->count];
-        memset(e, 0, sizeof(*e));   /* icon = NULL, plus a clean slate */
+        memset(e, 0, sizeof(*e));   /* clean slate (icon_src empty) */
 
         /* path is the launch unit; skip the entry if it's missing or empty */
         if (!json_get_wstring(item, "path", e->path, MAX_PATH) || !e->path[0])
@@ -80,6 +81,7 @@ bool index_cache_load_from(Index *idx, const wchar_t *json_path)
         json_get_wstring(item, "name", e->name, 260);
         json_get_wstring(item, "company", e->company, 128);
         json_get_wstring(item, "description", e->description, 256);
+        json_get_wstring(item, "icon_src", e->icon_src, MAX_PATH);
 
         cJSON *jt = cJSON_GetObjectItemCaseSensitive(item, "type");
         cJSON *js = cJSON_GetObjectItemCaseSensitive(item, "source");

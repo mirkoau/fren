@@ -28,6 +28,7 @@ typedef struct LauncherWindow LauncherWindow;
 typedef struct {
     wchar_t path[MAX_PATH];
     wchar_t name[260];
+    wchar_t icon_src[MAX_PATH];   /* IndexEntry.icon_src (empty = use path) */
     int     type;
 } ResultTarget;
 
@@ -40,6 +41,7 @@ typedef struct {
     int      slot;           /* 0..3 */
     wchar_t  name[260];
     wchar_t  path[MAX_PATH];
+    wchar_t  icon_src[MAX_PATH];   /* IndexEntry.icon_src (empty = use path) */
     HICON    icon;
     bool     hot;            /* hover state: pointer currently inside */
     float    hot_t;          /* animated hover amount, 0 (rest) .. 1 (hot) */

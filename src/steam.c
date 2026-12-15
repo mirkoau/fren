@@ -358,53 +358,42 @@ static void scan_dir_for_best_exe(const wchar_t *dir, int depth,
     FindClose(hFind);
 }
 
-/* Find the game's main .exe inside steamapps\common\<installdir> and return
- * its 48x48 shell icon. Games typically ship a high-quality icon embedded in
- * the main exe; picking the largest non-junk .exe is a reliable heuristic. */
-static HICON resolve_game_icon(const wchar_t *library_path,
-                               const wchar_t *installdir)
+/* Find the game's main .exe inside steamapps\common\<installdir>. Games
+ * typically ship a high-quality icon embedded in the main exe; picking the
+ * largest non-junk .exe is a reliable heuristic. Writes the exe path to `out`. */
+static bool resolve_game_icon_path(const wchar_t *library_path,
+                                   const wchar_t *installdir,
+                                   wchar_t *out, int out_cap)
 {
-    if (!installdir || !*installdir) return NULL;
+    if (!installdir || !*installdir) return false;
 
     wchar_t install_root[MAX_PATH];
     _snwprintf(install_root, MAX_PATH, L"%s\\steamapps\\common\\%s",
                library_path, installdir);
-    if (!PathFileExistsW(install_root)) return NULL;
+    if (!PathFileExistsW(install_root)) return false;
 
     wchar_t best_path[MAX_PATH] = {0};
     ULONGLONG best_size = 0;
     scan_dir_for_best_exe(install_root, 1, best_path, &best_size);
 
-    if (best_path[0] == L'\0') return NULL;
-    return icon_get_for_path(best_path);
-}
-
-/* Fallback generic icon from steam.exe. */
-static HICON load_generic_steam_icon(const wchar_t *install_path)
-{
-    wchar_t steam_exe[MAX_PATH];
-    _snwprintf(steam_exe, MAX_PATH, L"%s\\steam.exe", install_path);
-    return icon_get_for_path(steam_exe);
+    if (best_path[0] == L'\0') return false;
+    wcsncpy(out, best_path, out_cap - 1);
+    out[out_cap - 1] = L'\0';
+    return true;
 }
 
 /* --- Public scan -------------------------------------------------------- */
 
 static void add_game_entry(Index *idx, const wchar_t *name, unsigned appid,
-                           HICON icon, DedupSet *dedup)
+                           const wchar_t *icon_src, DedupSet *dedup)
 {
-    if (idx->count >= MAX_INDEX_ENTRIES) {
-        if (icon) DestroyIcon(icon);
-        return;
-    }
+    if (idx->count >= MAX_INDEX_ENTRIES) return;
 
     wchar_t uri[MAX_PATH];
     _snwprintf(uri, MAX_PATH, L"steam://rungameid/%u", appid);
     uri[MAX_PATH - 1] = L'\0';
 
-    if (!dedup_try_insert_named(dedup, uri, name)) {
-        if (icon) DestroyIcon(icon);
-        return;
-    }
+    if (!dedup_try_insert_named(dedup, uri, name)) return;
 
     IndexEntry *e = &idx->entries[idx->count];
     memset(e, 0, sizeof(*e));
@@ -413,7 +402,8 @@ static void add_game_entry(Index *idx, const wchar_t *name, unsigned appid,
     wcsncpy(e->path, uri, MAX_PATH - 1);
     e->path[MAX_PATH - 1] = L'\0';
     e->type = INDEX_TYPE_APP;
-    e->icon = icon;
+    wcsncpy(e->icon_src, icon_src, MAX_PATH - 1);
+    e->icon_src[MAX_PATH - 1] = L'\0';
     idx->count++;
 }
 
@@ -445,7 +435,9 @@ void steam_scan_games(Index *idx, const wchar_t *steam_install_path,
         lib_count++;
     }
 
-    HICON generic = load_generic_steam_icon(steam_install_path);
+    wchar_t generic[MAX_PATH];
+    _snwprintf(generic, MAX_PATH, L"%s\\steam.exe", steam_install_path);
+    generic[MAX_PATH - 1] = L'\0';
 
     for (int i = 0; i < lib_count; i++) {
         wchar_t pattern[MAX_PATH];
@@ -471,19 +463,20 @@ void steam_scan_games(Index *idx, const wchar_t *steam_install_path,
             if (is_skipped_appid(appid)) continue;
 
             /* Prefer the icon Steam itself downloaded for this app (the exact
-               asset the developer uploaded) over guessing from installed
-               exes — the largest-exe heuristic below picks up UE/EOS
-               bootstrapper proxies and crash handlers with generic icons. */
-            HICON icon = steam_appinfo_icon(appid);
-            if (!icon)
-                icon = resolve_game_icon(libs[i].path, installdir);
-            if (!icon && generic)
-                icon = CopyIcon(generic);
+               asset the developer uploaded; the UI routes steam:// paths to it
+               when icon_src is empty) over guessing from installed exes - the
+               largest-exe heuristic picks up UE/EOS bootstrapper proxies and
+               crash handlers with generic icons. */
+            wchar_t icon_src[MAX_PATH] = L"";
+            if (!steam_appinfo_has_icon(appid) &&
+                !resolve_game_icon_path(libs[i].path, installdir, icon_src, MAX_PATH)) {
+                wcsncpy(icon_src, generic, MAX_PATH - 1);
+                icon_src[MAX_PATH - 1] = L'\0';
+            }
 
-            add_game_entry(idx, name, appid, icon, dedup);
+            add_game_entry(idx, name, appid, icon_src, dedup);
         } while (FindNextFileW(hFind, &fd));
         FindClose(hFind);
     }
 
-    if (generic) DestroyIcon(generic);
 }

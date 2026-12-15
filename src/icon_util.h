@@ -4,6 +4,13 @@
 #include <windows.h>
 #include <stdbool.h>
 
+/* Pseudo-paths accepted by icon_get_for_path (IndexEntry.icon_src):
+ *   icon:<dll path>,<index>   positional ExtractIconEx icon
+ *   ICON_SRC_WINDOWS_LOGO     procedurally drawn four-pane Windows logo
+ * Real paths, shell:AppsFolder\<PFN>!<AppId> (UWP) and steam://rungameid/<id>
+ * are routed too. */
+#define ICON_SRC_WINDOWS_LOGO L"fren:windows-logo"
+
 HICON icon_get_for_path(const wchar_t *path);
 
 /* Bounded path->HICON cache for lazily rehydrating icons. UI-thread only, not

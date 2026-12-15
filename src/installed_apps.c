@@ -110,8 +110,6 @@ static void append_entry(Index *idx, const wchar_t *name,
     if (idx->count >= MAX_INDEX_ENTRIES) return;
     if (!dedup_try_insert_named(dedup, target, name)) return;
 
-    HICON icon = icon_get_for_path(target);
-
     IndexEntry *e = &idx->entries[idx->count];
     memset(e, 0, sizeof(*e));
     wcsncpy(e->name, name, 259);
@@ -119,7 +117,6 @@ static void append_entry(Index *idx, const wchar_t *name,
     wcsncpy(e->path, target, MAX_PATH - 1);
     e->path[MAX_PATH - 1] = L'\0';
     e->type = INDEX_TYPE_APP;
-    e->icon = icon;
 
     if (publisher && *publisher) {
         wcsncpy(e->company, publisher, 127);

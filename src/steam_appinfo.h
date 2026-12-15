@@ -24,6 +24,16 @@ bool steam_appinfo_find_icons(const char *buf, size_t size, unsigned appid,
  * call from multiple threads (one-time init via InitOnceExecuteOnce). */
 HICON steam_appinfo_icon(unsigned appid);
 
+/* True iff one of the files steam_appinfo_icon would try exists on disk.
+ * Cheap (no image decoding); used at index time to decide whether the UI can
+ * rely on steam_appinfo_icon or needs a fallback icon_src. */
+bool steam_appinfo_has_icon(unsigned appid);
+
+/* True iff one of the files steam_appinfo_icon would try exists on disk.
+ * Cheap (no image decoding); used at index time to decide whether the UI can
+ * rely on steam_appinfo_icon or needs a fallback icon_src. */
+bool steam_appinfo_has_icon(unsigned appid);
+
 /* Run the one-time appinfo.vdf parse now. The indexer calls this off the UI
  * thread so the first icon rehydration during paint doesn't pay for it. */
 void steam_appinfo_prewarm(void);

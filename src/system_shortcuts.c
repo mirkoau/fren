@@ -1,4 +1,5 @@
 #include "system_shortcuts.h"
+#include "icon_util.h"
 #include <shellapi.h>
 #include <string.h>
 
@@ -141,98 +142,27 @@ static const ShortcutRow SYSTEM_SHORTCUTS[] = {
 };
 #define SYSTEM_SHORTCUTS_COUNT (int)(sizeof(SYSTEM_SHORTCUTS) / sizeof(SYSTEM_SHORTCUTS[0]))
 
-#define LOGO_ICON_SIZE 48
-
-/* Draws the four-pane Windows logo as a 32bpp alpha-blended HICON. No DLL on
-   this Windows version ships it as an extractable ICO resource (the taskbar
-   Start button renders it from a font glyph, not a raster asset) — so rows
-   without a closer category-specific match get this instead of an unrelated
-   gear/folder icon. Vector-drawn, so it's crisp at ICON_SIZE rather than an
-   upscaled 16/32px DLL icon. */
-static HICON create_windows_logo_icon(int size)
+/* Icon source for a row: icon:<System32\dll>,<idx>, or the synthesized
+   Windows logo when no close DLL match exists (icon_idx < 0). */
+static void shortcut_icon_src(const wchar_t *winroot, const ShortcutRow *row,
+                              wchar_t *out, size_t cap)
 {
-    BITMAPINFO bmi;
-    memset(&bmi, 0, sizeof(bmi));
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = size;
-    bmi.bmiHeader.biHeight = -size; /* top-down */
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    HDC screen = GetDC(NULL);
-    HDC memDC = CreateCompatibleDC(screen);
-    void *bits = NULL;
-    HBITMAP color = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-    ReleaseDC(NULL, screen);
-    if (!color || !bits) {
-        if (color) DeleteObject(color);
-        DeleteDC(memDC);
-        return NULL;
+    if (row->icon_idx < 0) {
+        wcsncpy(out, ICON_SRC_WINDOWS_LOGO, cap - 1);
+        out[cap - 1] = L'\0';
+        return;
     }
-    memset(bits, 0, (size_t)size * size * 4);
-
-    HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, color);
-    int gap = size / 12;
-    if (gap < 1) gap = 1;
-    int half = (size - gap) / 2;
-    RECT quads[4] = {
-        { 0, 0, half, half },
-        { half + gap, 0, half + gap + half, half },
-        { 0, half + gap, half, half + gap + half },
-        { half + gap, half + gap, half + gap + half, half + gap + half },
-    };
-    HBRUSH brush = CreateSolidBrush(RGB(0, 120, 212)); /* Windows blue */
-    for (int i = 0; i < 4; i++) FillRect(memDC, &quads[i], brush);
-    DeleteObject(brush);
-    SelectObject(memDC, oldBmp);
-    DeleteDC(memDC);
-
-    /* GDI's FillRect leaves the DIB's alpha byte at 0 (fully transparent)
-       even where it painted opaque color — stamp alpha=255 on drawn pixels
-       so the 32bpp icon composites correctly instead of vanishing. */
-    DWORD *px = (DWORD *)bits;
-    for (int i = 0; i < size * size; i++) {
-        if (px[i] & 0x00FFFFFFu) px[i] |= 0xFF000000u;
-    }
-
-    HBITMAP mask = CreateBitmap(size, size, 1, 1, NULL);
-    ICONINFO ii;
-    memset(&ii, 0, sizeof(ii));
-    ii.fIcon = TRUE;
-    ii.hbmMask = mask;
-    ii.hbmColor = color;
-    HICON hIcon = CreateIconIndirect(&ii);
-
-    DeleteObject(mask);
-    DeleteObject(color);
-    return hIcon;
-}
-
-static HICON extract_shortcut_icon(const wchar_t *winroot, const wchar_t *dll_name, int icon_idx)
-{
-    if (icon_idx < 0) return create_windows_logo_icon(LOGO_ICON_SIZE);
-
-    wchar_t dll_path[MAX_PATH];
-    _snwprintf(dll_path, MAX_PATH, L"%s\\System32\\%s", winroot, dll_name ? dll_name : L"shell32.dll");
-    dll_path[MAX_PATH - 1] = L'\0';
-    HICON large = NULL;
-    UINT n = ExtractIconExW(dll_path, icon_idx, &large, NULL, 1);
-    if (n == 0 || !large) return NULL;
-    return large;
+    _snwprintf(out, cap, L"icon:%s\\System32\\%s,%d", winroot,
+               row->icon_dll ? row->icon_dll : L"shell32.dll", row->icon_idx);
+    out[cap - 1] = L'\0';
 }
 
 static void add_shortcut_entry(Index *idx, DedupSet *dedup, const wchar_t *name,
-                               const wchar_t *path, const wchar_t *keywords, HICON icon)
+                               const wchar_t *path, const wchar_t *keywords,
+                               const wchar_t *icon_src)
 {
-    if (idx->count >= MAX_INDEX_ENTRIES) {
-        if (icon) DestroyIcon(icon);
-        return;
-    }
-    if (!dedup_try_insert_named(dedup, path, name)) {
-        if (icon) DestroyIcon(icon);
-        return;
-    }
+    if (idx->count >= MAX_INDEX_ENTRIES) return;
+    if (!dedup_try_insert_named(dedup, path, name)) return;
     IndexEntry *e = &idx->entries[idx->count];
     memset(e, 0, sizeof(*e));
     wcsncpy(e->name, name, 259);
@@ -247,7 +177,10 @@ static void add_shortcut_entry(Index *idx, DedupSet *dedup, const wchar_t *name,
     e->company[127] = L'\0';
     e->type = INDEX_TYPE_APP;
     e->source = ENTRY_SOURCE_SPECULATIVE;
-    e->icon = icon;
+    if (icon_src) {
+        wcsncpy(e->icon_src, icon_src, MAX_PATH - 1);
+        e->icon_src[MAX_PATH - 1] = L'\0';
+    }
     idx->count++;
 }
 
@@ -261,8 +194,9 @@ void system_shortcuts_scan(Index *idx, DedupSet *dedup)
     for (int i = 0; i < SYSTEM_SHORTCUTS_COUNT; i++) {
         const ShortcutRow *row = &SYSTEM_SHORTCUTS[i];
         if (row->kind == SC_URI) {
-            HICON icon = extract_shortcut_icon(winroot, row->icon_dll, row->icon_idx);
-            add_shortcut_entry(idx, dedup, row->name, row->target, row->keywords, icon);
+            wchar_t icon_src[MAX_PATH];
+            shortcut_icon_src(winroot, row, icon_src, MAX_PATH);
+            add_shortcut_entry(idx, dedup, row->name, row->target, row->keywords, icon_src);
         } else {
             wchar_t full[MAX_PATH];
             _snwprintf(full, MAX_PATH, L"%s\\%s", winroot, row->target);

@@ -74,6 +74,12 @@ GpStatus __stdcall GdipDisposeImage(GpImage*);
 GpStatus __stdcall GdipSetInterpolationMode(GpGraphics*, InterpolationMode);
 
 static ULONG_PTR gdip_token = 0;
+/* Cache key (and extraction source) for an entry's icon. */
+static const wchar_t *entry_icon_key(const IndexEntry *e)
+{
+    return e->icon_src[0] ? e->icon_src : e->path;
+}
+
 static GpBitmap *search_icon_bmp = NULL;
 
 /* -----------------------------------------------------------------------
@@ -359,8 +365,9 @@ static void update_results(LauncherWindow *win)
             ResultTarget *t = &win->result_targets[i];
             wcsncpy_s(t->path, MAX_PATH, e->path, _TRUNCATE);
             wcsncpy_s(t->name, 260, e->name, _TRUNCATE);
+            wcsncpy_s(t->icon_src, MAX_PATH, e->icon_src, _TRUNCATE);
             t->type = e->type;
-            needs_icon[i] = (e->icon == NULL);
+            needs_icon[i] = !icon_cache_contains(&win->icon_cache, entry_icon_key(e));
         }
 
         /* Compute autocomplete preview from top result. Gate on base_score
@@ -384,7 +391,10 @@ static void update_results(LauncherWindow *win)
          * shell icon extraction can block, and paint would otherwise do it
          * while holding the read lock (stalling both the UI and the swap). */
         for (int i = 0; i < win->result_count; i++)
-            if (needs_icon[i]) icon_cache_get(&win->icon_cache, win->result_targets[i].path);
+            if (needs_icon[i]) {
+                const ResultTarget *t = &win->result_targets[i];
+                icon_cache_get(&win->icon_cache, t->icon_src[0] ? t->icon_src : t->path);
+            }
 
         /* Inject built-in "fren Settings" result */
         int settings_score = search_score(win->query, L"fren Settings");
@@ -696,8 +706,7 @@ static void draw_hicon_alpha(HDC hdc, int x, int y, int size,
    shared Index, so no race with the indexer swap. */
 static HICON window_entry_icon(LauncherWindow *win, const IndexEntry *e)
 {
-    if (e->icon) return e->icon;
-    return icon_cache_get(&win->icon_cache, e->path);
+    return icon_cache_get(&win->icon_cache, entry_icon_key(e));
 }
 
 /* Draw the fren search-icon PNG with global alpha via a temp GDI+ surface. */
@@ -1401,7 +1410,8 @@ static void chips_build_snapshot(LauncherWindow *win)
         wcsncpy_s(win->chips[i].path, MAX_PATH, e->path, _TRUNCATE);
         /* The chip owns its own CopyIcon. Index-owned icons must be copied
            under the lock (a swap destroys them). */
-        win->chips[i].icon = e->icon ? CopyIcon(e->icon) : NULL;
+        wcsncpy_s(win->chips[i].icon_src, MAX_PATH, e->icon_src, _TRUNCATE);
+        win->chips[i].icon = NULL;
         win->chips[i].hot  = false;
         win->chips[i].hot_t = 0.0f;
     }
@@ -1411,7 +1421,8 @@ static void chips_build_snapshot(LauncherWindow *win)
        lock (shell icon extraction can block) so boot-time chips aren't blank. */
     for (int i = 0; i < n; i++) {
         if (win->chips[i].icon) continue;
-        HICON src = icon_cache_get(&win->icon_cache, win->chips[i].path);
+        const wchar_t *key = win->chips[i].icon_src[0] ? win->chips[i].icon_src : win->chips[i].path;
+        HICON src = icon_cache_get(&win->icon_cache, key);
         win->chips[i].icon = src ? CopyIcon(src) : NULL;
     }
     win->chip_count = n;

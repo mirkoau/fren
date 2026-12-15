@@ -30,7 +30,6 @@ static void set_entry(IndexEntry *e, const wchar_t *name, const wchar_t *path,
     wcscpy_s(e->description, 256, desc);
     e->type = type;
     e->source = source;
-    e->icon = (HICON)(uintptr_t)0xDEADBEEF;   /* must NOT be serialized/restored */
 }
 
 static int test_round_trip(void)
@@ -50,6 +49,7 @@ static int test_round_trip(void)
               L"", L"", INDEX_TYPE_FILE, ENTRY_SOURCE_TRUSTED);
     set_entry(&save->entries[2], L"Orphan", L"C:\\Program Files\\orphan.exe",
               L"Acme", L"Orphan Tool", INDEX_TYPE_APP, ENTRY_SOURCE_SPECULATIVE);
+    wcscpy_s(save->entries[2].icon_src, MAX_PATH, L"icon:C:\\Windows\\System32\\imageres.dll,63");
     save->count = 3;
 
     wchar_t path[MAX_PATH];
@@ -73,9 +73,9 @@ static int test_round_trip(void)
     ASSERT(load->entries[2].source == ENTRY_SOURCE_SPECULATIVE, "source[2] (speculative) preserved");
     ASSERT(wcscmp(load->entries[2].path, L"C:\\Program Files\\orphan.exe") == 0, "path[2] preserved");
 
-    /* Icons must never be restored from disk. */
-    for (int i = 0; i < load->count; i++)
-        ASSERT(load->entries[i].icon == NULL, "loaded icon is NULL");
+    ASSERT(wcscmp(load->entries[2].icon_src, L"icon:C:\\Windows\\System32\\imageres.dll,63") == 0,
+           "icon_src[2] round-trips");
+    ASSERT(load->entries[0].icon_src[0] == L'\0', "empty icon_src stays empty");
 
     _wremove(path);
     free(save);
@@ -140,6 +140,33 @@ static int test_corrupt_and_version(void)
     return fails;
 }
 
+static int test_v1_snapshot_still_loads(void)
+{
+    int fails = 0;
+    printf("  test_v1_snapshot_still_loads...\n");
+
+    Index *load = (Index *)calloc(1, sizeof(Index));
+    ASSERT(load, "alloc");
+    if (!load) return fails;
+
+    wchar_t path[MAX_PATH];
+    temp_json_path(path, MAX_PATH);
+    FILE *f = _wfopen(path, L"wb");
+    if (f) {
+        fputs("{\"version\":1,\"entries\":[{\"name\":\"Old\",\"path\":\"C:\\\\old.exe\","
+              "\"type\":0,\"source\":0}]}", f);
+        fclose(f);
+    }
+    ASSERT(index_cache_load_from(load, path), "v1 snapshot loads");
+    ASSERT(load->count == 1, "v1 count");
+    ASSERT(wcscmp(load->entries[0].name, L"Old") == 0, "v1 name");
+    ASSERT(load->entries[0].icon_src[0] == L'\0', "v1 missing icon_src -> empty");
+
+    _wremove(path);
+    free(load);
+    return fails;
+}
+
 int test_index_cache_run(void)
 {
     int fails = 0;
@@ -147,6 +174,7 @@ int test_index_cache_run(void)
     fails += test_round_trip();
     fails += test_missing_file();
     fails += test_corrupt_and_version();
+    fails += test_v1_snapshot_still_loads();
     printf("[index_cache] %d failures\n\n", fails);
     return fails;
 }

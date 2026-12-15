@@ -36,7 +36,10 @@ typedef struct IndexEntry {
     wchar_t description[256];
     int type;
     EntrySource source;
-    HICON icon;
+    /* Optional override the UI extracts the icon from when it differs from
+     * `path` (empty = use `path`). May be an `icon:<dll>,<idx>` or
+     * ICON_SRC_WINDOWS_LOGO pseudo-path — see icon_util.h. */
+    wchar_t icon_src[MAX_PATH];
 } IndexEntry;
 
 typedef struct {

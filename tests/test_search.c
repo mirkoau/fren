@@ -25,7 +25,6 @@ static IndexEntry make_entry(const wchar_t *name, const wchar_t *company, const 
     if (company) wcscpy(e.company, company);
     if (description) wcscpy(e.description, description);
     e.type = INDEX_TYPE_APP;
-    e.icon = NULL;
     return e;
 }
 

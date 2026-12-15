@@ -323,12 +323,18 @@ static HICON load_jpg_file(const wchar_t *path)
     return icon;
 }
 
-HICON steam_appinfo_icon(unsigned appid)
+#define ICON_CAND_MAX 4
+
+/* Candidate icon files for `appid`, best first. Shared by steam_appinfo_icon
+ * (loads the first that decodes) and steam_appinfo_has_icon (first that exists). */
+static int icon_candidates(unsigned appid, wchar_t out[ICON_CAND_MAX][MAX_PATH],
+                           bool is_ico[ICON_CAND_MAX])
 {
-    if (appid == 0) return NULL;
+    int n = 0;
+    if (appid == 0) return 0;
 
     steam_appinfo_prewarm();
-    if (!g_have_steam) return NULL;
+    if (!g_have_steam) return 0;
 
     AppIcons key = { .appid = appid };
     const AppIcons *rec = g_icons
@@ -340,36 +346,51 @@ HICON steam_appinfo_icon(unsigned appid)
     if (clienticon[0]) {
         wchar_t whash[64];
         wide_from_utf8_buf(clienticon, whash, 64);
-        wchar_t wpath[MAX_PATH];
-        _snwprintf(wpath, MAX_PATH, L"%s\\steam\\games\\%s.ico", g_steam_path, whash);
-        wpath[MAX_PATH - 1] = L'\0';
-        HICON icon = load_ico_file(wpath);
-        if (icon) return icon;
+        _snwprintf(out[n], MAX_PATH, L"%s\\steam\\games\\%s.ico", g_steam_path, whash);
+        out[n][MAX_PATH - 1] = L'\0';
+        is_ico[n++] = true;
     }
 
     if (icon_hash[0]) {
         wchar_t whash[64];
         wide_from_utf8_buf(icon_hash, whash, 64);
 
-        wchar_t candidate[MAX_PATH];
-        _snwprintf(candidate, MAX_PATH, L"%s\\appcache\\librarycache\\%u\\%s.jpg",
-                  g_steam_path, appid, whash);
-        candidate[MAX_PATH - 1] = L'\0';
-        HICON icon = load_jpg_file(candidate);
-        if (icon) return icon;
+        _snwprintf(out[n], MAX_PATH, L"%s\\appcache\\librarycache\\%u\\%s.jpg",
+                   g_steam_path, appid, whash);
+        out[n][MAX_PATH - 1] = L'\0';
+        is_ico[n++] = false;
 
-        _snwprintf(candidate, MAX_PATH, L"%s\\appcache\\librarycache\\%s.jpg",
-                  g_steam_path, whash);
-        candidate[MAX_PATH - 1] = L'\0';
-        icon = load_jpg_file(candidate);
-        if (icon) return icon;
+        _snwprintf(out[n], MAX_PATH, L"%s\\appcache\\librarycache\\%s.jpg",
+                   g_steam_path, whash);
+        out[n][MAX_PATH - 1] = L'\0';
+        is_ico[n++] = false;
 
-        _snwprintf(candidate, MAX_PATH, L"%s\\appcache\\librarycache\\%u_icon.jpg",
-                  g_steam_path, appid);
-        candidate[MAX_PATH - 1] = L'\0';
-        icon = load_jpg_file(candidate);
+        _snwprintf(out[n], MAX_PATH, L"%s\\appcache\\librarycache\\%u_icon.jpg",
+                   g_steam_path, appid);
+        out[n][MAX_PATH - 1] = L'\0';
+        is_ico[n++] = false;
+    }
+    return n;
+}
+
+HICON steam_appinfo_icon(unsigned appid)
+{
+    wchar_t cand[ICON_CAND_MAX][MAX_PATH];
+    bool is_ico[ICON_CAND_MAX];
+    int n = icon_candidates(appid, cand, is_ico);
+    for (int i = 0; i < n; i++) {
+        HICON icon = is_ico[i] ? load_ico_file(cand[i]) : load_jpg_file(cand[i]);
         if (icon) return icon;
     }
-
     return NULL;
+}
+
+bool steam_appinfo_has_icon(unsigned appid)
+{
+    wchar_t cand[ICON_CAND_MAX][MAX_PATH];
+    bool is_ico[ICON_CAND_MAX];
+    int n = icon_candidates(appid, cand, is_ico);
+    for (int i = 0; i < n; i++)
+        if (GetFileAttributesW(cand[i]) != INVALID_FILE_ATTRIBUTES) return true;
+    return false;
 }
