@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <stdbool.h>
 #include "file_store.h"
+#include "config.h"
 
 #define FILE_INDEXER_MAX_ROOTS    8
 #define FILE_INDEXER_MAX_EXCLUDES 32
@@ -23,6 +24,8 @@ int file_indexer_fixed_drives(wchar_t roots[][MAX_PATH], int max);
  * re-crawl of every root -> save. Restart = stop + start. */
 void file_indexer_start(const FileIndexerOpts *opts);
 void file_indexer_stop(void);
+/* Maps config.file_roots / file_excludes (empty roots = every fixed drive) and starts. */
+void file_indexer_start_from_config(const FrenConfig *cfg);
 
 /* Shared access to the store for searching. Never do I/O while holding it. *epoch_out
  * changes whenever the store is modified (events applied, crawl swapped in). */

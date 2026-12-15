@@ -648,3 +648,15 @@ bool file_indexer_is_crawling(void)
 {
     return g.crawling != 0;
 }
+
+void file_indexer_start_from_config(const FrenConfig *cfg)
+{
+    FileIndexerOpts *o = (FileIndexerOpts *)calloc(1, sizeof(FileIndexerOpts));
+    if (!o) return;
+    for (int i = 0; i < cfg->file_root_count && i < FILE_INDEXER_MAX_ROOTS; i++)
+        wcsncpy(o->roots[o->root_count++], cfg->file_roots[i], MAX_PATH - 1);
+    for (int i = 0; i < cfg->file_exclude_count && i < FILE_INDEXER_MAX_EXCLUDES; i++)
+        wcsncpy(o->excludes[o->exclude_count++], cfg->file_excludes[i], MAX_PATH - 1);
+    file_indexer_start(o);
+    free(o);
+}

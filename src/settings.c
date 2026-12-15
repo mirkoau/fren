@@ -32,6 +32,7 @@ static void settings_apply_acrylic(HWND hwnd)
 static const wchar_t SETTINGS_CLASS[] = L"FrenSettings";
 #define SET_CARET_TIMER 1
 #define SET_ANIM_TIMER  2
+#define SET_STATUS_TIMER 3   /* refreshes "Indexed N files" while that page is open */
 
 /* Defined further down; settings_do_revert resets edit state and stops the
  * caret timer for consistency even though revert is unreachable mid-edit. */
@@ -90,6 +91,10 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
             st->cfg->sound_effects = !st->cfg->sound_effects; return true;
         case SET_TOG_SYSSHORTCUTS:
             st->cfg->index_system_shortcuts = !st->cfg->index_system_shortcuts; return true;
+        case SET_TOG_FILES:
+            st->cfg->index_files = !st->cfg->index_files; return true;
+        case SET_TOG_HIDDEN:
+            st->cfg->file_include_hidden = !st->cfg->file_include_hidden; return true;
         default: return false;
         }
     }
@@ -104,9 +109,35 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
     return false;
 }
 
+/* The three path-list pages (indexed dirs, file locations, excluded folders)
+ * differ only in their backing array. */
+typedef struct {
+    wchar_t (*paths)[MAX_PATH];
+    int *count;
+    int  max;
+} PathList;
+
+static bool path_list_for_page(SettingsState *st, int page, PathList *pl)
+{
+    switch (page) {
+    case SET_PAGE_DIRS:
+        *pl = (PathList){ st->cfg->indexed_directories, &st->cfg->indexed_dir_count, MAX_INDEXED_DIRS };
+        return true;
+    case SET_PAGE_FILE_ROOTS:
+        *pl = (PathList){ st->cfg->file_roots, &st->cfg->file_root_count, MAX_FILE_ROOTS };
+        return true;
+    case SET_PAGE_FILE_EXCL:
+        *pl = (PathList){ st->cfg->file_excludes, &st->cfg->file_exclude_count, MAX_FILE_EXCLUDES };
+        return true;
+    default:
+        return false;
+    }
+}
+
 static bool settings_add_directory(SettingsState *st)
 {
-    if (st->cfg->indexed_dir_count >= MAX_INDEXED_DIRS) return false;
+    PathList pl;
+    if (!path_list_for_page(st, st->page, &pl) || *pl.count >= pl.max) return false;
     IFileDialog *pfd = NULL;
     HRESULT hr = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
                                   &IID_IFileOpenDialog, (void **)&pfd);
@@ -120,10 +151,10 @@ static bool settings_add_directory(SettingsState *st)
             wchar_t *path = NULL;
             psi->lpVtbl->GetDisplayName(psi, SIGDN_FILESYSPATH, &path);
             if (path) {
-                int i = st->cfg->indexed_dir_count;
-                wcsncpy(st->cfg->indexed_directories[i], path, MAX_PATH);
-                st->cfg->indexed_directories[i][MAX_PATH - 1] = L'\0';
-                st->cfg->indexed_dir_count++;
+                int i = *pl.count;
+                wcsncpy(pl.paths[i], path, MAX_PATH);
+                pl.paths[i][MAX_PATH - 1] = L'\0';
+                (*pl.count)++;
                 added = true;
                 CoTaskMemFree(path);
             }
@@ -137,11 +168,12 @@ static bool settings_add_directory(SettingsState *st)
 static bool settings_remove_directory(SettingsState *st)
 {
     int sel = st->list_sel;
-    if (sel < 0 || sel >= st->cfg->indexed_dir_count) return false;
-    for (int j = sel; j < st->cfg->indexed_dir_count - 1; j++)
-        memcpy(st->cfg->indexed_directories[j], st->cfg->indexed_directories[j + 1],
-               sizeof(st->cfg->indexed_directories[j]));
-    st->cfg->indexed_dir_count--;
+    PathList pl;
+    if (!path_list_for_page(st, st->page, &pl)) return false;
+    if (sel < 0 || sel >= *pl.count) return false;
+    for (int j = sel; j < *pl.count - 1; j++)
+        memcpy(pl.paths[j], pl.paths[j + 1], sizeof(pl.paths[j]));
+    (*pl.count)--;
     st->list_sel = -1;
     settings_clamp_scroll(st);
     return true;
@@ -155,7 +187,8 @@ static int settings_rows_per_page(void)
 static void settings_ensure_visible(SettingsState *st)
 {
     if (st->list_sel < 0) return;
-    if (st->page != SET_PAGE_DIRS && st->page != SET_PAGE_BLACKLIST &&
+    PathList pl;
+    if (!path_list_for_page(st, st->page, &pl) && st->page != SET_PAGE_BLACKLIST &&
         st->page != SET_PAGE_ALIASES) return;
     int pos = st->list_sel;
     if (st->page == SET_PAGE_ALIASES && st->aliases) {
@@ -269,10 +302,11 @@ static void settings_alias_paste(SettingsState *st)
 
 static void settings_move_selection(SettingsState *st, int dir)
 {
-    if (st->page == SET_PAGE_DIRS || st->page == SET_PAGE_BLACKLIST) {
-        int c = (st->page == SET_PAGE_DIRS)
-                ? st->cfg->indexed_dir_count
-                : (st->blocklist ? st->blocklist->count : 0);
+    PathList pl;
+    if (path_list_for_page(st, st->page, &pl) || st->page == SET_PAGE_BLACKLIST) {
+        int c = (st->page == SET_PAGE_BLACKLIST)
+                ? (st->blocklist ? st->blocklist->count : 0)
+                : *pl.count;
         if (c == 0) return;
         int s = (st->list_sel < 0) ? (dir > 0 ? 0 : c - 1) : st->list_sel + dir;
         if (s < 0) s = 0; if (s >= c) s = c - 1;
@@ -291,8 +325,12 @@ static void settings_move_selection(SettingsState *st, int dir)
 static bool settings_dispatch_button(SettingsState *st, int id)
 {
     switch (id) {
-    case SET_BTN_ADD_DIR:        return settings_add_directory(st);
-    case SET_BTN_REMOVE_DIR:     return settings_remove_directory(st);
+    case SET_BTN_ADD_DIR:
+    case SET_BTN_ADD_ROOT:
+    case SET_BTN_ADD_EXCL:       return settings_add_directory(st);
+    case SET_BTN_REMOVE_DIR:
+    case SET_BTN_REMOVE_ROOT:
+    case SET_BTN_REMOVE_EXCL:    return settings_remove_directory(st);
     case SET_BTN_ALIAS_ADD:      settings_alias_begin_add(st);  return true;
     case SET_BTN_ALIAS_EDIT:     settings_alias_begin_edit(st); return true;
     case SET_BTN_ALIAS_REMOVE:   return settings_alias_remove(st);
@@ -451,6 +489,8 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         if (st && wParam == SET_CARET_TIMER) {
             st->caret_on = !st->caret_on;
             InvalidateRect(hwnd, NULL, FALSE);
+        } else if (st && wParam == SET_STATUS_TIMER) {
+            if (st->page == SET_PAGE_FILES) InvalidateRect(hwnd, NULL, FALSE);
         } else if (st && wParam == SET_ANIM_TIMER) {
             if (!settings_anim_tick(st)) KillTimer(hwnd, SET_ANIM_TIMER);
             InvalidateRect(hwnd, NULL, FALSE);
@@ -564,6 +604,7 @@ void settings_show(HWND parent, HINSTANCE hInstance,
     if (!hwnd) goto cleanup_fonts;
     st.hwnd = hwnd;
     settings_anim_init(&st);   /* knobs start at their saved state, no animation */
+    SetTimer(hwnd, SET_STATUS_TIMER, 1000, NULL);
 
     settings_apply_acrylic(hwnd);
     INT pref = SET_DWM_RADIUS > 0 ? 2 /* DWMWCP_ROUND */ : 1;

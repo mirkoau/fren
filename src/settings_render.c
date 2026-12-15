@@ -1,4 +1,5 @@
 #include "settings_widgets.h"
+#include "file_indexer.h"
 #include <wchar.h>
 #include <string.h>
 #include <stdio.h>
@@ -72,7 +73,8 @@ static void gp_draw_rr(GpGraphics *g, float x, float y, float w, float h,
 
 /* Nav labels in page order (settings-local strings). */
 static const wchar_t *SET_NAV_LABELS[SET_PAGE_COUNT] = {
-    L"General", L"Theme", L"Indexed Directories", L"Aliases", L"Blacklist"
+    L"General", L"Theme", L"Indexed Directories", L"File Search", L"File Locations",
+    L"Excluded Folders", L"Aliases", L"Blacklist"
 };
 
 static int set_text_w(HDC ref, HFONT f, const wchar_t *s, int len)
@@ -192,6 +194,7 @@ static SettingsItem *push_item(SettingsItem *out, int *n, int max,
 static void build_general(SettingsState *st, SettingsItem *o, int *n, int max);
 static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max);
 static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max);
+static void build_files(SettingsState *st, SettingsItem *o, int *n, int max);
 static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max);
 static void build_blacklist(SettingsState *st, SettingsItem *o, int *n, int max);
 
@@ -241,6 +244,9 @@ int settings_build_items(SettingsState *st, SettingsItem *out, int max)
     case SET_PAGE_GENERAL:   build_general(st, out, &n, max);   break;
     case SET_PAGE_THEME:     build_theme(st, out, &n, max);     break;
     case SET_PAGE_DIRS:      build_dirs(st, out, &n, max);      break;
+    case SET_PAGE_FILES:     build_files(st, out, &n, max);     break;
+    case SET_PAGE_FILE_ROOTS:
+    case SET_PAGE_FILE_EXCL: build_dirs(st, out, &n, max);      break;
     case SET_PAGE_ALIASES:   build_aliases(st, out, &n, max);   break;
     case SET_PAGE_BLACKLIST: build_blacklist(st, out, &n, max); break;
     }
@@ -324,21 +330,39 @@ static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max)
         px += w + SET_PILL_GAP;
     }
 }
+/* Path-list page (indexed dirs / file locations / excluded folders): the three
+ * share one layout; only the backing array and the button ids differ. */
+static int path_list_count(const SettingsState *st, int page)
+{
+    switch (page) {
+    case SET_PAGE_DIRS:       return st->cfg->indexed_dir_count;
+    case SET_PAGE_FILE_ROOTS: return st->cfg->file_root_count;
+    case SET_PAGE_FILE_EXCL:  return st->cfg->file_exclude_count;
+    default:                  return 0;
+    }
+}
+
 static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
 {
-    int sc  = st->scroll[SET_PAGE_DIRS];
+    int page = st->page;
+    int count = path_list_count(st, page);
+    int add_id = page == SET_PAGE_FILE_ROOTS ? SET_BTN_ADD_ROOT
+               : page == SET_PAGE_FILE_EXCL  ? SET_BTN_ADD_EXCL : SET_BTN_ADD_DIR;
+    int rem_id = page == SET_PAGE_FILE_ROOTS ? SET_BTN_REMOVE_ROOT
+               : page == SET_PAGE_FILE_EXCL  ? SET_BTN_REMOVE_EXCL : SET_BTN_REMOVE_DIR;
+    int sc  = st->scroll[page];
     int top = SET_LIST_TOP;
-    int vb  = top + set_viewport_h(SET_PAGE_DIRS);
+    int vb  = top + set_viewport_h(page);
 
-    for (int i = 0; i < st->cfg->indexed_dir_count; i++) {
+    for (int i = 0; i < count; i++) {
         int ry = top - sc + i * SET_LISTROW_H;
         if (ry < top || ry + SET_LISTROW_H > vb) continue;   /* row-snapped window */
         push_item(o, n, max, SI_LIST_ROW, i, false,
                   SET_CONTENT_X, ry, SET_ROW_RIGHT, ry + SET_LISTROW_H);
     }
 
-    int vh = set_viewport_h(SET_PAGE_DIRS);
-    int ch = st->cfg->indexed_dir_count * SET_LISTROW_H;
+    int vh = set_viewport_h(page);
+    int ch = count * SET_LISTROW_H;
     if (ch > vh) {
         int thumb_h = set_scroll_thumb_h(vh, ch);
         int maxs = ch - vh;
@@ -350,16 +374,35 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
     int bh = 19 + SET_BTN_PY * 2;
     int aw = set_measure(st->hFontBody, L"Add New") + SET_BTN_PX * 2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
     int rw = set_measure(st->hFontBody, L"Remove")  + SET_BTN_PX * 2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
-    push_item(o, n, max, SI_BUTTON, SET_BTN_ADD_DIR, false,
+    push_item(o, n, max, SI_BUTTON, add_id, false,
               SET_BAR_X0, SET_BAR_Y, SET_BAR_X0 + aw, SET_BAR_Y + bh);
-    push_item(o, n, max, SI_BUTTON, SET_BTN_REMOVE_DIR, st->list_sel < 0,
+    push_item(o, n, max, SI_BUTTON, rem_id, st->list_sel < 0,
               SET_BAR_X1, SET_BAR_Y, SET_BAR_X1 + rw, SET_BAR_Y + bh);
+}
+
+/* "File Search" page: fixed layout (two toggle rows + a status line), no scroll. */
+#define FILES_ROW_H   44
+#define FILES_ROW_GAP 16
+#define FILES_ROWS     2
+static int files_row_top(int i) { return SET_CONTENT_Y + i * (FILES_ROW_H + FILES_ROW_GAP); }
+
+static void build_files(SettingsState *st, SettingsItem *o, int *n, int max)
+{
+    (void)st;
+    static const int ids[FILES_ROWS] = { SET_TOG_FILES, SET_TOG_HIDDEN };
+    for (int i = 0; i < FILES_ROWS; i++) {
+        int ty = files_row_top(i) + (FILES_ROW_H - SET_TOGGLE_H) / 2;
+        push_item(o, n, max, SI_TOGGLE, ids[i], false,
+                  SET_ROW_RIGHT - SET_TOGGLE_W, ty, SET_ROW_RIGHT, ty + SET_TOGGLE_H);
+    }
 }
 
 /* Row text per page (Tasks 7-8 extend for aliases / blacklist). */
 static const wchar_t *list_row_text(SettingsState *st, int idx)
 {
     if (st->page == SET_PAGE_DIRS) return st->cfg->indexed_directories[idx];
+    if (st->page == SET_PAGE_FILE_ROOTS) return st->cfg->file_roots[idx];
+    if (st->page == SET_PAGE_FILE_EXCL) return st->cfg->file_excludes[idx];
     if (st->page == SET_PAGE_ALIASES && st->aliases) {
         static wchar_t buf[ALIAS_KEY_MAX + ALIAS_TARGET_MAX + 8];
         const Alias *a = &st->aliases->entries[idx];
@@ -487,7 +530,7 @@ static int set_rows_per_page(void)
 static int set_viewport_h(int page)
 {
     if (page == SET_PAGE_GENERAL) return SET_CONTENT_BOTTOM - SET_CONTENT_Y;
-    if (page == SET_PAGE_THEME) return 0;                     /* fits, no scroll */
+    if (page == SET_PAGE_THEME || page == SET_PAGE_FILES) return 0;   /* fits, no scroll */
     return set_rows_per_page() * SET_LISTROW_H;               /* whole rows */
 }
 
@@ -497,7 +540,9 @@ int settings_content_height(SettingsState *st)
     case SET_PAGE_GENERAL:
         /* full row stack; the trailing row gap doubles as bottom padding */
         return gen_row_top(8, 0) - SET_CONTENT_Y;
-    case SET_PAGE_DIRS: return st->cfg->indexed_dir_count * SET_LISTROW_H;
+    case SET_PAGE_DIRS:
+    case SET_PAGE_FILE_ROOTS:
+    case SET_PAGE_FILE_EXCL: return path_list_count(st, st->page) * SET_LISTROW_H;
     case SET_PAGE_ALIASES: {
         int c = alias_active_count(st->aliases);
         if (st->editing && st->edit_index < 0) c += 1;
@@ -622,6 +667,8 @@ static bool toggle_on(SettingsState *st, int id)
     case SET_TOG_POPULAR:    return st->cfg->show_popular;
     case SET_TOG_SOUND:      return st->cfg->sound_effects;
     case SET_TOG_SYSSHORTCUTS: return st->cfg->index_system_shortcuts;
+    case SET_TOG_FILES:      return st->cfg->index_files;
+    case SET_TOG_HIDDEN:     return st->cfg->file_include_hidden;
     default:                 return false;
     }
 }
@@ -689,6 +736,41 @@ static void paint_theme_text(SettingsState *st, HDC dc)
     DrawTextW(dc, L"Colour", -1, &c, DT_LEFT | DT_TOP | DT_SINGLELINE);
     RECT s = { SET_CONTENT_X, THEME_SHAPE_LABEL_Y, SET_CONTENT_RIGHT, THEME_SHAPE_LABEL_Y + 20 };
     DrawTextW(dc, L"Shape", -1, &s, DT_LEFT | DT_TOP | DT_SINGLELINE);
+}
+
+static void paint_files_text(SettingsState *st, HDC dc)
+{
+    static const wchar_t *titles[FILES_ROWS] = { L"Search all files", L"Include hidden files" };
+    static const wchar_t *descs[FILES_ROWS] = {
+        L"Find any file or folder by name on your drives. The index is kept up to date as files change.",
+        L"Also show hidden and system files in file results (they rank lower)."
+    };
+    SelectObject(dc, st->hFontBody);
+    for (int i = 0; i < FILES_ROWS; i++) {
+        int ry = files_row_top(i);
+        int desc_r = SET_ROW_RIGHT - SET_TOGGLE_W - 12;
+        SetTextColor(dc, SET_TXT_WHITE);
+        RECT t = { SET_CONTENT_X, ry, desc_r, ry + GEN_TITLE_H };
+        DrawTextW(dc, titles[i], -1, &t, DT_LEFT | DT_TOP | DT_SINGLELINE);
+        SetTextColor(dc, SET_TXT_60);
+        RECT d = { SET_CONTENT_X, ry + GEN_TITLE_H, desc_r, ry + GEN_TITLE_H + 2 * GEN_DESC_LH };
+        DrawTextW(dc, descs[i], -1, &d, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    }
+
+    wchar_t status[96];
+    if (!st->cfg->index_files)
+        wcscpy(status, L"File search is off.");
+    else if (file_indexer_is_crawling() && file_indexer_file_count() == 0)
+        wcscpy(status, L"Scanning your drives...");
+    else
+        _snwprintf(status, ARRAYSIZE(status), L"Indexed %lu files%ls",
+                   (unsigned long)file_indexer_file_count(),
+                   file_indexer_is_crawling() ? L" (updating...)" : L"");
+    status[ARRAYSIZE(status) - 1] = L'\0';
+    SetTextColor(dc, SET_TXT_80);
+    RECT s = { SET_CONTENT_X, files_row_top(FILES_ROWS) + 4, SET_ROW_RIGHT,
+               files_row_top(FILES_ROWS) + 4 + GEN_TITLE_H };
+    DrawTextW(dc, status, -1, &s, DT_LEFT | DT_TOP | DT_SINGLELINE);
 }
 
 static void paint_general_text(SettingsState *st, HDC dc)
@@ -790,10 +872,15 @@ static void draw_scroll(GpGraphics *g, int page, const RECT *thumb)
 
 static void paint_dirs_text(SettingsState *st, HDC dc, GpGraphics *g)
 {
+    const wchar_t *desc = L"Additional folders to keep indexed.";
+    if (st->page == SET_PAGE_FILE_ROOTS)
+        desc = L"Folders and drives searched for files. Empty = every fixed drive.";
+    else if (st->page == SET_PAGE_FILE_EXCL)
+        desc = L"Folders that file search never indexes (everything below them is skipped).";
     SelectObject(dc, st->hFontBody);
     SetTextColor(dc, SET_TXT_60);
     RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + 20 };
-    DrawTextW(dc, L"Additional folders to keep indexed.", -1, &d,
+    DrawTextW(dc, desc, -1, &d,
               DT_LEFT | DT_TOP | DT_SINGLELINE);
     if (g) {
         GpPen *pen = NULL;
@@ -989,8 +1076,10 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
         case SI_BUTTON: {
             const wchar_t *lbl; int icon;
             switch (it->index) {
-            case SET_BTN_ADD_DIR: case SET_BTN_ALIAS_ADD: lbl = L"Add New"; icon = 1; break;
+            case SET_BTN_ADD_DIR: case SET_BTN_ALIAS_ADD:
+            case SET_BTN_ADD_ROOT: case SET_BTN_ADD_EXCL: lbl = L"Add New"; icon = 1; break;
             case SET_BTN_REMOVE_DIR: case SET_BTN_ALIAS_REMOVE:
+            case SET_BTN_REMOVE_ROOT: case SET_BTN_REMOVE_EXCL:
             case SET_BTN_BLOCK_REMOVE: lbl = L"Remove"; icon = 2; break;
             case SET_BTN_ALIAS_EDIT: lbl = L"Edit"; icon = 0; break;
             case SET_BTN_CANCEL: lbl = L"Cancel"; icon = 0; break;
@@ -1021,7 +1110,10 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
     switch (st->page) {
     case SET_PAGE_GENERAL: paint_general_text(st, memDC); break;
     case SET_PAGE_THEME:   paint_theme_text(st, memDC);   break;
-    case SET_PAGE_DIRS:      paint_dirs_text(st, memDC, g);       break;
+    case SET_PAGE_DIRS:
+    case SET_PAGE_FILE_ROOTS:
+    case SET_PAGE_FILE_EXCL: paint_dirs_text(st, memDC, g);       break;
+    case SET_PAGE_FILES:     paint_files_text(st, memDC);         break;
     case SET_PAGE_ALIASES:   paint_aliases_text(st, memDC, g);   break;
     case SET_PAGE_BLACKLIST: paint_blacklist_text(st, memDC, g); break;
     default: break;

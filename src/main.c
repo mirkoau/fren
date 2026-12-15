@@ -18,6 +18,8 @@ static ULONG_PTR g_gdip_token = 0;
 #include "window.h"
 #include "icon_loader.h"
 #include "indexer.h"
+#include "file_indexer.h"
+#include "file_search_worker.h"
 #include "usage.h"
 #include "query_memory.h"
 #include "tray.h"
@@ -102,6 +104,13 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             ColorThemeId old_color = g_config.color_theme;
             ShapeThemeId old_shape = g_config.shape_theme;
             bool old_popular = g_config.show_popular;
+            bool old_files = g_config.index_files;
+            int old_root_count = g_config.file_root_count;
+            int old_excl_count = g_config.file_exclude_count;
+            wchar_t old_roots[MAX_FILE_ROOTS][MAX_PATH];
+            wchar_t old_excl[MAX_FILE_EXCLUDES][MAX_PATH];
+            memcpy(old_roots, g_config.file_roots, sizeof(old_roots));
+            memcpy(old_excl, g_config.file_excludes, sizeof(old_excl));
 
             settings_show(hwnd, g_launcher.hInstance, &g_config, &g_aliases,
                           &g_blocklist);
@@ -122,6 +131,18 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
                 g_config.index_program_files != old_pf ||
                 g_config.index_system_shortcuts != old_sysshortcuts)
                 indexer_update_config(&g_indexer, &g_config);
+
+            /* The file indexer reads roots/excludes once at start: restart it. */
+            bool files_changed = g_config.index_files != old_files ||
+                g_config.file_root_count != old_root_count ||
+                g_config.file_exclude_count != old_excl_count ||
+                memcmp(old_roots, g_config.file_roots, sizeof(old_roots)) != 0 ||
+                memcmp(old_excl, g_config.file_excludes, sizeof(old_excl)) != 0;
+            if (files_changed) {
+                file_indexer_stop();
+                if (g_config.index_files) file_indexer_start_from_config(&g_config);
+            }
+            file_search_set_include_hidden(g_config.file_include_hidden);
 
             if (g_config.color_theme != old_color ||
                 g_config.shape_theme != old_shape)
@@ -212,6 +233,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
 
     indexer_init(&g_indexer);
     indexer_start(&g_indexer, &g_config);
+    if (g_config.index_files) file_indexer_start_from_config(&g_config);
 
     if (!window_create(&g_launcher, hInstance, &g_indexer)) {
         indexer_stop(&g_indexer);
@@ -271,6 +293,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     tray_destroy();
     icon_loader_stop();
     window_destroy(&g_launcher);
+    file_indexer_stop();
     indexer_stop(&g_indexer);
     if (g_gdip_token) { GdiplusShutdown(g_gdip_token); g_gdip_token = 0; }
     timeEndPeriod(1);

@@ -36,6 +36,39 @@ void config_defaults(FrenConfig *cfg)
     memset(cfg->indexed_directories, 0, sizeof(cfg->indexed_directories));
     cfg->color_theme = COLOR_THEME_GLASS;
     cfg->shape_theme = SHAPE_THEME_DEFAULT;
+    cfg->index_files = true;
+    cfg->file_root_count = 0;
+    memset(cfg->file_roots, 0, sizeof(cfg->file_roots));
+    cfg->file_exclude_count = 0;
+    memset(cfg->file_excludes, 0, sizeof(cfg->file_excludes));
+    cfg->file_include_hidden = false;
+    cfg->use_everything = true;
+}
+
+static void save_path_list(cJSON *root, const char *key, const wchar_t *paths, int count)
+{
+    cJSON *arr = cJSON_AddArrayToObject(root, key);
+    for (int i = 0; i < count; i++) {
+        char *u = utf8_from_wide(paths + (size_t)i * MAX_PATH);
+        if (u) { cJSON_AddItemToArray(arr, cJSON_CreateString(u)); free(u); }
+    }
+}
+
+/* Keeps only non-empty strings that fit a slot (a cut-off path would name a different folder). */
+static int load_path_list(cJSON *root, const char *key, wchar_t *paths, int max)
+{
+    cJSON *arr = cJSON_GetObjectItem(root, key);
+    int count = 0;
+    if (!cJSON_IsArray(arr)) return -1;
+    cJSON *d;
+    cJSON_ArrayForEach(d, arr) {
+        if (count >= max) break;
+        if (!cJSON_IsString(d) || !d->valuestring[0]) continue;
+        wchar_t *slot = paths + (size_t)count * MAX_PATH;
+        if (wide_from_utf8_exact(d->valuestring, slot, MAX_PATH) && slot[0])
+            count++;
+    }
+    return count;
 }
 
 bool config_get_path(wchar_t *buf, int buf_len)
@@ -95,6 +128,12 @@ bool config_save(const FrenConfig *cfg)
         char *u = utf8_from_wide(cfg->indexed_directories[i]);
         if (u) { cJSON_AddItemToArray(dirs, cJSON_CreateString(u)); free(u); }
     }
+
+    cJSON_AddBoolToObject(root, "index_files", cfg->index_files);
+    save_path_list(root, "file_roots", cfg->file_roots[0], cfg->file_root_count);
+    save_path_list(root, "file_excludes", cfg->file_excludes[0], cfg->file_exclude_count);
+    cJSON_AddBoolToObject(root, "file_include_hidden", cfg->file_include_hidden);
+    cJSON_AddBoolToObject(root, "use_everything", cfg->use_everything);
 
     return json_write_file(root, path, true);
 }
@@ -162,6 +201,20 @@ bool config_load(FrenConfig *cfg)
         }
         cfg->indexed_dir_count = count;
     }
+
+    item = cJSON_GetObjectItem(root, "index_files");
+    if (cJSON_IsBool(item)) cfg->index_files = cJSON_IsTrue(item);
+
+    item = cJSON_GetObjectItem(root, "file_include_hidden");
+    if (cJSON_IsBool(item)) cfg->file_include_hidden = cJSON_IsTrue(item);
+
+    item = cJSON_GetObjectItem(root, "use_everything");
+    if (cJSON_IsBool(item)) cfg->use_everything = cJSON_IsTrue(item);
+
+    int n = load_path_list(root, "file_roots", cfg->file_roots[0], MAX_FILE_ROOTS);
+    if (n >= 0) cfg->file_root_count = n;
+    n = load_path_list(root, "file_excludes", cfg->file_excludes[0], MAX_FILE_EXCLUDES);
+    if (n >= 0) cfg->file_exclude_count = n;
 
     cJSON_Delete(root);
     return true;
