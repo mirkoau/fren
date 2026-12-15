@@ -405,6 +405,90 @@ static int test_lookup_keeps_strongest_when_full(void)
     return fails;
 }
 
+static int test_explicit_pin(void)
+{
+    int fails = 0;
+    printf("  test_explicit_pin...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_real_qm(backup, MAX_PATH);
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    if (!qm) { restore_real_qm(backup); return fails + 1; }
+    query_memory_init(qm);
+
+    /* A pin with no launch history at all. */
+    query_memory_pin(qm, L"term", L"C:\\fake\\wt.exe");
+    ASSERT(qm->count == 1 && qm->entries[0].explicit_pin, "pin creates an explicit row");
+
+    QueryPin pins[MAX_QUERY_PINS];
+    int n = query_memory_lookup(qm, L"te", FAKE_NOW, pins, MAX_QUERY_PINS);
+    ASSERT(n == 1 && wcscmp(pins[0].path, L"C:\\fake\\wt.exe") == 0, "explicit pin found by a prefix of its query");
+    ASSERT(pins[0].strength == QUERY_PIN_EXPLICIT_STRENGTH, "reported at the explicit (maximum) strength");
+
+    /* Decay: far in the future, a learned pin lapses but an explicit one survives. */
+    query_memory_record_at(qm, L"mail", L"C:\\fake\\mail.exe", FAKE_NOW);
+    ULONGLONG far_future = FAKE_NOW + 3ULL * 365 * 24 * 3600;
+    ASSERT(query_memory_lookup(qm, L"mail", far_future, pins, MAX_QUERY_PINS) == 0, "learned pin lapses");
+    ASSERT(query_memory_lookup(qm, L"term", far_future, pins, MAX_QUERY_PINS) == 1, "explicit pin never lapses");
+
+    /* An explicit pin outranks a strong learned one. */
+    for (int i = 0; i < 20; i++) query_memory_record_at(qm, L"term", L"C:\\fake\\other.exe", (ULONGLONG)time(NULL));
+    n = query_memory_lookup(qm, L"term", (ULONGLONG)time(NULL), pins, MAX_QUERY_PINS);
+    double explicit_s = 0, learned_s = 0;
+    for (int i = 0; i < n; i++) {
+        if (wcscmp(pins[i].path, L"C:\\fake\\wt.exe") == 0) explicit_s = pins[i].strength;
+        if (wcscmp(pins[i].path, L"C:\\fake\\other.exe") == 0) learned_s = pins[i].strength;
+    }
+    ASSERT(explicit_s > learned_s && learned_s > 0, "explicit pin beats a learned one");
+
+    /* Unpin: a pure-pin row disappears; a row with history keeps its learned pin. */
+    query_memory_unpin(qm, L"term", L"C:\\fake\\wt.exe");
+    ASSERT(query_memory_lookup(qm, L"te", (ULONGLONG)time(NULL), pins, MAX_QUERY_PINS) == 1,
+           "only the learned 'term' pin is left");
+    query_memory_pin(qm, L"term", L"C:\\fake\\other.exe");
+    query_memory_unpin(qm, L"term", L"C:\\fake\\other.exe");
+    n = query_memory_lookup(qm, L"term", (ULONGLONG)time(NULL), pins, MAX_QUERY_PINS);
+    ASSERT(n == 1 && pins[0].strength < QUERY_PIN_EXPLICIT_STRENGTH, "unpin keeps the learned history");
+
+    free(qm);
+    restore_real_qm(backup);
+    return fails;
+}
+
+static int test_explicit_pin_roundtrip(void)
+{
+    int fails = 0;
+    printf("  test_explicit_pin_roundtrip...\n");
+
+    wchar_t backup[MAX_PATH];
+    backup_real_qm(backup, MAX_PATH);
+    QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
+    QueryMemory *qm2 = (QueryMemory *)malloc(sizeof(QueryMemory));
+    if (!qm || !qm2) { free(qm); free(qm2); restore_real_qm(backup); return fails + 1; }
+    query_memory_init(qm);
+    query_memory_init(qm2);
+
+    query_memory_pin(qm, L"calc", L"C:\\fake\\calc.exe");        /* explicit only */
+    query_memory_record_at(qm, L"calc", L"C:\\fake\\other.exe", FAKE_NOW);   /* learned only */
+    query_memory_save(qm);
+    query_memory_load(qm2);
+
+    ASSERT(qm2->count == 2, "explicit-only and learned rows both persist");
+    int explicit_rows = 0;
+    for (int i = 0; i < qm2->count; i++) if (qm2->entries[i].explicit_pin) explicit_rows++;
+    ASSERT(explicit_rows == 1, "exactly one explicit row after reload");
+
+    /* Missing key -> not explicit (older files). */
+    for (int i = 0; i < qm2->count; i++)
+        if (wcscmp(qm2->entries[i].path, L"C:\\fake\\other.exe") == 0)
+            ASSERT(!qm2->entries[i].explicit_pin, "learned row is not explicit");
+
+    free(qm);
+    free(qm2);
+    restore_real_qm(backup);
+    return fails;
+}
+
 int test_query_memory_run(void)
 {
     int fails = 0;
@@ -422,6 +506,8 @@ int test_query_memory_run(void)
     fails += test_eviction_at_cap();
     fails += test_stale_pin_lapses();
     fails += test_lookup_keeps_strongest_when_full();
+    fails += test_explicit_pin();
+    fails += test_explicit_pin_roundtrip();
 
     printf("[query_memory] %d failures\n\n", fails);
     return fails;

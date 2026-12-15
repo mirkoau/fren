@@ -2,17 +2,23 @@
 #define FREN_QUERY_MEMORY_H
 
 #include <windows.h>
+#include <stdbool.h>
 #include "usage.h"   /* MAX_LAUNCH_HISTORY */
 
 #define MAX_QUERY_MEMORY_ENTRIES 4096
 #define MAX_PIN_QUERY_LEN        256   /* matches MAX_QUERY_LEN in window.h */
 #define MAX_QUERY_PINS           6     /* matches MAX_RESULTS in search.h */
 
+/* Strength reported for an explicit pin: above the 2.0 ceiling of any learned
+ * (frecency) pin, so a deliberate pin always outranks a habit. */
+#define QUERY_PIN_EXPLICIT_STRENGTH 3.0
+
 typedef struct {
     wchar_t   query[MAX_PIN_QUERY_LEN];
     wchar_t   path[MAX_PATH];
     ULONGLONG timestamps[MAX_LAUNCH_HISTORY];
     int       count;
+    bool      explicit_pin;   /* set by Ctrl+P; never decays or lapses, never evicted */
 } QueryMemoryEntry;
 
 typedef struct QueryMemory {
@@ -30,6 +36,14 @@ void query_memory_init(QueryMemory *qm);
 void query_memory_load(QueryMemory *qm);
 void query_memory_load_from(QueryMemory *qm, const wchar_t *json_path);
 void query_memory_save(const QueryMemory *qm);
+
+/* Ctrl+P: pin `path` for `query` at maximum strength, regardless of launch
+ * history. Creates the row if needed. Saves. */
+void query_memory_pin(QueryMemory *qm, const wchar_t *query, const wchar_t *path);
+
+/* Ctrl+Shift+P: drop the explicit pin. The row is removed when it carries no
+ * launch history; otherwise the learned pin remains. Saves. */
+void query_memory_unpin(QueryMemory *qm, const wchar_t *query, const wchar_t *path);
 
 void query_memory_record(QueryMemory *qm, const wchar_t *query, const wchar_t *path);
 void query_memory_record_at(QueryMemory *qm, const wchar_t *query,

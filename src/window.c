@@ -549,6 +549,25 @@ static void execute_selected(LauncherWindow *win)
         query_memory_record(win->query_memory, win->query, path_copy);
 }
 
+/* Ctrl+P / Ctrl+Shift+P: pin the highlighted result to the top for the current
+ * query (or remove that explicit pin). Re-runs the search so the row moves. */
+static void pin_selected(LauncherWindow *win, bool pin)
+{
+    if (!win->query_memory || win->result_count == 0 || win->query[0] == L'\0') return;
+
+    int entry_idx = win->results[win->selected].index;
+    if (entry_idx < 0) return;   /* SETTINGS_SENTINEL / CALC_SENTINEL */
+
+    const ResultTarget *t = &win->result_targets[win->selected];
+    wchar_t path_copy[MAX_PATH];
+    wcsncpy_s(path_copy, MAX_PATH, t->path, _TRUNCATE);
+
+    if (pin) query_memory_pin(win->query_memory, win->query, path_copy);
+    else     query_memory_unpin(win->query_memory, win->query, path_copy);
+    sound_play(SOUND_CLICK);
+    update_results(win);
+}
+
 /* Shift+Del on a highlighted result: hide that entry. Built-in/calc sentinels
  * (negative index) have no path and are skipped. The block filters at search
  * time, so re-running update_results drops the row immediately. */
@@ -1664,6 +1683,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             if (GetKeyState(VK_SHIFT) & 0x8000)
                 block_selected(win);
             return 0;
+        case 'P':
+            if (GetKeyState(VK_CONTROL) & 0x8000) {
+                pin_selected(win, !(GetKeyState(VK_SHIFT) & 0x8000));
+                return 0;
+            }
+            break;
         case VK_TAB:
             if (win->has_preview && win->preview_len > 0) {
                 /* Accept autocomplete: append preview to query */

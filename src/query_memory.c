@@ -31,11 +31,11 @@ static int qm_find(const QueryMemory *qm, const wchar_t *query, const wchar_t *p
 static int qm_coldest_index(const QueryMemory *qm, ULONGLONG now_unix)
 {
     int idx = 0;
-    double min_boost = usage_compute_boost(qm->entries[0].timestamps,
-                                            qm->entries[0].count, now_unix);
+    double min_boost = qm->entries[0].explicit_pin ? 1e9
+        : usage_compute_boost(qm->entries[0].timestamps, qm->entries[0].count, now_unix);
     for (int i = 1; i < qm->count; i++) {
-        double b = usage_compute_boost(qm->entries[i].timestamps,
-                                        qm->entries[i].count, now_unix);
+        double b = qm->entries[i].explicit_pin ? 1e9
+            : usage_compute_boost(qm->entries[i].timestamps, qm->entries[i].count, now_unix);
         if (b < min_boost) { min_boost = b; idx = i; }
     }
     return idx;
@@ -88,7 +88,10 @@ void query_memory_load_from(QueryMemory *qm, const wchar_t *json_path)
             e->count = n;
         }
 
-        if (e->count > 0) qm->count++;
+        cJSON *jx = cJSON_GetObjectItemCaseSensitive(item, "explicit");
+        e->explicit_pin = cJSON_IsTrue(jx);
+
+        if (e->count > 0 || e->explicit_pin) qm->count++;
     }
 
     ReleaseSRWLockExclusive(&qm->lock);
@@ -114,9 +117,10 @@ void query_memory_save(const QueryMemory *qm)
 
     for (int i = 0; i < qm->count; i++) {
         const QueryMemoryEntry *e = &qm->entries[i];
-        if (e->count <= 0) continue;
+        if (e->count <= 0 && !e->explicit_pin) continue;
 
         cJSON *obj = cJSON_CreateObject();
+        if (e->explicit_pin) cJSON_AddBoolToObject(obj, "explicit", true);
 
         json_add_wstring(obj, "query", e->query);
         json_add_wstring(obj, "path",  e->path);
@@ -174,6 +178,58 @@ void query_memory_record_at(QueryMemory *qm, const wchar_t *query,
     query_memory_save(qm);
 }
 
+/* Find or create the (query, path) row, evicting the coldest non-explicit row
+ * when full. Caller holds the exclusive lock. NULL if every row is explicit. */
+static QueryMemoryEntry *qm_get_or_create(QueryMemory *qm, const wchar_t *query,
+                                          const wchar_t *path, ULONGLONG now_unix)
+{
+    int idx = qm_find(qm, query, path);
+    if (idx >= 0) return &qm->entries[idx];
+
+    QueryMemoryEntry *e;
+    if (qm->count < MAX_QUERY_MEMORY_ENTRIES) {
+        e = &qm->entries[qm->count++];
+    } else {
+        int victim = qm_coldest_index(qm, now_unix);
+        if (qm->entries[victim].explicit_pin) return NULL;
+        e = &qm->entries[victim];
+    }
+    memset(e, 0, sizeof(*e));
+    wcsncpy_s(e->query, MAX_PIN_QUERY_LEN, query, _TRUNCATE);
+    wcsncpy_s(e->path, MAX_PATH, path, _TRUNCATE);
+    return e;
+}
+
+void query_memory_pin(QueryMemory *qm, const wchar_t *query, const wchar_t *path)
+{
+    if (!query || !path || !query[0] || !path[0]) return;
+
+    AcquireSRWLockExclusive(&qm->lock);
+    QueryMemoryEntry *e = qm_get_or_create(qm, query, path, (ULONGLONG)time(NULL));
+    if (e) e->explicit_pin = true;
+    ReleaseSRWLockExclusive(&qm->lock);
+
+    query_memory_save(qm);
+}
+
+void query_memory_unpin(QueryMemory *qm, const wchar_t *query, const wchar_t *path)
+{
+    if (!query || !path || !query[0] || !path[0]) return;
+
+    AcquireSRWLockExclusive(&qm->lock);
+    int idx = qm_find(qm, query, path);
+    if (idx >= 0 && qm->entries[idx].explicit_pin) {
+        qm->entries[idx].explicit_pin = false;
+        if (qm->entries[idx].count == 0) {
+            qm->entries[idx] = qm->entries[qm->count - 1];
+            qm->count--;
+        }
+    }
+    ReleaseSRWLockExclusive(&qm->lock);
+
+    query_memory_save(qm);
+}
+
 void query_memory_record(QueryMemory *qm, const wchar_t *query, const wchar_t *path)
 {
     query_memory_record_at(qm, query, path, (ULONGLONG)time(NULL));
@@ -197,7 +253,8 @@ int query_memory_lookup(const QueryMemory *qm,
         /* Warm boosts are always >= 1.0; anything below is the cold multiplier
          * (no launch within the warm window). A pin goes to the absolute top,
          * so a stale one must lapse rather than pin forever. */
-        double strength = usage_compute_boost(e->timestamps, e->count, now_unix);
+        double strength = e->explicit_pin ? QUERY_PIN_EXPLICIT_STRENGTH
+                                          : usage_compute_boost(e->timestamps, e->count, now_unix);
         if (strength < 1.0) continue;
 
         /* Aggregate by path: if this path is already in out[], keep max strength. */
