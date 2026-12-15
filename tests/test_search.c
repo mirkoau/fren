@@ -1302,12 +1302,45 @@ static int test_typo_accent_and_gates(void)
     return fails;
 }
 
+static int test_alt_name_fallback(void)
+{
+    int fails = 0;
+    printf("  test_alt_name_fallback...\n");
+
+    IndexEntry vsc = make_entry(L"Visual Studio Code", NULL, NULL);
+    wcscpy(vsc.alt_name, L"Code");
+    IndexEntry writer = make_entry(L"Code Writer", NULL, NULL);
+    IndexEntry plain = make_entry(L"Visual Studio Code", NULL, NULL);   /* no alt_name */
+
+    int s_alt = search_score_full(L"code", &vsc);
+    ASSERT(s_alt >= SCORE_WORD_BOUNDARY, "'code' finds Visual Studio Code");
+    ASSERT(search_score_full(L"code", &writer) > s_alt,
+           "an exact-prefix name match beats the alt-name match");
+
+    /* A query only the exe name satisfies. */
+    IndexEntry odd = make_entry(L"Notes", NULL, NULL);
+    wcscpy(odd.alt_name, L"zxterm");
+    int s = search_score_full(L"zxterm", &odd);
+    ASSERT(s > 0, "alt name alone can match");
+    ASSERT(s == 2000 * 3 / 4, "exact alt match scores 3/4 of an exact name match");
+    ASSERT(search_score_full(L"zxterm", &plain) == 0, "no alt name -> no match");
+
+    /* The alt name never earns the initials bonus. */
+    IndexEntry multi = make_entry(L"Notes", NULL, NULL);
+    wcscpy(multi.alt_name, L"ZxTerm");
+    IndexEntry multi_name = make_entry(L"ZxTerm", NULL, NULL);
+    ASSERT(search_score_full(L"zt", &multi) < search_score_full(L"zt", &multi_name),
+           "alt initials are weaker than a real name's initials");
+    return fails;
+}
+
 int test_search_run(void)
 {
     int fails = 0;
     printf("[search]\n");
 
     fails += test_search_key_build();
+    fails += test_alt_name_fallback();
     fails += test_typo_accent_and_gates();
     fails += test_topk_matches_full_sort();
     fails += test_pathmap_lookup();

@@ -45,6 +45,29 @@ static void index_add_entry(Segment *idx, const wchar_t *name,
     e->type = type;
 }
 
+/* The name Explorer shows for the shortcut (localized via desktop.ini
+ * LocalizedResourceName, etc.); false -> caller falls back to the file name. */
+static bool shell_display_name(const wchar_t *path, wchar_t *out, int cap)
+{
+    IShellItem *item = NULL;
+    LPWSTR name = NULL;
+    bool ok = false;
+
+    if (FAILED(SHCreateItemFromParsingName(path, NULL, &IID_IShellItem, (void **)&item)))
+        return false;
+    if (SUCCEEDED(item->lpVtbl->GetDisplayName(item, SIGDN_NORMALDISPLAY, &name)) &&
+        name && name[0]) {
+        wcsncpy(out, name, cap - 1);
+        out[cap - 1] = L'\0';
+        wchar_t *dot = wcsrchr(out, L'.');
+        if (dot && _wcsicmp(dot, L".lnk") == 0) *dot = L'\0';
+        ok = out[0] != L'\0';
+    }
+    if (name) CoTaskMemFree(name);
+    item->lpVtbl->Release(item);
+    return ok;
+}
+
 static void scan_lnk_file(const wchar_t *lnk_path, Segment *idx, DedupSet *dedup)
 {
     IShellLinkW *psl = NULL;
@@ -84,6 +107,10 @@ static void scan_lnk_file(const wchar_t *lnk_path, Segment *idx, DedupSet *dedup
     wchar_t *dot = wcsrchr(display_name, L'.');
     if (dot && _wcsicmp(dot, L".lnk") == 0) *dot = L'\0';
 
+    wchar_t shell_name[260];
+    if (shell_display_name(lnk_path, shell_name, 260))
+        wcscpy(display_name, shell_name);
+
     /* Store the .lnk itself as the launch unit (matching how Windows Start
        Menu / Search activates shortcuts): ShellExecuteW on a .lnk lets the
        shell resolve target + args + working dir + runas. Squirrel-installed
@@ -109,6 +136,7 @@ static void scan_lnk_file(const wchar_t *lnk_path, Segment *idx, DedupSet *dedup
             meta_path = real_exe;
         }
         extract_pe_metadata(meta_path, e->company, 128, e->description, 256);
+        lnk_alt_name(meta_path, e->name, e->alt_name, 64);
     }
 
 cleanup:

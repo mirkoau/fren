@@ -41,6 +41,7 @@ static void fill_sample(Index *save)
     set_entry(&save->entries[2], L"Orphan \u00e9\u4e2d", L"C:\\Program Files\\orphan.exe",
               L"Acme", L"Orphan Tool", INDEX_TYPE_APP, ENTRY_SOURCE_SPECULATIVE);
     wcscpy_s(save->entries[2].icon_src, MAX_PATH, L"icon:C:\\Windows\\System32\\imageres.dll,63");
+    wcscpy_s(save->entries[0].alt_name, 64, L"ff");
     save->count = 3;
 }
 
@@ -88,6 +89,7 @@ static int test_round_trip(void)
     ASSERT(load->entries[0].type == INDEX_TYPE_APP, "type[0] preserved");
     ASSERT(load->entries[0].source == ENTRY_SOURCE_TRUSTED, "source[0] preserved");
     ASSERT(load->entries[0].icon_src[0] == L'\0', "empty icon_src stays empty");
+    ASSERT(wcscmp(load->entries[0].alt_name, L"ff") == 0, "alt_name round-trips");
 
     ASSERT(load->entries[1].type == INDEX_TYPE_FILE, "type[1] (file) preserved");
     ASSERT(load->entries[1].company[0] == L'\0', "empty company round-trips empty");

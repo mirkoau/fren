@@ -23,4 +23,11 @@ bool lnk_parse_arg_exe(const wchar_t *args,
                        const wchar_t *workdir,
                        wchar_t *out, size_t out_cap);
 
+/* Alternate match key for a shortcut: the target exe's base name without the
+   extension ("Code" for ...\Code.exe). Written to `out` only when `exe_path`
+   ends in .exe and the base name differs (case-insensitively) from
+   `display_name`; otherwise `out` is "". Returns true iff `out` is non-empty. */
+bool lnk_alt_name(const wchar_t *exe_path, const wchar_t *display_name,
+                  wchar_t *out, size_t out_cap);
+
 #endif

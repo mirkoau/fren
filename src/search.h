@@ -35,6 +35,9 @@ typedef struct IndexEntry {
     wchar_t path[MAX_PATH];
     wchar_t company[128];
     wchar_t description[256];
+    /* Target exe base name for shortcuts ("Code" for Visual Studio Code); a
+     * fallback match key scored at 3/4 of a name match. Empty when unset. */
+    wchar_t alt_name[64];
     int type;
     EntrySource source;
     /* Optional override the UI extracts the icon from when it differs from
@@ -52,12 +55,14 @@ typedef struct SearchKey {
     wchar_t  name[260];
     wchar_t  company[128];
     wchar_t  description[256];
-    uint16_t name_len, company_len, description_len;
+    wchar_t  alt_name[64];                      /* folded IndexEntry.alt_name */
+    uint16_t name_len, company_len, description_len, alt_len;
     uint8_t  word_count;                        /* <= SEARCH_KEY_MAX_WORDS */
     uint16_t word_start[SEARCH_KEY_MAX_WORDS];  /* offsets into name (u16: names reach 259 chars) */
     wchar_t  initials[SEARCH_KEY_MAX_WORDS + 1];/* folded first char of each word, NUL-terminated */
     uint64_t char_mask;                         /* bloom of the name's folded chars: bit (c & 63) */
-    uint64_t boundary_bits[5];                  /* bit i set = is_word_boundary(name, i), exact for any name length */
+    uint64_t boundary_bits[5];
+    uint64_t alt_boundary_bits;                 /* same, for alt_name (<= 63 chars) */                  /* bit i set = is_word_boundary(name, i), exact for any name length */
 } SearchKey;
 
 void search_key_build(const IndexEntry *e, SearchKey *out);

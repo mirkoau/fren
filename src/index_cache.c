@@ -7,12 +7,12 @@
 #include <string.h>
 
 #define INDEX_CACHE_MAGIC    "FRNI"
-#define INDEX_CACHE_VERSION  3
+#define INDEX_CACHE_VERSION  4
 #define INDEX_CACHE_FILE     L"index.bin"
 #define INDEX_CACHE_JSON     L"index.json"   /* legacy (versions 1-2) */
 #define JSON_VERSION_CURRENT 2
 #define HEADER_SIZE          20              /* magic + version + count + hash */
-#define RECORD_FIXED_SIZE    12              /* type, source, 5 x u16 lengths */
+#define RECORD_FIXED_SIZE    14              /* type, source, 6 x u16 lengths */
 
 /* Field capacities (chars, excluding NUL): the loader rejects any length that
  * could not have come from a real IndexEntry. */
@@ -20,6 +20,7 @@
 #define PATH_MAX_CH   (MAX_PATH - 1)
 #define COMP_MAX_CH   127
 #define DESC_MAX_CH   255
+#define ALT_MAX_CH    63
 
 /* Content hash of the last snapshot saved or loaded, and where, so an
  * unchanged index isn't rewritten every build. Indexer thread only. */
@@ -58,7 +59,7 @@ bool index_cache_save_to(const Index *idx, const wchar_t *bin_path)
         total += RECORD_FIXED_SIZE
                + 2 * (wlen_clamped(e->name, NAME_MAX_CH) + wlen_clamped(e->path, PATH_MAX_CH)
                       + wlen_clamped(e->company, COMP_MAX_CH) + wlen_clamped(e->description, DESC_MAX_CH)
-                      + wlen_clamped(e->icon_src, PATH_MAX_CH));
+                      + wlen_clamped(e->icon_src, PATH_MAX_CH) + wlen_clamped(e->alt_name, ALT_MAX_CH));
     }
 
     unsigned char *buf = (unsigned char *)malloc(total);
@@ -67,15 +68,15 @@ bool index_cache_save_to(const Index *idx, const wchar_t *bin_path)
     unsigned char *w = buf + HEADER_SIZE;
     for (int i = 0; i < idx->count; i++) {
         const IndexEntry *e = &idx->entries[i];
-        const wchar_t *str[5] = { e->name, e->path, e->company, e->description, e->icon_src };
-        const size_t   cap[5] = { NAME_MAX_CH, PATH_MAX_CH, COMP_MAX_CH, DESC_MAX_CH, PATH_MAX_CH };
-        uint16_t len[5];
-        for (int f = 0; f < 5; f++) len[f] = (uint16_t)wlen_clamped(str[f], cap[f]);
+        const wchar_t *str[6] = { e->name, e->path, e->company, e->description, e->icon_src, e->alt_name };
+        const size_t   cap[6] = { NAME_MAX_CH, PATH_MAX_CH, COMP_MAX_CH, DESC_MAX_CH, PATH_MAX_CH, ALT_MAX_CH };
+        uint16_t len[6];
+        for (int f = 0; f < 6; f++) len[f] = (uint16_t)wlen_clamped(str[f], cap[f]);
 
         *w++ = (unsigned char)e->type;
         *w++ = (unsigned char)e->source;
         memcpy(w, len, sizeof(len)); w += sizeof(len);
-        for (int f = 0; f < 5; f++) {
+        for (int f = 0; f < 6; f++) {
             memcpy(w, str[f], (size_t)len[f] * 2);
             w += (size_t)len[f] * 2;
         }
@@ -154,13 +155,13 @@ bool index_cache_load_from(Index *idx, const wchar_t *bin_path)
         memset(e, 0, sizeof(*e));
         e->type = r[0];
         e->source = (EntrySource)r[1];
-        uint16_t l[5];
+        uint16_t l[6];
         memcpy(l, r + 2, sizeof(l));
         r += RECORD_FIXED_SIZE;
 
         if (l[0] > NAME_MAX_CH || l[1] > PATH_MAX_CH || l[2] > COMP_MAX_CH ||
-            l[3] > DESC_MAX_CH || l[4] > PATH_MAX_CH) { idx->count = 0; goto done; }
-        size_t need = 2 * ((size_t)l[0] + l[1] + l[2] + l[3] + l[4]);
+            l[3] > DESC_MAX_CH || l[4] > PATH_MAX_CH || l[5] > ALT_MAX_CH) { idx->count = 0; goto done; }
+        size_t need = 2 * ((size_t)l[0] + l[1] + l[2] + l[3] + l[4] + l[5]);
         if ((size_t)(end - r) < need) { idx->count = 0; goto done; }
 
         take_string(&r, l[0], e->name);
@@ -168,6 +169,7 @@ bool index_cache_load_from(Index *idx, const wchar_t *bin_path)
         take_string(&r, l[2], e->company);
         take_string(&r, l[3], e->description);
         take_string(&r, l[4], e->icon_src);
+        take_string(&r, l[5], e->alt_name);
 
         if (e->path[0]) idx->count++;   /* path is the launch unit; skip empty */
     }

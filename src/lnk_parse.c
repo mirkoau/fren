@@ -49,3 +49,26 @@ bool lnk_parse_arg_exe(const wchar_t *args,
     }
     return false;
 }
+
+bool lnk_alt_name(const wchar_t *exe_path, const wchar_t *display_name,
+                  wchar_t *out, size_t out_cap)
+{
+    if (out_cap == 0) return false;
+    out[0] = L'\0';
+    if (!exe_path || !*exe_path) return false;
+
+    const wchar_t *base = wcsrchr(exe_path, L'\\');
+    base = base ? base + 1 : exe_path;
+    size_t len = wcslen(base);
+    if (len < 5 || _wcsicmp(base + len - 4, L".exe") != 0) return false;
+    len -= 4;
+    if (len >= out_cap) return false;
+
+    wmemcpy(out, base, len);
+    out[len] = L'\0';
+    if (display_name && _wcsicmp(out, display_name) == 0) {
+        out[0] = L'\0';
+        return false;
+    }
+    return true;
+}

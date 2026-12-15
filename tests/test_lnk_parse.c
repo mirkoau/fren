@@ -192,6 +192,24 @@ static int test_buffer_too_small(void)
     return fails;
 }
 
+static int test_alt_name(void)
+{
+    int fails = 0;
+    printf("  test_alt_name...\n");
+
+    wchar_t out[64];
+    ASSERT(lnk_alt_name(L"C:\\Apps\\VS\\Code.exe", L"Visual Studio Code", out, 64), "exe base name used");
+    ASSERT(wcscmp(out, L"Code") == 0, "extension stripped");
+
+    ASSERT(!lnk_alt_name(L"C:\\Apps\\Notepad.exe", L"notepad", out, 64), "same as the name (any case) -> none");
+    ASSERT(out[0] == L'\0', "out cleared when equal");
+    ASSERT(!lnk_alt_name(L"C:\\Apps\\readme.txt", L"Readme", out, 64), "non-exe target -> none");
+    ASSERT(!lnk_alt_name(L"", L"X", out, 64), "empty target -> none");
+    ASSERT(!lnk_alt_name(L"Code.exe", L"Y", out, 3), "buffer too small -> none");
+    ASSERT(lnk_alt_name(L"Plain.EXE", L"Other", out, 64) && wcscmp(out, L"Plain") == 0, ".EXE case-insensitive");
+    return fails;
+}
+
 int test_lnk_parse_run(void)
 {
     int fails = 0;
@@ -207,6 +225,7 @@ int test_lnk_parse_run(void)
     fails += test_short_token_rejected();
     fails += test_case_insensitive_extension();
     fails += test_buffer_too_small();
+    fails += test_alt_name();
     printf("[lnk_parse] %d failures\n\n", fails);
     return fails;
 }

@@ -135,12 +135,16 @@ static int fold_into(wchar_t *dst, int cap, const wchar_t *src)
 }
 
 static void key_build_from_strings(const wchar_t *name, const wchar_t *company,
-                                   const wchar_t *description, SearchKey *out)
+                                   const wchar_t *description, const wchar_t *alt,
+                                   SearchKey *out)
 {
     memset(out, 0, sizeof(*out));
     out->name_len        = (uint16_t)fold_into(out->name, 260, name);
     out->company_len     = (uint16_t)fold_into(out->company, 128, company);
     out->description_len = (uint16_t)fold_into(out->description, 256, description);
+    out->alt_len         = (uint16_t)fold_into(out->alt_name, 64, alt);
+    for (int i = 0; i < out->alt_len; i++)
+        if (is_word_boundary(alt, i)) out->alt_boundary_bits |= 1ull << i;
 
     /* Word starts: exactly the positions is_word_boundary() accepts on the
      * original-case name. The bitmap answers "is pos a boundary" for every
@@ -162,30 +166,32 @@ static void key_build_from_strings(const wchar_t *name, const wchar_t *company,
 
 void search_key_build(const IndexEntry *e, SearchKey *out)
 {
-    key_build_from_strings(e->name, e->company, e->description, out);
+    key_build_from_strings(e->name, e->company, e->description, e->alt_name, out);
 }
 
-static inline bool key_boundary(const SearchKey *k, int pos)
+static inline bool bits_boundary(const uint64_t *bits, int pos)
 {
-    return (k->boundary_bits[pos >> 6] >> (pos & 63)) & 1;
+    return (bits[pos >> 6] >> (pos & 63)) & 1;
 }
 
 /* ------------------------------------------------------------------ */
 /*  Scoring (key-based)                                               */
 /* ------------------------------------------------------------------ */
 
-static int score_name_key(const QueryKey *q, const SearchKey *k)
+/* Name-tier score of a folded string with its boundary bitmap. `initials`
+ * enables the consecutive-initials bonus (the alt-name fallback never gets it). */
+static int score_name_generic(const QueryKey *q, const wchar_t *name, int nlen,
+                              const uint64_t *bits, bool initials)
 {
     int qlen = q->len;
-    int nlen = k->name_len;
     if (qlen == 0 || nlen == 0) return 0;
 
     /* Exact full match */
-    if (qlen == nlen && wcsncmp(q->text, k->name, qlen) == 0)
+    if (qlen == nlen && wcsncmp(q->text, name, qlen) == 0)
         return SCORE_EXACT_FULL;
 
     /* Exact prefix */
-    if (wcsncmp(q->text, k->name, qlen) == 0) {
+    if (wcsncmp(q->text, name, qlen) == 0) {
         int leftover = nlen - qlen;
         int bonus = 100 - (100 * leftover / nlen);
         if (bonus < 0) bonus = 0;
@@ -201,10 +207,10 @@ static int score_name_key(const QueryKey *q, const SearchKey *k)
         int expected_word = 0;
         int all_consecutive = 1;
         for (int ni = 0; ni < nlen && qi < qlen; ni++) {
-            bool at_boundary = key_boundary(k, ni);
+            bool at_boundary = bits_boundary(bits, ni);
             if (at_boundary && ni > 0) word_idx++;
 
-            if (at_boundary && k->name[ni] == q->text[qi]) {
+            if (at_boundary && name[ni] == q->text[qi]) {
                 if (word_idx != expected_word) all_consecutive = 0;
                 qi++;
                 boundary_matches++;
@@ -213,7 +219,7 @@ static int score_name_key(const QueryKey *q, const SearchKey *k)
         }
         if (qi == qlen) {
             int score = SCORE_WORD_BOUNDARY + boundary_matches * 10;
-            if (all_consecutive && qlen >= 2)
+            if (initials && all_consecutive && qlen >= 2)
                 score += SCORE_INITIALS_BONUS;
             return score;
         }
@@ -221,16 +227,16 @@ static int score_name_key(const QueryKey *q, const SearchKey *k)
 
     /* Substring */
     {
-        const wchar_t *pos = wcsstr(k->name, q->text);
+        const wchar_t *pos = wcsstr(name, q->text);
         if (pos != NULL) {
-            int offset = (int)(pos - k->name);
+            int offset = (int)(pos - name);
             int bonus = 100 - offset;
             if (bonus < 0) bonus = 0;
             /* A substring that begins on a word boundary ("code" in "VS Code")
              * is the more intentional match than a mid-word hit at a smaller
              * offset ("code" in "Xcode"), so give it a small boundary bonus.
              * Kept well under the word-boundary tier (800) so tiers don't invert. */
-            if (key_boundary(k, offset))
+            if (bits_boundary(bits, offset))
                 bonus += SCORE_SUBSTRING_BOUNDARY_BONUS;
             return SCORE_SUBSTRING + bonus;
         }
@@ -244,12 +250,12 @@ static int score_name_key(const QueryKey *q, const SearchKey *k)
     {
         int qi = 0, first = -1, last = -1, run = 0, bonus = 0;
         for (int ni = 0; ni < nlen && qi < qlen; ni++) {
-            if (k->name[ni] == q->text[qi]) {
+            if (name[ni] == q->text[qi]) {
                 if (first < 0) first = ni;
                 last = ni;
                 run++;
                 if (run >= 2)              bonus += 5;   /* consecutive */
-                if (key_boundary(k, ni))   bonus += 8;   /* boundary landing */
+                if (bits_boundary(bits, ni))   bonus += 8;   /* boundary landing */
                 qi++;
             } else {
                 run = 0;
@@ -265,6 +271,19 @@ static int score_name_key(const QueryKey *q, const SearchKey *k)
     }
 
     return 0;
+}
+
+static int score_name_key(const QueryKey *q, const SearchKey *k)
+{
+    return score_name_generic(q, k->name, k->name_len, k->boundary_bits, true);
+}
+
+/* Fallback key (target exe base name): scored like a name at 3/4 weight, and
+ * never with the initials bonus, so it can't outrank a real name match. */
+static int score_alt_key(const QueryKey *q, const SearchKey *k)
+{
+    if (k->alt_len == 0) return 0;
+    return score_name_generic(q, k->alt_name, k->alt_len, &k->alt_boundary_bits, false) * 3 / 4;
 }
 
 static int score_metadata_key(const QueryKey *q, const SearchKey *k)
@@ -307,7 +326,9 @@ static int score_full_key(const QueryKey *q, const SearchKey *k)
      * two never inverts a higher name tier. */
     int name_score = score_name_key(q, k);
     int meta_score = score_metadata_key(q, k);
+    int alt_score  = score_alt_key(q, k);
     int best = name_score > meta_score ? name_score : meta_score;
+    if (alt_score > best) best = alt_score;
     if (best > 0) return best;
 
     /* Typo matching (only if query length >= 3 and nothing matched above) */
@@ -361,7 +382,7 @@ int search_score(const wchar_t *query, const wchar_t *name)
     QueryKey q;
     SearchKey k;
     query_key_build(query, &q);
-    key_build_from_strings(name, NULL, NULL, &k);
+    key_build_from_strings(name, NULL, NULL, NULL, &k);
     return score_name_key(&q, &k);
 }
 
