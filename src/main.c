@@ -20,6 +20,7 @@ static ULONG_PTR g_gdip_token = 0;
 #include "indexer.h"
 #include "file_indexer.h"
 #include "file_search_worker.h"
+#include "everything_ipc.h"
 #include "usage.h"
 #include "query_memory.h"
 #include "tray.h"
@@ -105,6 +106,7 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             ShapeThemeId old_shape = g_config.shape_theme;
             bool old_popular = g_config.show_popular;
             bool old_files = g_config.index_files;
+            bool old_everything = g_config.use_everything;
             int old_root_count = g_config.file_root_count;
             int old_excl_count = g_config.file_exclude_count;
             wchar_t old_roots[MAX_FILE_ROOTS][MAX_PATH];
@@ -134,10 +136,12 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
 
             /* The file indexer reads roots/excludes once at start: restart it. */
             bool files_changed = g_config.index_files != old_files ||
+                g_config.use_everything != old_everything ||
                 g_config.file_root_count != old_root_count ||
                 g_config.file_exclude_count != old_excl_count ||
                 memcmp(old_roots, g_config.file_roots, sizeof(old_roots)) != 0 ||
                 memcmp(old_excl, g_config.file_excludes, sizeof(old_excl)) != 0;
+            everything_set_enabled(g_config.use_everything);
             if (files_changed) {
                 file_indexer_stop();
                 if (g_config.index_files) file_indexer_start_from_config(&g_config);
@@ -233,6 +237,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
 
     indexer_init(&g_indexer);
     indexer_start(&g_indexer, &g_config);
+    everything_set_enabled(g_config.use_everything);
     if (g_config.index_files) file_indexer_start_from_config(&g_config);
 
     if (!window_create(&g_launcher, hInstance, &g_indexer)) {
@@ -295,6 +300,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     tray_destroy();
     icon_loader_stop();
     file_search_worker_stop();
+    everything_stop();
     window_destroy(&g_launcher);
     file_indexer_stop();
     indexer_stop(&g_indexer);

@@ -1,5 +1,6 @@
 #include "file_search_worker.h"
 #include "file_indexer.h"
+#include "everything_ipc.h"
 #include "file_search.h"
 #include "usage.h"
 #include "search.h"
@@ -160,8 +161,111 @@ static int scan(const FileStore *fs, const wchar_t *q, LONG internal, uint32_t e
     return na;
 }
 
+/* Result rows for scored hits (best first); hidden-penalty sentinels are dropped. */
+static FileResultSet *make_set(const FileStore *fs, const FileHit *hits, int n)
+{
+    FileResultSet *set = (FileResultSet *)calloc(1, sizeof(FileResultSet));
+    for (int i = 0; set && i < n && set->count < FILE_RESULT_MAX; i++) {
+        if (hits[i].score <= HIDDEN_SCORE / 2) continue;
+        FileResult *r = &set->rows[set->count];
+        const FileRec *fr = &fs->recs[hits[i].rec];
+        if (fs_full_path(fs, hits[i].rec, r->path, MAX_PATH) < 0) continue;
+        int nl = fr->name_len < 259 ? fr->name_len : 259;
+        memcpy(r->name, fs_name(fs, hits[i].rec), (size_t)nl * sizeof(wchar_t));
+        r->name[nl] = L'\0';
+        r->score = hits[i].score;
+        r->is_dir = (fr->flags & FILE_REC_DIR) != 0;
+        set->count++;
+    }
+    return set;
+}
+
+static bool post_set(FileResultSet *set, uint32_t ui_gen, LONG internal)
+{
+    if (!set) return false;
+    set->gen = ui_gen;
+    if (internal != g_file_query_gen ||
+        !PostMessageW(w.hwnd, w.msg, (WPARAM)ui_gen, (LPARAM)set))
+        free(set);
+    return true;
+}
+
+/* Everything returned `n` hits for q. Re-scores them with fren's own file scorer by
+ * replaying the paths into a scratch FileStore, so ranking matches the local index
+ * (name tiers, depth, hidden penalty, frecency). Hits fren's scorer rejects keep a
+ * low flat score in Everything's order. */
+static void rescore_everything(const wchar_t *q, const EverythingHit *eh, int n,
+                               uint32_t ui_gen, LONG internal)
+{
+    FileStore sc;
+    uint32_t leaf[EVERYTHING_MAX_RESULTS];
+    FileHit all[EVERYTHING_MAX_RESULTS], scored[FILE_SEARCH_MAX_K];
+    int na = 0;
+
+    fs_init(&sc);
+    for (int i = 0; i < n; i++) {
+        const wchar_t *p = eh[i].path;
+        leaf[i] = FS_NONE;
+        if (!iswalpha(p[0]) || p[1] != L':') continue;   /* fixed-drive paths only */
+
+        wchar_t rootname[4] = { p[0], L':', L'\\', L'\0' };
+        uint32_t cur = FS_NONE;
+        for (uint32_t r = 0; r < sc.count; r++)
+            if (sc.recs[r].parent == FS_NONE && _wcsnicmp(fs_name(&sc, r), rootname, 3) == 0) cur = r;
+        if (cur == FS_NONE) cur = fs_add(&sc, FS_NONE, rootname, 3, FILE_REC_DIR);
+
+        const wchar_t *c = p + 2;
+        while (cur != FS_NONE && *c) {
+            while (*c == L'\\') c++;
+            if (!*c) break;
+            const wchar_t *s = c;
+            while (*c && *c != L'\\') c++;
+            bool last = (*c == L'\0');
+            uint16_t fl = last ? eh[i].flags : (uint16_t)FILE_REC_DIR;
+            uint32_t next = fs_find_child(&sc, cur, s, (int)(c - s));
+            cur = next != FS_NONE ? next : fs_add(&sc, cur, s, (int)(c - s), fl);
+        }
+        leaf[i] = cur;
+    }
+
+    int ns = file_search_run(&sc, q, scored, FILE_SEARCH_MAX_K, NULL);
+    for (int i = 0; i < n; i++) {
+        if (leaf[i] == FS_NONE) continue;
+        int score = 100;
+        for (int j = 0; j < ns; j++)
+            if (scored[j].rec == leaf[i]) { score = scored[j].score; break; }
+        all[na++] = (FileHit){ leaf[i], score };
+    }
+    /* best first, ties keep Everything's order (rec ids grow in that order) */
+    for (int i = 1; i < na; i++) {
+        FileHit h = all[i];
+        int j = i;
+        while (j > 0 && (all[j - 1].score < h.score)) { all[j] = all[j - 1]; j--; }
+        all[j] = h;
+    }
+    AdjustCtx ctx = { w.usage, w.include_hidden != 0 };
+    na = file_search_adjust(&sc, all, na, EVERYTHING_MAX_RESULTS, adjust_score, &ctx);
+    FileResultSet *set = make_set(&sc, all, na);
+    fs_free(&sc);
+    post_set(set, ui_gen, internal);
+}
+
 static void run_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
 {
+    if (everything_active()) {
+        EverythingHit *eh = (EverythingHit *)malloc(sizeof(EverythingHit) * EVERYTHING_MAX_RESULTS);
+        int n = eh ? everything_query(q, eh, EVERYTHING_MAX_RESULTS, &g_file_query_gen, internal) : -1;
+        if (n >= 0) {
+            w.prev_valid = false;
+            rescore_everything(q, eh, n, ui_gen, internal);
+            free(eh);
+            return;
+        }
+        free(eh);
+        if (internal != g_file_query_gen) return;   /* superseded while waiting */
+        /* no usable reply: fall through to the local index */
+    }
+
     uint32_t epoch;
     const FileStore *fs = file_indexer_lock_read(&epoch);
     FileHit hits[CHUNK_K];
@@ -173,19 +277,7 @@ static void run_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
     if (n >= 0) {
         AdjustCtx ctx = { w.usage, w.include_hidden != 0 };
         n = file_search_adjust(fs, hits, n, CHUNK_K, adjust_score, &ctx);
-        set = (FileResultSet *)calloc(1, sizeof(FileResultSet));
-        for (int i = 0; set && i < n && set->count < FILE_RESULT_MAX; i++) {
-            if (hits[i].score <= HIDDEN_SCORE / 2) continue;
-            FileResult *r = &set->rows[set->count];
-            const FileRec *fr = &fs->recs[hits[i].rec];
-            if (fs_full_path(fs, hits[i].rec, r->path, MAX_PATH) < 0) continue;
-            int nl = fr->name_len < 259 ? fr->name_len : 259;
-            memcpy(r->name, fs_name(fs, hits[i].rec), (size_t)nl * sizeof(wchar_t));
-            r->name[nl] = L'\0';
-            r->score = hits[i].score;
-            r->is_dir = (fr->flags & FILE_REC_DIR) != 0;
-            set->count++;
-        }
+        set = make_set(fs, hits, n);
     }
     file_indexer_unlock_read();
 
@@ -197,11 +289,7 @@ static void run_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
     prev_set(q, &list, epoch, store_gen);
     file_match_list_free(&list);
 
-    if (!set) return;
-    set->gen = ui_gen;
-    if (internal != g_file_query_gen ||
-        !PostMessageW(w.hwnd, w.msg, (WPARAM)ui_gen, (LPARAM)set))
-        free(set);
+    post_set(set, ui_gen, internal);
 }
 
 static DWORD WINAPI worker_proc(LPVOID unused)

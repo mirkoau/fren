@@ -383,13 +383,13 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
 /* "File Search" page: fixed layout (two toggle rows + a status line), no scroll. */
 #define FILES_ROW_H   44
 #define FILES_ROW_GAP 16
-#define FILES_ROWS     2
+#define FILES_ROWS     3
 static int files_row_top(int i) { return SET_CONTENT_Y + i * (FILES_ROW_H + FILES_ROW_GAP); }
 
 static void build_files(SettingsState *st, SettingsItem *o, int *n, int max)
 {
     (void)st;
-    static const int ids[FILES_ROWS] = { SET_TOG_FILES, SET_TOG_HIDDEN };
+    static const int ids[FILES_ROWS] = { SET_TOG_FILES, SET_TOG_HIDDEN, SET_TOG_EVERYTHING };
     for (int i = 0; i < FILES_ROWS; i++) {
         int ty = files_row_top(i) + (FILES_ROW_H - SET_TOGGLE_H) / 2;
         push_item(o, n, max, SI_TOGGLE, ids[i], false,
@@ -669,6 +669,7 @@ static bool toggle_on(SettingsState *st, int id)
     case SET_TOG_SYSSHORTCUTS: return st->cfg->index_system_shortcuts;
     case SET_TOG_FILES:      return st->cfg->index_files;
     case SET_TOG_HIDDEN:     return st->cfg->file_include_hidden;
+    case SET_TOG_EVERYTHING: return st->cfg->use_everything;
     default:                 return false;
     }
 }
@@ -740,10 +741,12 @@ static void paint_theme_text(SettingsState *st, HDC dc)
 
 static void paint_files_text(SettingsState *st, HDC dc)
 {
-    static const wchar_t *titles[FILES_ROWS] = { L"Search all files", L"Include hidden files" };
+    static const wchar_t *titles[FILES_ROWS] = { L"Search all files", L"Include hidden files",
+        L"Use Everything when it's running" };
     static const wchar_t *descs[FILES_ROWS] = {
         L"Find any file or folder by name on your drives. The index is kept up to date as files change.",
-        L"Also show hidden and system files in file results (they rank lower)."
+        L"Also show hidden and system files in file results (they rank lower).",
+        L"If voidtools Everything is running, ask it for file results and pause fren's own crawl."
     };
     SelectObject(dc, st->hFontBody);
     for (int i = 0; i < FILES_ROWS; i++) {
