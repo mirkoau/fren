@@ -54,11 +54,25 @@ add_executable(fren WIN32
     src/svc_proto.c
     src/svc_client.c
     src/svc_install.c
+    src/sha256.c
+    src/svc_policy.c
+    ${CMAKE_BINARY_DIR}/gen/svc_hash.h
     vendor/cJSON.c
     res/fren.rc
 )
 
-target_include_directories(fren PRIVATE src vendor)
+# SHA-256 of the fren_svc.exe built alongside, embedded so fren.exe only ever installs
+# that exact binary as a LocalSystem service (see svc_install.c).
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/gen/svc_hash.h
+    COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:fren_svc> -DOUT=${CMAKE_BINARY_DIR}/gen/svc_hash.h
+            -P ${CMAKE_SOURCE_DIR}/tools/gen_svc_hash.cmake
+    DEPENDS fren_svc ${CMAKE_SOURCE_DIR}/tools/gen_svc_hash.cmake
+    COMMENT "Embedding the SHA-256 of fren_svc.exe"
+    VERBATIM
+)
+
+target_include_directories(fren PRIVATE src vendor ${CMAKE_BINARY_DIR}/gen)
 
 target_link_libraries(fren PRIVATE
     user32 gdi32 shell32 ole32 uuid
@@ -103,6 +117,9 @@ add_executable(fren_tests
     tests/test_everything_ipc.c
     tests/test_usn.c
     tests/test_svc_proto.c
+    tests/test_svc_policy.c
+    src/sha256.c
+    src/svc_policy.c
     src/usn_parse.c
     src/usn_index.c
     src/svc_proto.c
@@ -150,6 +167,7 @@ add_executable(fren_tests
 # Optional LocalSystem indexing service (installed on demand by `fren.exe --install-service`).
 add_executable(fren_svc
     src/svc_main.c
+    src/svc_policy.c
     src/svc_proto.c
     src/usn_parse.c
     src/usn_index.c
@@ -159,6 +177,12 @@ add_executable(fren_svc
 )
 target_include_directories(fren_svc PRIVATE src)
 target_link_libraries(fren_svc PRIVATE advapi32 wtsapi32)
+if(MSVC)
+    # Hardening for the one binary that runs as LocalSystem: ASLR, DEP, control-flow guard.
+    target_compile_options(fren_svc PRIVATE /GS $<$<NOT:$<CONFIG:Debug>>:/guard:cf>)
+    target_link_options(fren_svc PRIVATE /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA
+                        $<$<NOT:$<CONFIG:Debug>>:/guard:cf>)
+endif()
 target_compile_definitions(fren_svc PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS

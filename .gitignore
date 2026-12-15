@@ -9,6 +9,7 @@ cmake_install.cmake
 CTestTestfile.cmake
 *.cmake
 !CMakeLists.txt
+!tools/gen_svc_hash.cmake
 Makefile
 
 # Visual Studio / MSBuild

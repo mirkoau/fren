@@ -831,7 +831,7 @@ static void paint_files_text(SettingsState *st, HDC dc)
         if (si.last_create == SVC_CREATE_ACCEPTED)
             wcscat(txt, L"Journal requested.");
         else if (si.last_create == SVC_CREATE_NOT_ALLOWED)
-            wcscat(txt, L"Journal request refused: needs an administrator account.");
+            wcscat(txt, L"Journal request refused: fren must be running as administrator.");
         else if (si.last_create >= 0)
             wcscat(txt, L"Journal request not applied.");
     }

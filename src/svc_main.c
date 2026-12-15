@@ -7,7 +7,7 @@
  * access (ImpersonateNamedPipeClient + GetFileAttributesW) before it is returned.
  *
  * It never changes machine state on its own: it does not create USN journals unless a
- * confirmed CREATE_JOURNAL request arrives from an administrator account's fren. */
+ * confirmed CREATE_JOURNAL request arrives from an elevated administrator's fren. */
 #include <windows.h>
 #include <winioctl.h>
 #include <sddl.h>
@@ -20,8 +20,11 @@
 #include "usn_parse.h"
 #include "usn_index.h"
 #include "svc_proto.h"
+#include "svc_policy.h"
 #include "file_search.h"
 
+/* Known limitation: a listener (and its pipe) lives until the service stops - it is not
+ * torn down at logoff - so at most 16 distinct users are served per boot. */
 #define MAX_LISTENERS      16
 #define MAX_CONNS_PER_USER 4
 #define IO_TIMEOUT_MS      5000
@@ -177,6 +180,9 @@ static void run_volume(Volume *v, HANDLE h, uint8_t *buf)
             dbg(L"fren_svc: USN journal created on %c: after confirmed request\n", v->letter);
     }
 
+    /* The volume has a journal: any CREATE request that raced with it is stale and must not
+     * linger (it would otherwise fire if the journal is later deleted). */
+    InterlockedExchange(&v->create_requested, 0);
     set_state(v, SVC_VOL_ENUMERATING);
     if (!enumerate_volume(v, h, &jd, buf)) {
         if (!stopping()) { set_state(v, SVC_VOL_ERROR); wait_stop(10000); }
@@ -348,9 +354,20 @@ static Listener g_listen[MAX_LISTENERS];
 
 typedef struct ConnArgs { HANDLE pipe; Listener *l; } ConnArgs;
 
+/* Set when RevertToSelf() ever fails on this thread: the thread may still carry the
+ * client's token, so the connection loop must stop and let the thread exit. */
+static __declspec(thread) bool t_tainted;
+
+static bool revert_checked(void)
+{
+    if (RevertToSelf()) return true;
+    t_tainted = true;
+    return false;
+}
+
 /* Impersonates the pipe's client and checks the thread token is the user this pipe
  * belongs to. On success the thread is impersonating and *tok holds the token; the
- * caller must RevertToSelf() and CloseHandle(*tok). */
+ * caller must revert_checked() and CloseHandle(*tok). */
 static bool impersonate_verified(HANDLE pipe, PSID expected, HANDLE *tok)
 {
     *tok = NULL;
@@ -367,31 +384,41 @@ static bool impersonate_verified(HANDLE pipe, PSID expected, HANDLE *tok)
     }
     if (!ok) {
         if (t) CloseHandle(t);
-        RevertToSelf();
+        revert_checked();
         return false;
     }
     *tok = t;
     return true;
 }
 
-/* A split-token (non-elevated) administrator still lists the Administrators group
- * (deny-only), which is what we want: "this account is an administrator". */
-static bool token_in_administrators(HANDLE tok)
+/* True only for an elevated administrator: the Administrators SID must be present AND
+ * enabled (a UAC-filtered token lists it deny-only) AND the token must be elevated, not
+ * the limited half of a split token. Attribute/elevation logic is svc_policy.c. */
+static bool token_may_create_journal(HANDLE tok)
 {
     BYTE sidbuf[SECURITY_MAX_SID_SIZE];
     DWORD sl = sizeof(sidbuf);
     if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, sidbuf, &sl)) return false;
+
+    TOKEN_ELEVATION el = { 0 };
+    TOKEN_ELEVATION_TYPE ty = TokenElevationTypeLimited;
+    DWORD got = 0;
+    if (!GetTokenInformation(tok, TokenElevation, &el, sizeof(el), &got)) return false;
+    if (!GetTokenInformation(tok, TokenElevationType, &ty, sizeof(ty), &got)) return false;
+
     DWORD need = 0;
     GetTokenInformation(tok, TokenGroups, NULL, 0, &need);
     if (need == 0 || need > 64 * 1024) return false;
     TOKEN_GROUPS *g = (TOKEN_GROUPS *)malloc(need);
-    bool found = false;
+    bool present = false;
+    DWORD attrs = 0;
     if (g && GetTokenInformation(tok, TokenGroups, g, need, &need)) {
-        for (DWORD i = 0; i < g->GroupCount && !found; i++)
-            found = EqualSid(g->Groups[i].Sid, sidbuf) != 0;
+        for (DWORD i = 0; i < g->GroupCount; i++) {
+            if (EqualSid(g->Groups[i].Sid, sidbuf)) { present = true; attrs = g->Groups[i].Attributes; break; }
+        }
     }
     free(g);
-    return found;
+    return svc_token_may_create_journal(present, attrs, (int)ty, el.TokenIsElevated != 0);
 }
 
 /* Waits for an overlapped op; false on timeout/stop/error (op cancelled). */
@@ -457,22 +484,23 @@ static bool handle_query(HANDLE pipe, HANDLE ev, Listener *l, const SvcQuery *q,
 
     HANDLE tok;
     if (!impersonate_verified(pipe, l->sid, &tok)) {
-        alive = send_error(pipe, ev, SVC_ERR_FILTER_FAILED);   /* fail closed: no rows */
+        alive = !t_tainted && send_error(pipe, ev, SVC_ERR_FILTER_FAILED);   /* fail closed: no rows */
         goto done;
     }
     for (int i = 0; i < nc && nr < (int)q->max; i++) {
-        /* Attributes only; as the client, so their ACLs decide. Contents are never opened. */
-        if (GetFileAttributesW(cands[i].path) == INVALID_FILE_ATTRIBUTES) continue;
+        /* Attributes only; as the client, so their ACLs decide. Contents are never opened.
+         * The \\?\ form is passed through as-is: no Win32 normalization of the name. */
+        wchar_t np[SVC_PATH_MAX + 4];
+        if (wcslen(cands[i].path) + 5 > SVC_PATH_MAX + 4) continue;
+        wcscpy(np, L"\\\\?\\");
+        wcscat(np, cands[i].path);
+        if (GetFileAttributesW(np) == INVALID_FILE_ATTRIBUTES) continue;
         wcscpy(rows[nr].path, cands[i].path);
         rows[nr].flags = cands[i].flags;
         nr++;
     }
     CloseHandle(tok);
-    if (!RevertToSelf()) {
-        /* Never keep serving on a thread that still carries the user's token. */
-        free(cands); free(rows);
-        ExitThread(1);
-    }
+    if (!revert_checked()) goto done;   /* alive stays false: the connection thread exits */
 
     size_t n = svc_encode_results(q->gen, rows, nr, out, SVC_MAX_MSG);
     alive = n && write_message(pipe, ev, out, n);
@@ -507,10 +535,11 @@ static bool handle_create(HANDLE pipe, HANDLE ev, Listener *l, wchar_t letter, u
     HANDLE tok;
     bool admin = false;
     if (impersonate_verified(pipe, l->sid, &tok)) {
-        admin = token_in_administrators(tok);
+        admin = token_may_create_journal(tok);
         CloseHandle(tok);
-        if (!RevertToSelf()) ExitThread(1);
+        if (!revert_checked()) return false;   /* thread may still carry the token: drop and exit */
     }
+    if (t_tainted) return false;
     if (!vol) code = SVC_CREATE_BAD_VOLUME;
     else if (!admin) code = SVC_CREATE_NOT_ALLOWED;
     else if (vol->state != SVC_VOL_JOURNAL_ABSENT) code = SVC_CREATE_NOT_ABSENT;
@@ -546,12 +575,14 @@ static DWORD WINAPI conn_proc(LPVOID p)
                 ok = handle_create(a.pipe, ev, a.l, letter, out);
             else
                 send_error(a.pipe, ev, SVC_ERR_BAD_REQUEST);   /* then drop: the peer is confused or hostile */
-            if (!ok) break;
+            if (!ok || t_tainted) break;
         }
     }
     free(in); free(out); free(q);
     if (ev) CloseHandle(ev);
-    FlushFileBuffers(a.pipe);
+    /* No FlushFileBuffers: it blocks until the client has read everything, which a
+     * hostile client never does. The loop above already waited (bounded) for the client
+     * to read its reply and close, so just tear down. */
     DisconnectNamedPipe(a.pipe);
     CloseHandle(a.pipe);
     InterlockedDecrement(&a.l->conns);
@@ -588,14 +619,16 @@ static DWORD WINAPI listener_proc(LPVOID p)
     Listener *l = (Listener *)p;
     HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL);
     HANDLE pipe = INVALID_HANDLE_VALUE;
-    bool first = true;
 
     while (ev && !stopping()) {
         if (pipe == INVALID_HANDLE_VALUE) {
-            /* FIRST_PIPE_INSTANCE makes creation fail if someone already owns the name. */
-            pipe = create_instance(l, first);
-            if (pipe == INVALID_HANDLE_VALUE) { if (wait_stop(5000)) break; continue; }
-            first = false;
+            /* FIRST_PIPE_INSTANCE whenever we hold no instance at all (the listener's own
+             * is gone and no connection thread has one open), so creation fails if anyone
+             * else owns the name and we never join a foreign pipe. While connection
+             * threads still hold instances the name is ours, so a plain instance is fine. */
+            bool none_held = InterlockedCompareExchange(&l->conns, 0, 0) == 0;
+            pipe = create_instance(l, none_held);
+            if (pipe == INVALID_HANDLE_VALUE) { if (wait_stop(l->conns ? 200 : 5000)) break; continue; }
         }
         OVERLAPPED ov = { 0 };
         ov.hEvent = ev;
@@ -615,7 +648,13 @@ static DWORD WINAPI listener_proc(LPVOID p)
             continue;
         }
         /* Next instance first, so the name never disappears (and can't be squatted). */
-        HANDLE next = create_instance(l, false);
+        HANDLE next = INVALID_HANDLE_VALUE;
+        for (int tries = 0; tries < 3 && next == INVALID_HANDLE_VALUE; tries++) {
+            next = create_instance(l, false);   /* we hold `pipe`, so the name is ours */
+            if (next == INVALID_HANDLE_VALUE) Sleep(20);
+        }
+        /* If that failed the connected client is still served; the loop top re-creates a
+         * listening instance (with FIRST_PIPE_INSTANCE if nothing is held by then). */
         if (l->conns >= MAX_CONNS_PER_USER) {
             DisconnectNamedPipe(pipe);
             CloseHandle(pipe);

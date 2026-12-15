@@ -1,4 +1,5 @@
 #include "usn_parse.h"
+#include <stdbool.h>
 #include <string.h>
 
 /* USN_RECORD_V2 layout (offsets in bytes). Read with memcpy: buffers are only
@@ -46,12 +47,21 @@ int usn_parse_record(const uint8_t *buf, size_t avail, UsnRec *out, size_t *used
     if (noff < V2_HEADER_SIZE || (uint64_t)noff + nlen > rlen) return -1;
 
     int n = (int)(nlen / 2);
+    bool illegal = false;
     for (int i = 0; i < n; i++) {
         uint16_t c = rd16(buf + noff + (size_t)i * 2);
         if (c == 0 || c == L'\\') return -1;   /* can't occur in an NTFS name; would corrupt paths */
+        /* Names with these (possible via WSL / the native API) could make a path mean
+         * something else once re-parsed as a Win32 path; such records are skipped, not fatal. */
+        if (c < 0x20 || c == L'/' || c == L':' || c == L'*' || c == L'?' || c == L'"' ||
+            c == L'<' || c == L'>' || c == L'|')
+            illegal = true;
         out->name[i] = (wchar_t)c;
     }
     out->name[n] = L'\0';
+    if ((n == 1 && out->name[0] == L'.') || (n == 2 && out->name[0] == L'.' && out->name[1] == L'.'))
+        illegal = true;
+    if (illegal) { *used = rlen; return 0; }
     out->name_len = n;
     out->frn = rd64(buf + OFF_FRN);
     out->parent_frn = rd64(buf + OFF_PARENT_FRN);

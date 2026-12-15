@@ -364,7 +364,7 @@ static bool settings_dispatch_button(SettingsState *st, int id)
             L"Drive %c: has no NTFS change journal, so the service cannot index it yet.\n\n"
             L"Creating one CHANGES THE DRIVE: Windows will reserve up to 32 MB on %c: for a log "
             L"of file changes. It is harmless and Windows creates one on most drives by default, "
-            L"but fren will not do it unless you say so, and it needs an administrator account.\n\n"
+            L"but fren will not do it unless you say so. The service only accepts this from an elevated administrator, so fren itself must be running as administrator.\n\n"
             L"Create the change journal on %c: now?", letter, letter, letter);
         msg[639] = L'\0';
         if (MessageBoxW(st->hwnd, msg, L"Create USN journal", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)

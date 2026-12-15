@@ -33,6 +33,8 @@ typedef struct UsnRec {
 /* Parses one record at the start of buf[0..avail). Returns:
  *   1  parsed a V2 record into *out, *used = bytes to advance
  *   0  a well-formed record of another major version: skip *used bytes, *out untouched
+ *      (also returned for a V2 record whose name is "." / ".." or holds / : * ? " < > | or a
+ *      control char: skipped, since such a name could redirect a rebuilt path)
  *  -1  malformed (truncated, bad length/offsets, empty or illegal name): stop reading
  * Every field is bounds-checked against both RecordLength and avail. */
 int usn_parse_record(const uint8_t *buf, size_t avail, UsnRec *out, size_t *used);

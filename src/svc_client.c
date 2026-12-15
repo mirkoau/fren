@@ -50,26 +50,43 @@ bool svc_client_pipe_exists(void)
     return e == ERROR_SEM_TIMEOUT || e == ERROR_PIPE_BUSY;   /* exists, all instances busy */
 }
 
-/* ---- installed-service path (what the pipe's server process must be) -------- */
+/* ---- is the pipe's server the real service? ----------------------------------- */
 
-/* Binary path the SCM has registered for the service, quotes stripped. */
-static bool installed_binary_path(wchar_t *out, size_t cap)
+/* The pipe name is predictable, so before sending anything (and so before the server can
+ * impersonate us) prove the process serving it is the service the SCM runs:
+ *   - the SCM says fren-indexer is RUNNING with exactly this process id,
+ *   - it is registered as an own-process service under LocalSystem (SYSTEM), and
+ *   - if the process image can be queried, it equals the registered binary path (which
+ *     the installer places under %ProgramFiles%, writable only by administrators).
+ * SCM facts are used instead of opening the process token because a standard user
+ * normally cannot open a SYSTEM process's token; QueryServiceStatusEx needs only
+ * SERVICE_QUERY_STATUS. Any doubt -> not genuine (fail closed). */
+static bool server_is_genuine(HANDLE pipe)
 {
+    ULONG pid = 0;
+    if (!GetNamedPipeServerProcessId(pipe, &pid) || pid == 0) return false;
+
     bool ok = false;
+    wchar_t registered[MAX_PATH] = L"";
     SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     if (!scm) return false;
-    SC_HANDLE svc = OpenServiceW(scm, SVC_SERVICE_NAME, SERVICE_QUERY_CONFIG);
+    SC_HANDLE svc = OpenServiceW(scm, SVC_SERVICE_NAME, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG);
     if (svc) {
-        BYTE buf[4096];
+        SERVICE_STATUS_PROCESS sp;
         DWORD need = 0;
-        if (QueryServiceConfigW(svc, (QUERY_SERVICE_CONFIGW *)buf, sizeof(buf), &need)) {
-            const wchar_t *p = ((QUERY_SERVICE_CONFIGW *)buf)->lpBinaryPathName;
-            if (p) {
+        BYTE buf[4096];
+        if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, (LPBYTE)&sp, sizeof(sp), &need) &&
+            sp.dwCurrentState == SERVICE_RUNNING && sp.dwProcessId == pid &&
+            QueryServiceConfigW(svc, (QUERY_SERVICE_CONFIGW *)buf, sizeof(buf), &need)) {
+            const QUERY_SERVICE_CONFIGW *cfg = (const QUERY_SERVICE_CONFIGW *)buf;
+            if (cfg->lpServiceStartName && _wcsicmp(cfg->lpServiceStartName, L"LocalSystem") == 0 &&
+                cfg->dwServiceType == SERVICE_WIN32_OWN_PROCESS && cfg->lpBinaryPathName) {
+                const wchar_t *p = cfg->lpBinaryPathName;
                 size_t n = wcslen(p);
                 if (n >= 2 && p[0] == L'"' && p[n - 1] == L'"') { p++; n -= 2; }
-                if (n > 0 && n + 1 <= cap) {
-                    memcpy(out, p, n * sizeof(wchar_t));
-                    out[n] = L'\0';
+                if (n > 0 && n < MAX_PATH) {
+                    memcpy(registered, p, n * sizeof(wchar_t));
+                    registered[n] = L'\0';
                     ok = true;
                 }
             }
@@ -77,36 +94,15 @@ static bool installed_binary_path(wchar_t *out, size_t cap)
         CloseServiceHandle(svc);
     }
     CloseServiceHandle(scm);
-    return ok;
-}
+    if (!ok) return false;
 
-/* The pipe name is predictable, so before sending anything (and so before the server
- * can impersonate us) check that the process serving it is the installed fren_svc.exe -
- * which lives in %ProgramFiles%, writable only by administrators. Fail closed. */
-static bool server_is_genuine(HANDLE pipe)
-{
-    static SRWLOCK path_lock = SRWLOCK_INIT;
-    static wchar_t cache[MAX_PATH];
-    static ULONGLONG fetched = 0;
-    wchar_t expected[MAX_PATH];
-    ULONGLONG now = GetTickCount64();
-    AcquireSRWLockExclusive(&path_lock);
-    if (cache[0] == L'\0' || now - fetched > 30000) {
-        wchar_t tmp[MAX_PATH];
-        if (installed_binary_path(tmp, MAX_PATH)) { wcscpy(cache, tmp); fetched = now; }
-        else cache[0] = L'\0';
-    }
-    wcscpy(expected, cache);
-    ReleaseSRWLockExclusive(&path_lock);
-    if (expected[0] == L'\0') return false;
-    ULONG pid = 0;
-    if (!GetNamedPipeServerProcessId(pipe, &pid) || pid == 0) return false;
     HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!ph) return false;
-    wchar_t image[MAX_PATH];
-    DWORD len = MAX_PATH;
-    bool ok = QueryFullProcessImageNameW(ph, 0, image, &len) && _wcsicmp(image, expected) == 0;
-    CloseHandle(ph);
+    if (ph) {
+        wchar_t image[MAX_PATH];
+        DWORD len = MAX_PATH;
+        ok = QueryFullProcessImageNameW(ph, 0, image, &len) && _wcsicmp(image, registered) == 0;
+        CloseHandle(ph);
+    }
     return ok;
 }
 

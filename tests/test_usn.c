@@ -135,6 +135,18 @@ static int test_parse(void)
     memset(m + 60, 0, 2);
     ASSERT(usn_parse_record(m, n, &r, &used) == -1, "NUL in a name rejected");
 
+    /* names that could redirect a rebuilt path are skipped (0), never indexed */
+    const wchar_t *illegal[] = { L".", L"..", L"a/b", L"a:b", L"a*", L"a?", L"a\"b", L"a<b", L"a>b", L"a|b", L"a\tb" };
+    for (size_t i = 0; i < sizeof(illegal) / sizeof(illegal[0]); i++) {
+        n = build(m, 1, 5, 0, 0, illegal[i]);
+        r.frn = 99;
+        ASSERT(usn_parse_record(m, n, &r, &used) == 0 && used == n && r.frn == 99, "illegal name skipped");
+    }
+    n = build(m, 1, 5, 0, 0, L"...");
+    ASSERT(usn_parse_record(m, n, &r, &used) == 1, "'...' is a legal name");
+    n = build(m, 1, 5, 0, 0, L".hidden");
+    ASSERT(usn_parse_record(m, n, &r, &used) == 1, "leading dot is legal");
+
     n = build(m, 1, 5, 0, 0, L"ab");
     WORD maj = 3;
     memcpy(m + 4, &maj, 2);
@@ -171,6 +183,10 @@ static int test_enum(void)
     usn_index_begin(&ix, L"C:\\", ROOT_FRN);
     for (int i = 0; i < 6; i++) {
         recs[i] = rec(src[i].frn, src[i].parent, 0, src[i].attrs, src[i].name);
+        if (wcscmp(src[i].name, L".") == 0) {   /* the parser skips "."; hand-build the MFT's root record */
+            recs[i] = (UsnRec){ .frn = src[i].frn, .parent_frn = src[i].parent, .attrs = src[i].attrs, .name_len = 1 };
+            recs[i].name[0] = L'.';
+        }
         ASSERT(usn_index_enum_add(&ix, &recs[i]), "enum_add");
     }
     ASSERT(usn_index_enum_finish(&ix), "enum_finish");
