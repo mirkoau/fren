@@ -41,6 +41,7 @@ add_executable(fren WIN32
     src/file_crawl.c
     src/file_watch.c
     src/file_persist.c
+    src/file_search.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -81,6 +82,7 @@ add_executable(fren_tests
     tests/test_file_crawl.c
     tests/test_file_watch.c
     tests/test_file_persist.c
+    tests/test_file_search.c
     src/search.c
     src/config.c
     src/index_cache.c
@@ -109,6 +111,7 @@ add_executable(fren_tests
     src/file_crawl.c
     src/file_watch.c
     src/file_persist.c
+    src/file_search.c
     vendor/cJSON.c
 )
 
