@@ -12,6 +12,7 @@ add_executable(fren WIN32
     src/index_cache.c
     src/index.c
     src/segments.c
+    src/watcher.c
     src/tray.c
     src/settings.c
     src/settings_render.c
@@ -76,11 +77,13 @@ add_executable(fren_tests
     tests/test_strconv.c
     tests/test_icon_cache.c
     tests/test_segments.c
+    tests/test_watcher.c
     src/search.c
     src/config.c
     src/index_cache.c
     src/index.c
     src/segments.c
+    src/watcher.c
     src/usage.c
     src/frequent.c
     src/dedup.c

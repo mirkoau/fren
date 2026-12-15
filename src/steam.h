@@ -12,6 +12,11 @@ struct DedupSet;
  * Steam installation directory (no trailing backslash) on success. */
 bool steam_detect(wchar_t *out_install_path, size_t cap);
 
+/* Writes up to `cap` Steam library folder paths (no trailing backslash) to out
+ * and returns how many. Games live in <path>\steamapps. */
+int steam_library_paths(const wchar_t *steam_install_path,
+                        wchar_t (*out)[MAX_PATH], int cap);
+
 /* Enumerate installed Steam games across all library folders and append them
  * to idx. Each entry gets an INDEX_TYPE_APP type with a steam://rungameid/<id>
  * launch URI and a 48-ish-pixel HICON (from librarycache, or a steam.exe

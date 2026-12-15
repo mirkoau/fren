@@ -10,6 +10,7 @@
 #include "lnk_parse.h"
 #include "index_cache.h"
 #include "segments.h"
+#include "watcher.h"
 #include "system_shortcuts.h"
 #include "steam_appinfo.h"
 #include <shlobj.h>
@@ -189,24 +190,9 @@ static void scan_source(ScanSource src, const FrenConfig *cfg, Segment *seg)
     dedup_destroy(dedup);
 }
 
-/* Rescan every source, merge by priority, swap the result in. */
-static void build_index(Indexer *idx, const FrenConfig *cfg, Segment segs[SRC_COUNT])
+/* Swap a freshly merged index in and tell the UI. */
+static void commit_index(Indexer *idx, Index *new_index)
 {
-    if (cfg->index_steam) steam_appinfo_prewarm();
-
-    for (int s = 0; s < SRC_COUNT; s++)
-        scan_source((ScanSource)s, cfg, &segs[s]);
-
-    Index *new_index = merge_segments(segs);
-    if (!new_index) return;
-
-    /* Quit arrived mid-build: indexer_stop may already have given up waiting
-       and be tearing down, so don't swap into shared state. */
-    if (!idx->running) {
-        free(new_index);
-        return;
-    }
-
     /* Invariant: a reader only obtains an Index* via indexer_lock_read and must
        not keep it past indexer_unlock_read, so once the exclusive lock is
        released `old` is unreachable and can be freed without the lock. */
@@ -222,6 +208,36 @@ static void build_index(Indexer *idx, const FrenConfig *cfg, Segment segs[SRC_CO
     if (notify_hwnd) PostMessageW(notify_hwnd, notify_msg, 0, 0);
 }
 
+#define ALL_SOURCES ((1u << SRC_COUNT) - 1u)
+
+/* Rescan the sources in `mask`, merge every segment by priority, swap the result
+ * in and persist the snapshot. */
+static void refresh_sources(Indexer *idx, const FrenConfig *cfg,
+                            Segment segs[SRC_COUNT], unsigned mask)
+{
+    if ((mask & (1u << SRC_STEAM)) && cfg->index_steam) steam_appinfo_prewarm();
+
+    for (int s = 0; s < SRC_COUNT; s++)
+        if (mask & (1u << s)) scan_source((ScanSource)s, cfg, &segs[s]);
+
+    Index *new_index = merge_segments(segs);
+    if (!new_index) return;
+
+    /* Quit arrived mid-build: indexer_stop may already have given up waiting
+       and be tearing down, so don't swap into shared state. */
+    if (!idx->running) {
+        free(new_index);
+        return;
+    }
+
+    commit_index(idx, new_index);
+
+    /* Persist the freshly-swapped index so the next cold start has full
+       results before the next rebuild finishes. Reads idx->index between
+       swaps on this thread only (no concurrent writer), so no lock. */
+    index_cache_save(idx->index);
+}
+
 static DWORD WINAPI indexer_thread_proc(LPVOID param)
 {
     Indexer *idx = (Indexer *)param;
@@ -232,32 +248,82 @@ static DWORD WINAPI indexer_thread_proc(LPVOID param)
     FrenConfig *cfg = (FrenConfig *)malloc(sizeof(FrenConfig));
     if (!cfg) { CoUninitialize(); return 0; }
 
-    /* Per-source results live across builds so a single source can later be
+    /* Per-source results live across builds so a single source can be
      * rescanned without touching the others. */
     Segment segs[SRC_COUNT];
     for (int s = 0; s < SRC_COUNT; s++) segment_init(&segs[s]);
 
+    Watcher *watcher = NULL;
+    DirtyState dirty[SRC_COUNT];
+    memset(dirty, 0, sizeof(dirty));
+    ULONGLONG last_full = 0;
+    DWORD interval = 0;
+    bool need_full = true;
+
     while (idx->running) {
-        AcquireSRWLockShared(&idx->config_lock);
-        *cfg = idx->config;
-        ReleaseSRWLockShared(&idx->config_lock);
+        if (need_full) {
+            AcquireSRWLockShared(&idx->config_lock);
+            *cfg = idx->config;
+            ReleaseSRWLockShared(&idx->config_lock);
 
-        build_index(idx, cfg, segs);
-        if (!idx->running) break;
-        /* Persist the freshly-swapped index so the next cold start has full
-           results before this rebuild finishes. Reads idx->index between
-           builds on this thread only (no concurrent writer), so no lock. */
-        index_cache_save(idx->index);
+            refresh_sources(idx, cfg, segs, ALL_SOURCES);
+            if (!idx->running) break;
 
-        DWORD interval = config_frequency_to_ms(cfg->index_frequency);
-        if (interval == 0) {
-            WaitForSingleObject(idx->wake_event, INFINITE);
-        } else {
-            WaitForSingleObject(idx->wake_event, interval);
+            /* The watched set depends on config (indexed dirs, enabled sources). */
+            watcher_destroy(watcher);
+            watcher = watcher_create(cfg);
+            memset(dirty, 0, sizeof(dirty));
+            interval = config_frequency_to_ms(cfg->index_frequency);
+            last_full = GetTickCount64();
+            need_full = false;
         }
-        ResetEvent(idx->wake_event);
+
+        /* Wake on: a full-rebuild request, a change signal, or the earlier of
+         * the debounce deadline and the periodic safety-net rebuild. */
+        HANDLE handles[1 + WATCH_MAX_HANDLES];
+        handles[0] = idx->wake_event;
+        int n = 1 + watcher_collect(watcher, handles + 1, WATCH_MAX_HANDLES);
+
+        ULONGLONG now = GetTickCount64();
+        DWORD timeout = watcher_next_timeout(dirty, SRC_COUNT, now);
+        if (interval != 0) {
+            ULONGLONG due = last_full + interval;
+            DWORD until_full = due > now ? (DWORD)(due - now) : 0;
+            if (until_full < timeout) timeout = until_full;
+        }
+
+        DWORD r = WaitForMultipleObjects((DWORD)n, handles, FALSE, timeout);
+        now = GetTickCount64();
+
+        if (r == WAIT_OBJECT_0) {
+            ResetEvent(idx->wake_event);
+            need_full = true;
+        } else if (r > WAIT_OBJECT_0 && r < WAIT_OBJECT_0 + (DWORD)n) {
+            ScanSource src = watcher_on_signal(watcher, (int)(r - WAIT_OBJECT_0) - 1);
+            dirty_mark(&dirty[src], now);
+        } else if (r == WAIT_TIMEOUT) {
+            if (interval != 0 && now >= last_full + interval) {
+                need_full = true;
+                continue;
+            }
+            unsigned mask = 0;
+            for (int s = 0; s < SRC_COUNT; s++) {
+                if (dirty_due(&dirty[s], now)) {
+                    mask |= 1u << s;
+                    memset(&dirty[s], 0, sizeof(dirty[s]));
+                }
+            }
+            if (mask) refresh_sources(idx, cfg, segs, mask);
+        } else {
+            /* WAIT_FAILED / abandoned: drop the watch set and fall back to the
+             * wake event + timer until the next full rebuild recreates it. */
+            watcher_destroy(watcher);
+            watcher = NULL;
+            Sleep(250);
+        }
     }
 
+    watcher_destroy(watcher);
     for (int s = 0; s < SRC_COUNT; s++) segment_free(&segs[s]);
     free(cfg);
     CoUninitialize();

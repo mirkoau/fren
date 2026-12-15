@@ -405,12 +405,10 @@ static void add_game_entry(Segment *idx, const wchar_t *name, unsigned appid,
     e->icon_src[MAX_PATH - 1] = L'\0';
 }
 
-void steam_scan_games(Segment *idx, const wchar_t *steam_install_path,
-                      DedupSet *dedup)
+/* Every Steam library folder (libraryfolders.vdf plus the default library,
+ * SteamPath itself). Returns the count written to libs[0..MAX_LIBRARIES). */
+static int collect_libraries(const wchar_t *steam_install_path, SteamLibrary *libs)
 {
-    if (!idx || !steam_install_path || !*steam_install_path) return;
-
-    SteamLibrary libs[MAX_LIBRARIES] = {0};
     int lib_count = 0;
 
     wchar_t vdf_path[MAX_PATH];
@@ -432,6 +430,30 @@ void steam_scan_games(Segment *idx, const wchar_t *steam_install_path,
         libs[lib_count].path[MAX_PATH - 1] = L'\0';
         lib_count++;
     }
+    return lib_count;
+}
+
+int steam_library_paths(const wchar_t *steam_install_path,
+                        wchar_t (*out)[MAX_PATH], int cap)
+{
+    if (!steam_install_path || !*steam_install_path || cap <= 0) return 0;
+    SteamLibrary libs[MAX_LIBRARIES] = {0};
+    int n = collect_libraries(steam_install_path, libs);
+    if (n > cap) n = cap;
+    for (int i = 0; i < n; i++) {
+        wcsncpy(out[i], libs[i].path, MAX_PATH - 1);
+        out[i][MAX_PATH - 1] = L'\0';
+    }
+    return n;
+}
+
+void steam_scan_games(Segment *idx, const wchar_t *steam_install_path,
+                      DedupSet *dedup)
+{
+    if (!idx || !steam_install_path || !*steam_install_path) return;
+
+    SteamLibrary libs[MAX_LIBRARIES] = {0};
+    int lib_count = collect_libraries(steam_install_path, libs);
 
     wchar_t generic[MAX_PATH];
     _snwprintf(generic, MAX_PATH, L"%s\\steam.exe", steam_install_path);

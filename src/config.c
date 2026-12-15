@@ -31,7 +31,7 @@ void config_defaults(FrenConfig *cfg)
     cfg->index_system_shortcuts = true;
     cfg->show_popular = true;
     cfg->sound_effects = true;
-    cfg->index_frequency = FREQ_ON_STARTUP;
+    cfg->index_frequency = FREQ_EVERY_4_HOURS;   /* safety net; the watcher does the real work */
     cfg->indexed_dir_count = 0;
     memset(cfg->indexed_directories, 0, sizeof(cfg->indexed_directories));
     cfg->color_theme = COLOR_THEME_GLASS;

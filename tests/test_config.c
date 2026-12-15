@@ -21,7 +21,7 @@ static int test_defaults(void)
     ASSERT(cfg.open_on_startup == false,       "open_on_startup should be false");
     ASSERT(cfg.show_tray_icon == true,         "show_tray_icon should be true");
     ASSERT(cfg.block_on_fullscreen == true,    "block_on_fullscreen should be true");
-    ASSERT(cfg.index_frequency == FREQ_ON_STARTUP, "frequency should be on_startup");
+    ASSERT(cfg.index_frequency == FREQ_EVERY_4_HOURS, "default frequency is every 4 hours");
     ASSERT(cfg.indexed_dir_count == 0,         "indexed_dir_count should be 0");
 
     return fails;
