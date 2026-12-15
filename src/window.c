@@ -11,6 +11,7 @@
 #include "blocklist.h"
 #include "frequent.h"
 #include "sound.h"
+#include "icon_loader.h"
 
 #include <objbase.h>
 #include <dwmapi.h>
@@ -387,13 +388,12 @@ static void update_results(LauncherWindow *win)
         indexer_unlock_read(win->indexer);
         win->selected = 0;
 
-        /* Warm the icon cache for snapshot-loaded rows now, outside the lock:
-         * shell icon extraction can block, and paint would otherwise do it
-         * while holding the read lock (stalling both the UI and the swap). */
+        /* Queue icons for uncached rows on the loader thread: shell extraction
+         * can block, so it never runs on the UI thread or under the read lock. */
         for (int i = 0; i < win->result_count; i++)
             if (needs_icon[i]) {
                 const ResultTarget *t = &win->result_targets[i];
-                icon_cache_get(&win->icon_cache, t->icon_src[0] ? t->icon_src : t->path);
+                icon_loader_request(t->icon_src[0] ? t->icon_src : t->path);
             }
 
         /* Inject built-in "fren Settings" result */
@@ -706,7 +706,11 @@ static void draw_hicon_alpha(HDC hdc, int x, int y, int size,
    shared Index, so no race with the indexer swap. */
 static HICON window_entry_icon(LauncherWindow *win, const IndexEntry *e)
 {
-    return icon_cache_get(&win->icon_cache, entry_icon_key(e));
+    const wchar_t *key = entry_icon_key(e);
+    HICON icon = NULL;
+    if (icon_cache_lookup(&win->icon_cache, key, &icon)) return icon;
+    icon_loader_request(key);   /* row paints without an icon until WM_FREN_ICON_READY */
+    return NULL;
 }
 
 /* Draw the fren search-icon PNG with global alpha via a temp GDI+ surface. */
@@ -1556,6 +1560,19 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         HDC hdc = BeginPaint(hwnd, &ps);
         paint_window(win, hdc);
         EndPaint(hwnd, &ps);
+        return 0;
+    }
+
+    case WM_FREN_ICON_READY: {
+        IconLoadResult *r = (IconLoadResult *)lParam;
+        if (!r) return 0;
+        if (win) {
+            icon_cache_put(&win->icon_cache, r->path, r->icon);   /* takes the icon */
+            if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, NULL, FALSE);
+        } else if (r->icon) {
+            DestroyIcon(r->icon);
+        }
+        free(r);
         return 0;
     }
 

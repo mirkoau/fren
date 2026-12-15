@@ -45,6 +45,9 @@ HICON icon_cache_get(IconCache *c, const wchar_t *path);
  * path has its old icon destroyed and replaced. */
 void  icon_cache_put(IconCache *c, const wchar_t *path, HICON icon);
 bool  icon_cache_contains(const IconCache *c, const wchar_t *path);
+/* Non-extracting lookup: true if `path` is cached (even as a NULL icon), with
+ * the cache-owned icon in *out. A miss never touches the shell. */
+bool  icon_cache_lookup(IconCache *c, const wchar_t *path, HICON *out);
 void  icon_cache_free(IconCache *c);
 
 #endif

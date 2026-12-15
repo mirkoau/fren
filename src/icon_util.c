@@ -210,6 +210,15 @@ bool icon_cache_contains(const IconCache *c, const wchar_t *path)
     return find_slot(c, path, icon_path_hash(path)) >= 0;
 }
 
+bool icon_cache_lookup(IconCache *c, const wchar_t *path, HICON *out)
+{
+    int idx = find_slot(c, path, icon_path_hash(path));
+    if (idx < 0) return false;
+    c->slots[idx].last_used = ++c->tick;
+    *out = c->slots[idx].icon;
+    return true;
+}
+
 void icon_cache_put(IconCache *c, const wchar_t *path, HICON icon)
 {
     unsigned h = icon_path_hash(path);

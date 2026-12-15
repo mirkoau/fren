@@ -16,6 +16,7 @@ void __stdcall GdiplusShutdown(ULONG_PTR);
 static ULONG_PTR g_gdip_token = 0;
 #include "config.h"
 #include "window.h"
+#include "icon_loader.h"
 #include "indexer.h"
 #include "usage.h"
 #include "query_memory.h"
@@ -218,6 +219,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
         CloseHandle(hMutex);
         return 1;
     }
+    icon_loader_start(g_launcher.hwnd, WM_FREN_ICON_READY);
     g_launcher.usage = &g_usage;
     g_launcher.query_memory = &g_query_memory;
     g_launcher.aliases = &g_aliases;
@@ -267,6 +269,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
 
     UnregisterHotKey(hMsg, HOTKEY_ID);
     tray_destroy();
+    icon_loader_stop();
     window_destroy(&g_launcher);
     indexer_stop(&g_indexer);
     if (g_gdip_token) { GdiplusShutdown(g_gdip_token); g_gdip_token = 0; }

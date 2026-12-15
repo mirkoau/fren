@@ -19,5 +19,6 @@
 #define WM_TRAYICON       (WM_USER + 1)
 #define WM_REINDEX        (WM_USER + 2)
 #define WM_INDEX_SWAPPED  (WM_USER + 3)
+#define WM_FREN_ICON_READY (WM_USER + 4)   /* lParam = IconLoadResult*, see icon_loader.h */
 
 #endif // RESOURCE_H

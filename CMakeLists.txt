@@ -19,6 +19,7 @@ add_executable(fren WIN32
     src/steam.c
     src/steam_appinfo.c
     src/icon_util.c
+    src/icon_loader.c
     src/dir_scan.c
     src/file_util.c
     src/json_io.c
