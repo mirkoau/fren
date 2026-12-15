@@ -28,6 +28,7 @@ int test_file_crawl_run(void);
 int test_file_watch_run(void);
 int test_file_persist_run(void);
 int test_file_search_run(void);
+int test_file_indexer_run(void);
 
 /* The suites exercise the real config/usage/etc. save+load code, which writes to
  * %APPDATA%\fren\*.json — the very files the user's running fren reads. Without
@@ -139,6 +140,7 @@ int main(void)
     failures += test_file_watch_run();
     failures += test_file_persist_run();
     failures += test_file_search_run();
+    failures += test_file_indexer_run();
 
     restore_user_data();
 

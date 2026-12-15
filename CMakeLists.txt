@@ -46,6 +46,8 @@ add_executable(fren WIN32
     src/file_watch.c
     src/file_persist.c
     src/file_search.c
+    src/file_indexer.c
+    src/file_search_worker.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -89,6 +91,9 @@ add_executable(fren_tests
     tests/test_file_watch.c
     tests/test_file_persist.c
     tests/test_file_search.c
+    tests/test_file_indexer.c
+    src/file_indexer.c
+    src/file_search_worker.c
     src/search.c
     src/config.c
     src/index_cache.c
