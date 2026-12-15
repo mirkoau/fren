@@ -23,6 +23,7 @@ int test_strconv_run(void);
 int test_icon_cache_run(void);
 int test_file_store_run(void);
 int test_file_crawl_run(void);
+int test_file_watch_run(void);
 
 /* The suites exercise the real config/usage/etc. save+load code, which writes to
  * %APPDATA%\fren\*.json — the very files the user's running fren reads. Without
@@ -129,6 +130,7 @@ int main(void)
     failures += test_icon_cache_run();
     failures += test_file_store_run();
     failures += test_file_crawl_run();
+    failures += test_file_watch_run();
 
     restore_user_data();
 

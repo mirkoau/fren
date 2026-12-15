@@ -39,6 +39,7 @@ add_executable(fren WIN32
     src/fold.c
     src/file_store.c
     src/file_crawl.c
+    src/file_watch.c
     vendor/cJSON.c
     res/fren.rc
 )
@@ -77,6 +78,7 @@ add_executable(fren_tests
     tests/test_icon_cache.c
     tests/test_file_store.c
     tests/test_file_crawl.c
+    tests/test_file_watch.c
     src/search.c
     src/config.c
     src/index_cache.c
@@ -103,6 +105,7 @@ add_executable(fren_tests
     src/fold.c
     src/file_store.c
     src/file_crawl.c
+    src/file_watch.c
     vendor/cJSON.c
 )
 
