@@ -199,6 +199,33 @@ void fs_mark_subtree_deleted(FileStore *fs, uint32_t rec)
     }
 }
 
+bool fs_rename(FileStore *fs, uint32_t rec, uint32_t new_parent, const wchar_t *name, int len)
+{
+    if (rec >= fs->count || (fs->recs[rec].flags & FILE_REC_DELETED)) return false;
+    if (!name || len <= 0 || len > 0xFFFF) return false;
+    if (new_parent == FS_NONE || new_parent >= rec) return false;   /* keeps parent < child */
+    if ((uint64_t)fs->names_len + (uint64_t)len > UINT32_MAX) return false;
+    if (!grow_names(fs, fs->names_len + (uint32_t)len)) return false;
+    if ((fs->map_used + 1) * 2 > fs->map_cap && !map_rebuild(fs, fs->map_used + 1)) return false;
+
+    FileRec *r = &fs->recs[rec];
+    uint32_t i = rec_hash(fs, rec) & (fs->map_cap - 1);
+    while (fs->map[i] != 0) {
+        if (fs->map[i] == rec + 1) { fs->map[i] = MAP_TOMB; break; }
+        i = (i + 1) & (fs->map_cap - 1);
+    }
+    r->parent = new_parent;
+    r->name_off = fs->names_len;   /* the old name stays in the pool until a re-enumeration */
+    r->name_len = (uint16_t)len;
+    r->ext_hash = ext_hash_of(name, len, r->flags);
+    memcpy(fs->names + fs->names_len, name, (size_t)len * sizeof(wchar_t));
+    fold_chars(fs->folded + fs->names_len, name, len);
+    fs->names_len += (uint32_t)len;
+    map_insert_raw(fs->map, fs->map_cap, rec_hash(fs, rec), rec);
+    fs->map_used++;
+    return true;
+}
+
 int fs_full_path(const FileStore *fs, uint32_t rec, wchar_t *out, int cap)
 {
     if (rec >= fs->count || cap <= 0) return -1;

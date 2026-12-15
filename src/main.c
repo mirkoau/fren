@@ -21,6 +21,7 @@ static ULONG_PTR g_gdip_token = 0;
 #include "file_indexer.h"
 #include "file_search_worker.h"
 #include "everything_ipc.h"
+#include "svc_install.h"
 #include "usage.h"
 #include "query_memory.h"
 #include "tray.h"
@@ -180,8 +181,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
                     LPWSTR lpCmdLine, int nCmdShow)
 {
     (void)hPrev;
-    (void)lpCmdLine;
     (void)nCmdShow;
+
+    /* --install-service / --uninstall-service (and the elevated --do-* children they
+     * spawn) act and exit; they never start the launcher or touch the instance mutex. */
+    int svc_exit = 0;
+    if (svc_install_handle_cmdline(lpCmdLine, &svc_exit)) return svc_exit;
 
     HANDLE hMutex = CreateMutexW(NULL, TRUE, MUTEX_NAME);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {

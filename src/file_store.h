@@ -45,6 +45,11 @@ void     fs_mark_deleted(FileStore *fs, uint32_t rec);
 /* Marks rec and every descendant deleted. O(count - rec). */
 void     fs_mark_subtree_deleted(FileStore *fs, uint32_t rec);
 
+/* Renames/moves a live record in place (children keep pointing at it). new_parent must
+ * be an existing record with a lower index than rec (the parent < child invariant);
+ * returns false otherwise, leaving the record untouched. */
+bool     fs_rename(FileStore *fs, uint32_t rec, uint32_t new_parent, const wchar_t *name, int len);
+
 /* Writes `root\a\b\name` (no extra separator after a root ending in '\').
  * Returns length, or -1 if it doesn't fit in cap (incl. terminator). */
 int      fs_full_path(const FileStore *fs, uint32_t rec, wchar_t *out, int cap);
