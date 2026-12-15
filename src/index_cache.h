@@ -4,22 +4,33 @@
 #include "indexer.h"   /* Index, IndexEntry, MAX_INDEX_ENTRIES */
 #include <stdbool.h>
 
-/* Persist the launcher Index to %APPDATA%\fren\index.json so the next cold
+/* Persist the launcher Index to %APPDATA%\fren\index.bin so the next cold
    start has full search results immediately, before the background rebuild
-   finishes. Icons are NOT persisted (HICONs aren't serializable); loaded
-   entries get icon == NULL and are rehydrated lazily by the UI. Owned by the
-   indexer thread; not thread-safe. */
+   finishes. No icon data is stored (the UI extracts icons lazily from path /
+   icon_src). Owned by the indexer thread; not thread-safe.
 
-/* Load index.json into *idx (resets idx->count first, sets every icon NULL).
-   Returns true iff a valid snapshot with >= 1 entry was loaded. Fail-soft:
-   missing / corrupt / version-mismatch leaves idx->count == 0 and returns
-   false. */
+   Binary format (little-endian): "FRNI", u32 version, u32 count, u64 FNV-1a
+   content hash of the record bytes, then `count` records of
+   { u8 type, u8 source, u16 name_len, path_len, company_len, desc_len,
+     icon_src_len } followed by those UTF-16 strings (no NUL). */
+
+/* Load index.bin into *idx (resets idx->count first and finalizes the derived
+   search data). Returns true iff a valid snapshot with >= 1 entry was loaded.
+   Fail-soft: missing / corrupt / version-mismatch / out-of-range lengths /
+   bad hash leaves idx->count == 0 and returns false. If index.bin is absent
+   but a legacy index.json exists, that is loaded once instead (the next save
+   writes index.bin and deletes the JSON). */
 bool index_cache_load(Index *idx);
-bool index_cache_load_from(Index *idx, const wchar_t *json_path);
+bool index_cache_load_from(Index *idx, const wchar_t *bin_path);
 
-/* Serialize *idx to index.json (creating %APPDATA%\fren if needed). Silent on
-   failure — a failed write must never break the launcher. */
+/* Legacy JSON snapshot loader (versions 1-2), used for the one-time migration. */
+bool index_cache_load_json_from(Index *idx, const wchar_t *json_path);
+
+/* Serialize *idx to index.bin (creating %APPDATA%\fren if needed). Silent on
+   failure — a failed write must never break the launcher. Skips the write when
+   the content hash equals that of the last snapshot saved/loaded at this path
+   and the file still exists. save_to returns true iff the file was written. */
 void index_cache_save(const Index *idx);
-void index_cache_save_to(const Index *idx, const wchar_t *json_path);
+bool index_cache_save_to(const Index *idx, const wchar_t *bin_path);
 
 #endif
