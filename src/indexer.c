@@ -11,6 +11,7 @@
 #include "index_cache.h"
 #include "segments.h"
 #include "watcher.h"
+#include "app_paths.h"
 #include "system_shortcuts.h"
 #include "steam_appinfo.h"
 #include <shlobj.h>
@@ -201,7 +202,8 @@ static void scan_source(ScanSource src, const FrenConfig *cfg, Segment *seg)
         uwp_apps_scan(seg, dedup);   /* modern Store/system apps, clean names */
         break;
     case SRC_APP_PATHS:
-        break;                       /* filled in by task 1.4 */
+        app_paths_scan(seg, dedup);  /* launchable exes with no Start Menu shortcut */
+        break;
     case SRC_UNINSTALL:
         installed_apps_scan(seg, dedup);   /* authoritative but noisy */
         break;

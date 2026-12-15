@@ -23,6 +23,7 @@ int test_strconv_run(void);
 int test_icon_cache_run(void);
 int test_segments_run(void);
 int test_watcher_run(void);
+int test_app_paths_run(void);
 int test_file_store_run(void);
 int test_file_crawl_run(void);
 int test_file_watch_run(void);
@@ -134,6 +135,7 @@ int main(void)
     failures += test_icon_cache_run();
     failures += test_segments_run();
     failures += test_watcher_run();
+    failures += test_app_paths_run();
     failures += test_file_store_run();
     failures += test_file_crawl_run();
     failures += test_file_watch_run();

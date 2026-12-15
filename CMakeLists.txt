@@ -13,6 +13,7 @@ add_executable(fren WIN32
     src/index.c
     src/segments.c
     src/watcher.c
+    src/app_paths.c
     src/tray.c
     src/settings.c
     src/settings_render.c
@@ -84,6 +85,7 @@ add_executable(fren_tests
     tests/test_icon_cache.c
     tests/test_segments.c
     tests/test_watcher.c
+    tests/test_app_paths.c
     tests/test_file_store.c
     tests/test_file_crawl.c
     tests/test_file_watch.c
@@ -95,6 +97,7 @@ add_executable(fren_tests
     src/index.c
     src/segments.c
     src/watcher.c
+    src/app_paths.c
     src/usage.c
     src/frequent.c
     src/dedup.c

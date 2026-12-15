@@ -12,7 +12,7 @@ typedef enum {
     SRC_INDEXED_DIRS,
     SRC_STEAM,
     SRC_UWP,
-    SRC_APP_PATHS,        /* filled by app_paths.c (task 1.4); empty until then */
+    SRC_APP_PATHS,        /* Registry App Paths (app_paths.c) */
     SRC_UNINSTALL,
     SRC_PROGRAM_FILES,
     SRC_SYSTEM_SHORTCUTS,
