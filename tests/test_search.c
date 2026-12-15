@@ -210,11 +210,11 @@ static int test_best_of_name_and_metadata(void)
     printf("  test_best_of_name_and_metadata...\n");
 
     /* Issue 4: a weak name subsequence must not shadow a strong metadata
-       signal. "abc" subsequence-matches the name "Axbxc Editor" (~100 band)
-       but is an exact prefix of company "ABC Software" (metadata prefix = 350).
+       signal. "abcd" subsequence-matches the name "Axbxc Editor" (~100 band)
+       but is an exact prefix of company "ABCD Software" (metadata prefix = 350).
        Best-of must surface the stronger metadata score, not the name's. */
-    IndexEntry e = make_entry(L"Axbxc Editor", L"ABC Software", NULL);
-    int s = search_score_full(L"abc", &e);
+    IndexEntry e = make_entry(L"Axbxc Editor", L"ABCD Software", NULL);
+    int s = search_score_full(L"abcd", &e);
     ASSERT(s == 350, "best-of returns metadata prefix (350), not name subsequence");
 
     return fails;
@@ -1410,12 +1410,27 @@ static int test_short_name_bonus(void)
     return fails;
 }
 
+static int test_metadata_needs_four_chars_and_word_start(void)
+{
+    int fails = 0;
+    printf("  test_metadata_needs_four_chars_and_word_start...\n");
+
+    IndexEntry e = make_entry(L"Zzz Tool", L"Microsoft Corporation", L"Remote Desktop Client");
+    ASSERT(search_score_full(L"mic", &e) == 0, "3-char query never matches metadata");
+    ASSERT(search_score_full(L"micr", &e) >= 350, "4-char company prefix matches");
+    ASSERT(search_score_full(L"desk", &e) >= 250, "4-char word-start inside the description matches");
+    ASSERT(search_score_full(L"icro", &e) == 0, "mid-word substring does not match");
+    ASSERT(search_score_full(L"soft", &e) == 0, "mid-word substring of the company does not match");
+    return fails;
+}
+
 int test_search_run(void)
 {
     int fails = 0;
     printf("[search]\n");
 
     fails += test_search_key_build();
+    fails += test_metadata_needs_four_chars_and_word_start();
     fails += test_camel_and_digit_word_starts();
     fails += test_digit_run_initials();
     fails += test_initials_coverage_bonus();

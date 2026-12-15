@@ -382,7 +382,9 @@ static int score_metadata_key(const QueryKey *q, const SearchKey *k)
 {
     int qlen = q->len;
     int best = 0;
-    if (qlen == 0) return 0;
+    /* Company/description are long free text: a short query ("micro") would lift
+     * every Microsoft binary, so require 4+ chars and a word start in the field. */
+    if (qlen < 4) return 0;
 
     const wchar_t *fields[2] = { k->company, k->description };
     for (int f = 0; f < 2; f++) {
@@ -395,13 +397,15 @@ static int score_metadata_key(const QueryKey *q, const SearchKey *k)
             continue;
         }
 
-        /* Substring match */
-        const wchar_t *pos = wcsstr(flower, q->text);
-        if (pos != NULL) {
+        /* Word-start match anywhere in the field (not a mid-word substring). */
+        for (const wchar_t *pos = wcsstr(flower, q->text); pos != NULL;
+             pos = wcsstr(pos + 1, q->text)) {
             int offset = (int)(pos - flower);
+            if (offset > 0 && iswalnum(pos[-1])) continue;
             int score = SCORE_METADATA_SUBSTR + (100 - offset);
             if (score < SCORE_METADATA_SUBSTR) score = SCORE_METADATA_SUBSTR;
             if (score > best) best = score;
+            break;
         }
     }
     return best;
