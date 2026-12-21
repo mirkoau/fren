@@ -15,30 +15,6 @@
 
 static const ULONGLONG FAKE_NOW = 1700000000ULL;
 
-/* Save target is %APPDATA%\fren\query_memory.json. Back it up around any
- * test that triggers a record so we don't trash real user data. */
-static void backup_real_qm(wchar_t *out_backup, size_t cch)
-{
-    out_backup[0] = L'\0';
-    wchar_t real[MAX_PATH], backup[MAX_PATH];
-    if (!file_data_path(L"query_memory.json", real, MAX_PATH) ||
-        !file_data_path(L"query_memory.json.testbak", backup, MAX_PATH)) return;
-
-    if (MoveFileExW(real, backup, MOVEFILE_REPLACE_EXISTING)) {
-        wcscpy_s(out_backup, cch, backup);
-    }
-}
-
-static void restore_real_qm(const wchar_t *backup_path)
-{
-    if (!backup_path || !backup_path[0]) return;
-    wchar_t real[MAX_PATH];
-    if (!file_data_path(L"query_memory.json", real, MAX_PATH)) return;
-
-    DeleteFileW(real);
-    MoveFileW(backup_path, real);
-}
-
 static int test_init_lookup_empty(void)
 {
     int fails = 0;
@@ -64,12 +40,9 @@ static int test_record_and_exact_lookup(void)
     int fails = 0;
     printf("  test_record_and_exact_lookup...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     const wchar_t *q = L"mozilla";
@@ -87,7 +60,6 @@ static int test_record_and_exact_lookup(void)
     }
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -96,12 +68,9 @@ static int test_prefix_match(void)
     int fails = 0;
     printf("  test_prefix_match...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     query_memory_record_at(qm, L"mozilla", L"C:\\fake\\firefox.exe", FAKE_NOW);
@@ -113,7 +82,6 @@ static int test_prefix_match(void)
     ASSERT(query_memory_lookup(qm, L"mozilla", FAKE_NOW, pins, MAX_QUERY_PINS) == 1, "exact matches");
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -122,12 +90,9 @@ static int test_longer_than_recorded_does_not_match(void)
     int fails = 0;
     printf("  test_longer_than_recorded_does_not_match...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     query_memory_record_at(qm, L"mozilla", L"C:\\fake\\firefox.exe", FAKE_NOW);
@@ -140,7 +105,6 @@ static int test_longer_than_recorded_does_not_match(void)
     ASSERT(n == 0, "unrelated query -> no pin");
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -149,12 +113,9 @@ static int test_case_insensitive_prefix(void)
     int fails = 0;
     printf("  test_case_insensitive_prefix...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     query_memory_record_at(qm, L"Mozilla", L"C:\\fake\\firefox.exe", FAKE_NOW);
@@ -164,7 +125,6 @@ static int test_case_insensitive_prefix(void)
     ASSERT(query_memory_lookup(qm, L"MOZ", FAKE_NOW, pins, MAX_QUERY_PINS) == 1, "uppercase prefix matches");
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -173,12 +133,9 @@ static int test_same_pair_accumulates(void)
     int fails = 0;
     printf("  test_same_pair_accumulates...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     const wchar_t *q = L"mozilla";
@@ -192,7 +149,6 @@ static int test_same_pair_accumulates(void)
     ASSERT(qm->entries[0].timestamps[0] == FAKE_NOW + 7200, "newest at [0]");
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -201,12 +157,9 @@ static int test_same_query_different_paths(void)
     int fails = 0;
     printf("  test_same_query_different_paths...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     query_memory_record_at(qm, L"mozilla", L"C:\\fake\\firefox.exe", FAKE_NOW);
@@ -219,7 +172,6 @@ static int test_same_query_different_paths(void)
     ASSERT(n == 2, "lookup returns both paths");
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -228,12 +180,9 @@ static int test_different_queries_same_path_take_max(void)
     int fails = 0;
     printf("  test_different_queries_same_path_take_max...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     const wchar_t *p = L"C:\\fake\\firefox.exe";
@@ -252,7 +201,6 @@ static int test_different_queries_same_path_take_max(void)
     }
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -261,12 +209,9 @@ static int test_save_load_roundtrip(void)
     int fails = 0;
     printf("  test_save_load_roundtrip...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     const wchar_t *q = L"mozilla";
@@ -278,7 +223,7 @@ static int test_save_load_roundtrip(void)
 
     QueryMemory *qm2 = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm2 != NULL, "alloc QueryMemory 2");
-    if (!qm2) { free(qm); restore_real_qm(backup); return fails; }
+    if (!qm2) { free(qm); return fails; }
     query_memory_init(qm2);
     query_memory_load(qm2);
 
@@ -302,7 +247,6 @@ static int test_save_load_roundtrip(void)
 
     free(qm2);
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -311,12 +255,9 @@ static int test_eviction_at_cap(void)
     int fails = 0;
     printf("  test_eviction_at_cap...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     /* Fill to cap with very old timestamps (cold entries). */
@@ -340,7 +281,6 @@ static int test_eviction_at_cap(void)
     ASSERT(n == 1, "fresh record is present after eviction");
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -349,12 +289,9 @@ static int test_stale_pin_lapses(void)
     int fails = 0;
     printf("  test_stale_pin_lapses...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
     query_memory_record_at(qm, L"firefox", L"C:/ff.exe", FAKE_NOW);
 
@@ -366,7 +303,6 @@ static int test_stale_pin_lapses(void)
            "pin with no launch inside the warm window lapses");
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -375,12 +311,9 @@ static int test_lookup_keeps_strongest_when_full(void)
     int fails = 0;
     printf("  test_lookup_keeps_strongest_when_full...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
-
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_real_qm(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
 
     /* MAX_QUERY_PINS one-launch paths stored first, then a heavily used one. */
@@ -401,7 +334,6 @@ static int test_lookup_keeps_strongest_when_full(void)
     ASSERT(has_strong, "strongest pin survives even though it was stored last");
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -410,10 +342,8 @@ static int test_explicit_pin(void)
     int fails = 0;
     printf("  test_explicit_pin...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
-    if (!qm) { restore_real_qm(backup); return fails + 1; }
+    if (!qm) return fails + 1;
     query_memory_init(qm);
 
     /* A pin with no launch history at all. */
@@ -451,7 +381,6 @@ static int test_explicit_pin(void)
     ASSERT(n == 1 && pins[0].strength < QUERY_PIN_EXPLICIT_STRENGTH, "unpin keeps the learned history");
 
     free(qm);
-    restore_real_qm(backup);
     return fails;
 }
 
@@ -460,11 +389,9 @@ static int test_explicit_pin_roundtrip(void)
     int fails = 0;
     printf("  test_explicit_pin_roundtrip...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_qm(backup, MAX_PATH);
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     QueryMemory *qm2 = (QueryMemory *)malloc(sizeof(QueryMemory));
-    if (!qm || !qm2) { free(qm); free(qm2); restore_real_qm(backup); return fails + 1; }
+    if (!qm || !qm2) { free(qm); free(qm2); return fails + 1; }
     query_memory_init(qm);
     query_memory_init(qm2);
 
@@ -485,7 +412,6 @@ static int test_explicit_pin_roundtrip(void)
 
     free(qm);
     free(qm2);
-    restore_real_qm(backup);
     return fails;
 }
 

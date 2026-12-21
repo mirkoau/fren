@@ -162,7 +162,7 @@ static int test_blocked_pin_not_resurrected(void)
 
     /* QueryMemory is ~4.9 MB — must be heap-allocated, not on the stack.
      * Populate the pin in-memory (not via query_memory_record_at, which would
-     * write to %APPDATA%\fren\query_memory.json and stomp real user data). */
+     * save query_memory.json on every record). */
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
     if (!qm) return fails;
