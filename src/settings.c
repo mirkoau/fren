@@ -40,7 +40,7 @@ static const wchar_t SETTINGS_CLASS[] = L"FrenSettings";
  * caret timer for consistency even though revert is unreachable mid-edit. */
 static void settings_caret_stop(SettingsState *st);
 
-static int settings_hit_test(SettingsState *st, int mx, int my,
+static int settings_hit_test(int mx, int my,
                              SettingsItem *items, int n)
 {
     /* topmost wins: scan from the end (content appended last). */
@@ -394,7 +394,7 @@ static bool settings_dispatch_button(SettingsState *st, int id)
 static int settings_hit_at(SettingsState *st, LPARAM lParam, SettingsItem *items)
 {
     int n = settings_build_items(st, items, SET_MAX_ITEMS);
-    return settings_hit_test(st, (int)(short)LOWORD(lParam),
+    return settings_hit_test((int)(short)LOWORD(lParam),
                              (int)(short)HIWORD(lParam), items, n);
 }
 

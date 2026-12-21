@@ -561,8 +561,9 @@ static void execute_selected(LauncherWindow *win)
         ShellExecuteW(NULL, L"open", path_copy, NULL, NULL, SW_SHOWNORMAL);
     } else {
         wchar_t cmd[MAX_PATH + 20];
-        _snwprintf(cmd, sizeof(cmd) / sizeof(wchar_t),
+        _snwprintf(cmd, ARRAYSIZE(cmd),
                    L"/select,\"%s\"", path_copy);
+        cmd[ARRAYSIZE(cmd) - 1] = L'\0';
         ShellExecuteW(NULL, L"open", L"explorer.exe", cmd, NULL, SW_SHOWNORMAL);
     }
 

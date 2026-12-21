@@ -640,7 +640,7 @@ void gfx_png(GfxSurface *, const void *data, DWORD len, int base,
 bool gfx_read_pixels(GfxSurface *s, DWORD *out)
 {
     ID2D1Bitmap1 *cpu = nullptr;
-    D2D1_MAPPED_RECT m;
+    D2D1_MAPPED_RECT m = {};
     if (!s->bmp) return false;
     HRESULT hr = gpu.ctx->CreateBitmap(D2D1::SizeU(s->w, s->h), nullptr, 0,
         D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,

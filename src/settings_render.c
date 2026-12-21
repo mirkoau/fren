@@ -151,9 +151,9 @@ static SettingsItem *push_item(SettingsItem *out, int *n, int max,
 /* Per-page content builders return the items appended after the chrome.
  * Task 3 leaves these empty; Tasks 4-8 fill them in. */
 static void build_general(SettingsState *st, SettingsItem *o, int *n, int max);
-static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max);
+static void build_theme(SettingsItem *o, int *n, int max);
 static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max);
-static void build_files(SettingsState *st, SettingsItem *o, int *n, int max);
+static void build_files(SettingsItem *o, int *n, int max);
 static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max);
 static void build_blacklist(SettingsState *st, SettingsItem *o, int *n, int max);
 
@@ -199,9 +199,9 @@ int settings_build_items(SettingsState *st, SettingsItem *out, int max)
     /* Page content (appended last = topmost for hit-test). */
     switch (st->page) {
     case SET_PAGE_GENERAL:   build_general(st, out, &n, max);   break;
-    case SET_PAGE_THEME:     build_theme(st, out, &n, max);     break;
+    case SET_PAGE_THEME:     build_theme(out, &n, max);     break;
     case SET_PAGE_DIRS:      build_dirs(st, out, &n, max);      break;
-    case SET_PAGE_FILES:     build_files(st, out, &n, max);     break;
+    case SET_PAGE_FILES:     build_files(out, &n, max);     break;
     case SET_PAGE_FILE_ROOTS:
     case SET_PAGE_FILE_EXCL: build_dirs(st, out, &n, max);      break;
     case SET_PAGE_ALIASES:   build_aliases(st, out, &n, max);   break;
@@ -269,7 +269,7 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
                   SET_SCROLL_X - SP(2), ty, SET_SCROLL_X - SP(2) + SET_SCROLL_THUMB_W, ty + thumb_h);
     }
 }
-static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max)
+static void build_theme(SettingsItem *o, int *n, int max)
 {
     int pill_h = SET_PILL_H;
     int px = SET_CONTENT_X;
@@ -356,7 +356,7 @@ static wchar_t svc_absent_volume(const SvcStatusInfo *s)
     return 0;
 }
 
-static void build_files(SettingsState *st, SettingsItem *o, int *n, int max)
+static void build_files(SettingsItem *o, int *n, int max)
 {
     static const int ids[FILES_ROWS] = { SET_TOG_FILES, SET_TOG_HIDDEN, SET_TOG_EVERYTHING };
     for (int i = 0; i < FILES_ROWS; i++) {
@@ -407,7 +407,7 @@ static int alias_active_count(const AliasData *ad)
     return c;
 }
 
-static void emit_alias_editor(SettingsState *st, SettingsItem *o, int *n, int max, int ry)
+static void emit_alias_editor(SettingsItem *o, int *n, int max, int ry)
 {
     int sh = SET_BODY_H + SET_SLOT_PY * 2;
     int sy = ry + (SET_LISTROW_H - sh) / 2;
@@ -432,7 +432,7 @@ static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max)
             int ry = top - sc + vis * SET_LISTROW_H;
             if (ry >= top && ry + SET_LISTROW_H <= vb) {
                 if (st->editing && st->edit_index == i)
-                    emit_alias_editor(st, o, n, max, ry);
+                    emit_alias_editor(o, n, max, ry);
                 else
                     push_item(o, n, max, SI_LIST_ROW, i, false,
                               SET_CONTENT_X, ry, SET_ROW_RIGHT, ry + SET_LISTROW_H);
@@ -442,7 +442,7 @@ static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max)
         if (st->editing && st->edit_index < 0) {   /* add-new trailing editor */
             int ry = top - sc + vis * SET_LISTROW_H;
             if (ry >= top && ry + SET_LISTROW_H <= vb)
-                emit_alias_editor(st, o, n, max, ry);
+                emit_alias_editor(o, n, max, ry);
             vis++;
         }
     }
@@ -728,7 +728,7 @@ static bool pill_selected(SettingsState *st, int idx)
     return false;
 }
 
-static void paint_theme_text(SettingsState *st, GfxSurface *g)
+static void paint_theme_text(GfxSurface *g)
 {
     RECT c = { SET_CONTENT_X, THEME_COLOR_LABEL_Y, SET_CONTENT_RIGHT, THEME_COLOR_LABEL_Y + SP(20) };
     text(g, FONT_BODY, L"Colour", c, 0, SET_TXT_60);
@@ -916,14 +916,14 @@ static void draw_text_slot(GfxSurface *g, const RECT *r, const wchar_t *value,
                       dpi_hairline(g_settings_dpi), r->bottom - r->top - 2 * SP(6), 0x00FFFFFFu);
 }
 
-static void paint_aliases_text(SettingsState *st, GfxSurface *g)
+static void paint_aliases_text(GfxSurface *g)
 {
     RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + SP(20) };
     text(g, FONT_BODY, L"Shorthands that jump straight to an app, e.g. \"ff\" - Firefox.", d, 0, SET_TXT_60);
     divider(g, SET_BAR_X0, SET_CONTENT_RIGHT, SET_LIST_DIV_Y);
 }
 
-static void paint_blacklist_text(SettingsState *st, GfxSurface *g)
+static void paint_blacklist_text(GfxSurface *g)
 {
     RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + SP(20) };
     text(g, FONT_BODY, L"Entries blacklisted with Shift + Del shortcut appear here.", d, 0, SET_TXT_60);
@@ -1001,13 +1001,13 @@ void settings_draw(SettingsState *st, GfxSurface *g)
 
     switch (st->page) {
     case SET_PAGE_GENERAL: paint_general_text(st, g); break;
-    case SET_PAGE_THEME:   paint_theme_text(st, g);   break;
+    case SET_PAGE_THEME:   paint_theme_text(g);   break;
     case SET_PAGE_DIRS:
     case SET_PAGE_FILE_ROOTS:
     case SET_PAGE_FILE_EXCL: paint_dirs_text(st, g);       break;
     case SET_PAGE_FILES:     paint_files_text(st, g);         break;
-    case SET_PAGE_ALIASES:   paint_aliases_text(st, g);   break;
-    case SET_PAGE_BLACKLIST: paint_blacklist_text(st, g); break;
+    case SET_PAGE_ALIASES:   paint_aliases_text(g);   break;
+    case SET_PAGE_BLACKLIST: paint_blacklist_text(g); break;
     default: break;
     }
 }
