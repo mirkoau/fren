@@ -18,6 +18,7 @@ int test_theme_run(void);
 int test_frequent_run(void);
 int test_index_cache_run(void);
 int test_steam_appinfo_run(void);
+int test_steam_vdf_run(void);
 int test_strconv_run(void);
 int test_icon_cache_run(void);
 int test_segments_run(void);
@@ -108,6 +109,7 @@ int main(void)
     failures += test_frequent_run();
     failures += test_index_cache_run();
     failures += test_steam_appinfo_run();
+    failures += test_steam_vdf_run();
     failures += test_strconv_run();
     failures += test_icon_cache_run();
     failures += test_segments_run();

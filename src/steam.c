@@ -8,6 +8,7 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <shellapi.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,9 +16,17 @@
 
 #define MAX_LIBRARIES 16
 
-typedef struct {
-    wchar_t path[MAX_PATH];
-} SteamLibrary;
+/* Formats a path into a MAX_PATH buffer, always terminated. Returns false if it
+ * didn't fit (a cut path would name some other file). */
+static bool format_path(wchar_t *out, const wchar_t *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = _vsnwprintf(out, MAX_PATH, fmt, ap);
+    va_end(ap);
+    out[MAX_PATH - 1] = L'\0';
+    return n >= 0 && n < MAX_PATH;
+}
 
 /* --- Steam detection ----------------------------------------------------- */
 
@@ -34,8 +43,8 @@ static bool verify_and_output(const wchar_t *candidate,
     while (len > 0 && normalised[len - 1] == L'\\') normalised[--len] = L'\0';
 
     wchar_t steam_exe[MAX_PATH];
-    _snwprintf(steam_exe, MAX_PATH, L"%s\\steam.exe", normalised);
-    if (!PathFileExistsW(steam_exe)) return false;
+    if (!format_path(steam_exe, L"%s\\steam.exe", normalised) ||
+        !PathFileExistsW(steam_exe)) return false;
 
     wcsncpy(out, normalised, cap - 1);
     out[cap - 1] = L'\0';
@@ -159,13 +168,9 @@ static bool looks_like_absolute_path(const char *s, size_t len)
     return false;
 }
 
-static int parse_library_folders(const wchar_t *vdf_path,
-                                 SteamLibrary *libs, int max_libs)
+int steam_parse_library_folders(const char *buf, size_t size,
+                                SteamLibrary *libs, int max_libs)
 {
-    size_t size = 0;
-    char *buf = file_read_all(vdf_path, &size);
-    if (!buf) return 0;
-
     int count = 0;
     const char *p = buf;
     const char *end = buf + size;
@@ -199,6 +204,7 @@ static int parse_library_folders(const wchar_t *vdf_path,
         /* Strip trailing backslash for stable de-dup */
         size_t wl = wcslen(wpath);
         while (wl > 0 && wpath[wl - 1] == L'\\') wpath[--wl] = L'\0';
+        if (wl == 0) continue;   /* would scan \steamapps on the current drive */
 
         bool dup = false;
         for (int i = 0; i < count; i++) {
@@ -211,20 +217,15 @@ static int parse_library_folders(const wchar_t *vdf_path,
         }
     }
 
-    free(buf);
     return count;
 }
 
 /* --- Manifest parsing --------------------------------------------------- */
 
-static bool parse_manifest(const wchar_t *path, unsigned *out_appid,
-                           wchar_t *out_name, size_t name_cap,
-                           wchar_t *out_installdir, size_t installdir_cap)
+bool steam_parse_manifest(const char *buf, size_t size, unsigned *out_appid,
+                          wchar_t *out_name, size_t name_cap,
+                          wchar_t *out_installdir, size_t installdir_cap)
 {
-    size_t size = 0;
-    char *buf = file_read_all(path, &size);
-    if (!buf) return false;
-
     bool have_appid = false, have_name = false, have_installdir = false;
     *out_appid = 0;
     out_name[0] = L'\0';
@@ -258,7 +259,6 @@ static bool parse_manifest(const wchar_t *path, unsigned *out_appid,
         }
     }
 
-    free(buf);
     return have_appid && have_name && *out_appid != 0 && out_name[0] != L'\0';
 }
 
@@ -319,7 +319,7 @@ static void scan_dir_for_best_exe(const wchar_t *dir, int depth,
                                   wchar_t *best_path, ULONGLONG *best_size)
 {
     wchar_t pattern[MAX_PATH];
-    _snwprintf(pattern, MAX_PATH, L"%s\\*", dir);
+    if (!format_path(pattern, L"%s\\*", dir)) return;
 
     WIN32_FIND_DATAW fd;
     HANDLE hFind = FindFirstFileW(pattern, &fd);
@@ -330,7 +330,7 @@ static void scan_dir_for_best_exe(const wchar_t *dir, int depth,
             wcscmp(fd.cFileName, L"..") == 0) continue;
 
         wchar_t full[MAX_PATH];
-        _snwprintf(full, MAX_PATH, L"%s\\%s", dir, fd.cFileName);
+        if (!format_path(full, L"%s\\%s", dir, fd.cFileName)) continue;
 
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             if (depth > 0) {
@@ -368,9 +368,8 @@ static bool resolve_game_icon_path(const wchar_t *library_path,
     if (!installdir || !*installdir) return false;
 
     wchar_t install_root[MAX_PATH];
-    _snwprintf(install_root, MAX_PATH, L"%s\\steamapps\\common\\%s",
-               library_path, installdir);
-    if (!PathFileExistsW(install_root)) return false;
+    if (!format_path(install_root, L"%s\\steamapps\\common\\%s", library_path, installdir) ||
+        !PathFileExistsW(install_root)) return false;
 
     wchar_t best_path[MAX_PATH] = {0};
     ULONGLONG best_size = 0;
@@ -412,10 +411,12 @@ static int collect_libraries(const wchar_t *steam_install_path, SteamLibrary *li
     int lib_count = 0;
 
     wchar_t vdf_path[MAX_PATH];
-    _snwprintf(vdf_path, MAX_PATH,
-               L"%s\\steamapps\\libraryfolders.vdf", steam_install_path);
-    if (PathFileExistsW(vdf_path))
-        lib_count = parse_library_folders(vdf_path, libs, MAX_LIBRARIES);
+    if (format_path(vdf_path, L"%s\\steamapps\\libraryfolders.vdf", steam_install_path)) {
+        size_t size = 0;
+        char *buf = file_read_all(vdf_path, &size);
+        if (buf) lib_count = steam_parse_library_folders(buf, size, libs, MAX_LIBRARIES);
+        free(buf);
+    }
 
     /* Always include the default library (SteamPath itself). */
     bool found_default = false;
@@ -461,8 +462,7 @@ void steam_scan_games(Segment *idx, const wchar_t *steam_install_path,
 
     for (int i = 0; i < lib_count; i++) {
         wchar_t pattern[MAX_PATH];
-        _snwprintf(pattern, MAX_PATH,
-                   L"%s\\steamapps\\appmanifest_*.acf", libs[i].path);
+        if (!format_path(pattern, L"%s\\steamapps\\appmanifest_*.acf", libs[i].path)) continue;
 
         WIN32_FIND_DATAW fd;
         HANDLE hFind = FindFirstFileW(pattern, &fd);
@@ -472,14 +472,17 @@ void steam_scan_games(Segment *idx, const wchar_t *steam_install_path,
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
 
             wchar_t manifest[MAX_PATH];
-            _snwprintf(manifest, MAX_PATH, L"%s\\steamapps\\%s",
-                       libs[i].path, fd.cFileName);
+            if (!format_path(manifest, L"%s\\steamapps\\%s", libs[i].path, fd.cFileName)) continue;
 
             unsigned appid = 0;
             wchar_t name[260];
             wchar_t installdir[MAX_PATH];
-            if (!parse_manifest(manifest, &appid, name, 260,
-                                installdir, MAX_PATH)) continue;
+            size_t size = 0;
+            char *buf = file_read_all(manifest, &size);
+            bool parsed = buf && steam_parse_manifest(buf, size, &appid, name, 260,
+                                                      installdir, MAX_PATH);
+            free(buf);
+            if (!parsed) continue;
             if (is_skipped_appid(appid)) continue;
 
             /* Prefer the icon Steam itself downloaded for this app (the exact

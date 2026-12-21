@@ -103,6 +103,7 @@ add_executable(fren_tests
     tests/test_frequent.c
     tests/test_index_cache.c
     tests/test_steam_appinfo.c
+    tests/test_steam_vdf.c
     tests/test_strconv.c
     tests/test_icon_cache.c
     tests/test_segments.c
