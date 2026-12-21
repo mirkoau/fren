@@ -11,7 +11,12 @@
  * are routed too. */
 #define ICON_SRC_WINDOWS_LOGO L"fren:windows-logo"
 
-HICON icon_get_for_path(const wchar_t *path);
+/* Icon for `path`, extracted to be drawn at px x px: never upscaled when the source has a
+ * larger image, and scaled down to exactly px when only a larger one exists. */
+HICON icon_get_for_path(const wchar_t *path, int px);
+
+/* Area-average downscale of top-down, straight-alpha 32bpp pixels. dw <= sw, dh <= sh. */
+void icon_downscale(const DWORD *src, int sw, int sh, DWORD *dst, int dw, int dh);
 
 /* Bounded path->HICON cache for lazily rehydrating icons. UI-thread only, not
  * thread-safe. It OWNS every HICON it holds — callers must not DestroyIcon the
@@ -40,7 +45,7 @@ void  icon_cache_init(IconCache *c);
 /* Cache-owned icon for `path` (extract + cache on a miss). May be NULL if
  * extraction fails (cached, so a hopeless path isn't re-probed each paint).
  * Never transfers ownership. */
-HICON icon_cache_get(IconCache *c, const wchar_t *path);
+HICON icon_cache_get(IconCache *c, const wchar_t *path, int px);
 /* Insert `icon` for `path`, taking ownership. An existing slot for the same
  * path has its old icon destroyed and replaced. */
 void  icon_cache_put(IconCache *c, const wchar_t *path, HICON icon);

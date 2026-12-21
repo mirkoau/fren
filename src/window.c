@@ -175,21 +175,9 @@ static void apply_acrylic(LauncherWindow *win)
 
 static const wchar_t WINDOW_CLASS[] = L"FrenLauncher";
 
-#define RESULT_ROW_TOP_PAD   9    /* gap above the first row and below the last */
-
-static int calc_window_height(int result_count)
-{
-    if (result_count <= 0) return WINDOW_HEIGHT_BASE;
-    return WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD
-           + result_count * RESULT_HEIGHT + RESULT_ROW_TOP_PAD;
-}
-
-static float ease_out_quad(float t)
-{
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
-    return 1.0f - (1.0f - t) * (1.0f - t);
-}
+/* Layout constants are logical px; these scale one to the window's DPI. */
+#define PX(v)  dpi_px((v), win->dpi)
+#define PXF(v) dpi_pxf((v), win->dpi)
 
 /* Measure the pixel width of a string using a given font on a scratch DC. */
 static int measure_text_width(HDC ref_dc, HFONT hFont,
@@ -289,6 +277,10 @@ static void chips_hide(LauncherWindow *win);
  * Results / search
  * --------------------------------------------------------------------- */
 
+#define ICON_X              15    /* header icon slot */
+#define ICON_Y              11
+#define ICON_SIZE           48    /* also the size icons are extracted at */
+
 #define HEIGHT_TIMER_ID     5
 #define CHIP_FADE_TIMER_ID  6
 #define SELECT_TIMER_ID     7
@@ -302,7 +294,7 @@ static void stop_height_anim(LauncherWindow *win)
 
 static void apply_height(LauncherWindow *win, int height)
 {
-    SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
+    SetWindowPos(win->hwnd, NULL, 0, 0, PX(WINDOW_WIDTH), height,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
@@ -351,8 +343,7 @@ static void select_row(LauncherWindow *win, int row)
 static void set_dropdown_visible(LauncherWindow *win, bool visible)
 {
     win->dropdown_visible = visible;
-    int height = visible ? calc_window_height(win->result_count)
-                         : WINDOW_HEIGHT_BASE;
+    int height = layout_window_height(visible ? win->result_count : 0, win->dpi);
     set_window_height(win, height);
     InvalidateRect(win->hwnd, NULL, TRUE);
     chips_update_visibility(win);   /* dropdown open -> hide chips; close -> show */
@@ -409,7 +400,7 @@ static void settle_dropdown(LauncherWindow *win)
         set_dropdown_visible(win, false);
     } else if (win->dropdown_visible) {
         /* Already open — keep it open, just resize + repaint */
-        set_window_height(win, calc_window_height(win->result_count));
+        set_window_height(win, layout_window_height(win->result_count, win->dpi));
         InvalidateRect(win->hwnd, NULL, TRUE);
     } else {
         /* Dropdown hidden — decide whether/when to show */
@@ -483,7 +474,7 @@ static void update_results(LauncherWindow *win)
         for (int i = 0; i < win->result_count; i++)
             if (needs_icon[i]) {
                 const ResultTarget *t = &win->result_targets[i];
-                icon_loader_request(t->icon_src[0] ? t->icon_src : t->path);
+                icon_loader_request(t->icon_src[0] ? t->icon_src : t->path, PX(ICON_SIZE));
             }
 
         /* Inject built-in "fren Settings" result */
@@ -604,7 +595,7 @@ static void merge_file_results(LauncherWindow *win)
             t->icon_src[0] = L'\0';
             t->type = INDEX_TYPE_FILE;
             if (!icon_cache_contains(&win->icon_cache, t->path))
-                icon_loader_request(t->path);
+                icon_loader_request(t->path, PX(ICON_SIZE));
         }
         bool same = (r->index == old_idx) &&
                     (r->index >= 0 || r->index == FILE_SENTINEL
@@ -787,24 +778,19 @@ static void draw_search_icon(GpGraphics *g, int x, int y, int size)
 
 #define FADE_TIMER_ID       4
 #define FADE_INTERVAL       8     /* ms per frame */
-#define ICON_X              15
-#define ICON_Y              11
-#define ICON_SIZE           48
 
 /* Layout — used by paint_window() */
 #define TEXT_LEFT_MARGIN    73
 #define TEXT_RIGHT_MARGIN   10
 #define CURSOR_HEIGHT       28
 #define SEPARATOR_INSET     20
-#define RESULT_ROW_VOFFSET   3    /* rows draw this far above their slot; see result_row_mid */
 #define RESULT_ICON_X       15
 #define RESULT_ICON_SIZE    48
-#define TYPE_LABEL_GAP      10    /* px between name end and type label */
+#define TYPE_LABEL_GAP      10    /* between name end and type label */
 #define PILL_WIDTH_PAD      10    /* horizontal padding around Enter text */
 #define PILL_HEIGHT         21
 #define PILL_RIGHT_MARGIN   15
-#define SELECTION_INSET     7.0f  /* left inset of selection pill */
-#define SELECTION_HMARGIN   14    /* total horizontal margin (2 * inset) */
+#define SELECTION_INSET      7    /* left and right inset of the selection pill */
 
 /* --- Frequent-results chips --------------------------------------------- */
 #define CHIP_ROW_GAP        18    /* px of wallpaper between bar bottom and row */
@@ -815,7 +801,7 @@ static void draw_search_icon(GpGraphics *g, int x, int y, int size)
 #define CHIP_ICON_NAME_GAP   5
 #define CHIP_NAME_KEY_GAP   10
 #define CHIP_KEY_PAD_X       5
-#define CHIP_KEY_PAD_Y       3
+#define CHIP_KEY_HEIGHT     16
 #define CHIP_KEY_RADIUS      4.0f
 #define CHIP_HEIGHT         29    /* CHIP_PAD_Y*2 + 19 content */
 /* Max name-box width before truncation. Tunable. The spec suggests sizing so
@@ -876,7 +862,7 @@ static HICON window_entry_icon(LauncherWindow *win, const IndexEntry *e)
     const wchar_t *key = entry_icon_key(e);
     HICON icon = NULL;
     if (icon_cache_lookup(&win->icon_cache, key, &icon)) return icon;
-    icon_loader_request(key);   /* row paints without an icon until WM_FREN_ICON_READY */
+    icon_loader_request(key, PX(ICON_SIZE));   /* row paints without an icon until WM_FREN_ICON_READY */
     return NULL;
 }
 
@@ -967,49 +953,29 @@ static void start_icon_anim(LauncherWindow *win, int target)
     InvalidateRect(win->hwnd, NULL, FALSE);
 }
 
-/* Drawn top of result row 0 (rows sit RESULT_ROW_VOFFSET above their slot). */
-#define RESULT_ROWS_TOP (WINDOW_HEIGHT_BASE + RESULT_ROW_TOP_PAD - RESULT_ROW_VOFFSET)
-
-/* Vertical center of result row i. Shared by the row painter and the Enter
- * pill that tracks the selection, so the two can't drift apart. */
-static int result_row_mid(int i)
-{
-    return RESULT_ROWS_TOP + i * RESULT_HEIGHT + RESULT_HEIGHT / 2;
-}
-
 /* Vertical center of the (possibly sliding) selection highlight. */
 static int highlight_y(const LauncherWindow *win)
 {
-    return result_row_mid(0) + (int)(highlight_pos(win) * RESULT_HEIGHT + 0.5f);
+    return layout_row_top(0, win->dpi) + PX(RESULT_HEIGHT) / 2
+           + (int)(highlight_pos(win) * (float)PX(RESULT_HEIGHT) + 0.5f);
 }
 
-/* Result row under client y, or -1: the inverse of result_row_mid, so
- * hover/click bands line up exactly with the drawn rows. */
-static int result_row_at_y(const LauncherWindow *win, int y)
+static void fill_rect(HDC dc, int x, int y, int w, int h, COLORREF color)
 {
-    int rel = y - RESULT_ROWS_TOP;
-    if (rel < 0) return -1;
-    int i = rel / RESULT_HEIGHT;
-    return i < win->result_count ? i : -1;
-}
-
-static void draw_line(HDC dc, int x0, int y0, int x1, int y1, COLORREF color)
-{
-    HPEN pen = CreatePen(PS_SOLID, 1, color);
-    HPEN old = (HPEN)SelectObject(dc, pen);
-    MoveToEx(dc, x0, y0, NULL);
-    LineTo(dc, x1, y1);
-    SelectObject(dc, old);
-    DeleteObject(pen);
+    RECT r = { x, y, x + w, y + h };
+    HBRUSH br = CreateSolidBrush(color);
+    FillRect(dc, &r, br);
+    DeleteObject(br);
 }
 
 /* One icon of the header swap at weight w: fades and scales 0.25 -> 1 about the
  * slot centre. entry_idx -1 is the search glyph. */
 static void draw_slot_icon(LauncherWindow *win, HDC dc, int entry_idx, float w)
 {
-    int size = (int)(ICON_SIZE * (0.25f + 0.75f * w) + 0.5f);
-    int x = ICON_X + (ICON_SIZE - size) / 2;
-    int y = ICON_Y + (ICON_SIZE - size) / 2;
+    int full = PX(ICON_SIZE);
+    int size = (int)((float)full * (0.25f + 0.75f * w) + 0.5f);
+    int x = PX(ICON_X) + (full - size) / 2;
+    int y = PX(ICON_Y) + (full - size) / 2;
     BYTE alpha = (BYTE)(255.0f * w + 0.5f);
     if (entry_idx == -1) {
         draw_search_icon_alpha(dc, x, y, size, alpha);
@@ -1025,8 +991,8 @@ static void draw_slot_icon(LauncherWindow *win, HDC dc, int entry_idx, float w)
 static void paint_icon_slot(LauncherWindow *win, HDC memDC, GpGraphics *g)
 {
     int savedDC = SaveDC(memDC);
-    IntersectClipRect(memDC, ICON_X, ICON_Y,
-                      ICON_X + ICON_SIZE, ICON_Y + ICON_SIZE);
+    int x = PX(ICON_X), y = PX(ICON_Y), size = PX(ICON_SIZE);
+    IntersectClipRect(memDC, x, y, x + size, y + size);
 
     if (win->icon_anim_start_tick) {
         float out, in;
@@ -1034,16 +1000,15 @@ static void paint_icon_slot(LauncherWindow *win, HDC memDC, GpGraphics *g)
         draw_slot_icon(win, memDC, win->icon_shown, out);
         draw_slot_icon(win, memDC, win->icon_anim_target, in);
     } else if (win->icon_shown == -1) {
-        if (g) draw_search_icon(g, ICON_X, ICON_Y, ICON_SIZE);
+        if (g) draw_search_icon(g, x, y, size);
     } else {
         const Index *idx = indexer_lock_read(win->indexer);
         if (win->icon_shown >= 0 && win->icon_shown < idx->count) {
             HICON ic = window_entry_icon(win, &idx->entries[win->icon_shown]);
             if (ic)
-                DrawIconEx(memDC, ICON_X, ICON_Y, ic,
-                           ICON_SIZE, ICON_SIZE, 0, NULL, DI_NORMAL);
+                DrawIconEx(memDC, x, y, ic, size, size, 0, NULL, DI_NORMAL);
             else if (g)
-                draw_search_icon(g, ICON_X, ICON_Y, ICON_SIZE);
+                draw_search_icon(g, x, y, size);
         }
         indexer_unlock_read(win->indexer);
     }
@@ -1054,14 +1019,14 @@ static void paint_icon_slot(LauncherWindow *win, HDC memDC, GpGraphics *g)
 /* Query (or placeholder), ghost autocomplete, and the blinking caret. */
 static void paint_query(LauncherWindow *win, HDC memDC, HDC hdc_screen, int w)
 {
-    RECT textRect = { TEXT_LEFT_MARGIN, 0, w - TEXT_RIGHT_MARGIN, WINDOW_HEIGHT_BASE };
+    RECT textRect = { PX(TEXT_LEFT_MARGIN), 0, w - PX(TEXT_RIGHT_MARGIN), PX(WINDOW_HEIGHT_BASE) };
     bool show_ghost = win->query_len > 0 && win->has_preview && win->preview_len > 0;
     int query_px = (win->query_len > 0 && (show_ghost || win->cursor_visible))
         ? measure_text_width(hdc_screen, win->hFontName, win->query, win->query_len)
         : 0;
 
     if (win->query_len == 0) {
-        SelectObject(memDC, win->hFontPlaceholder);
+        SelectObject(memDC, win->hFontName);
         SetTextColor(memDC, win->color->placeholder);
         DrawTextW(memDC, L"Search anything...", -1, &textRect,
                   DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -1081,25 +1046,25 @@ static void paint_query(LauncherWindow *win, HDC memDC, HDC hdc_screen, int w)
     }
 
     if (win->cursor_visible) {
-        int cursor_x = TEXT_LEFT_MARGIN + query_px;
-        int cy0 = (WINDOW_HEIGHT_BASE - CURSOR_HEIGHT) / 2;
-        draw_line(memDC, cursor_x, cy0, cursor_x, cy0 + CURSOR_HEIGHT,
-                  win->color->cursor);
+        int cy0 = (PX(WINDOW_HEIGHT_BASE) - PX(CURSOR_HEIGHT)) / 2;
+        fill_rect(memDC, PX(TEXT_LEFT_MARGIN) + query_px, cy0,
+                  dpi_hairline(win->dpi), PX(CURSOR_HEIGHT), win->color->cursor);
     }
 }
 
+#define FILE_LABEL_MIN      40   /* no folder text when there is less room than this */
 #define FILE_ENTER_RESERVE  80   /* keeps a file row's folder text off the Enter pill */
 
 /* Parent folder of `path` (a drive root keeps its backslash), shortened in the
  * middle with an ellipsis to fit max_px; empty when there is no room. */
-static void folder_label(HDC ref, HFONT font, const wchar_t *path, int max_px,
+static void folder_label(HDC ref, HFONT font, const wchar_t *path, int max_px, int min_px,
                          wchar_t *out, int cap)
 {
     const wchar_t *sl = wcsrchr(path, L'\\');
     int len = sl ? (int)(sl - path) : 0;
     out[0] = L'\0';
     if (len == 2 && path[1] == L':') len = 3;
-    if (len <= 0 || len >= cap - 2 || max_px < 40) return;
+    if (len <= 0 || len >= cap - 2 || max_px < min_px) return;
     wmemcpy(out, path, (size_t)len);
     out[len] = L'\0';
     if (measure_text_width(ref, font, out, len) <= max_px) return;
@@ -1141,7 +1106,7 @@ static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
         type_label = L"";
         is_file = true;
         if (!icon_cache_lookup(&win->icon_cache, t->path, &display_icon)) {
-            icon_loader_request(t->path);
+            icon_loader_request(t->path, PX(ICON_SIZE));
             display_icon = NULL;
         }
     } else if (entry_idx == CALC_SENTINEL) {
@@ -1159,19 +1124,18 @@ static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
         return;
     }
 
-    int row_mid = result_row_mid(i);
-    int row_y   = row_mid - RESULT_HEIGHT / 2;   /* drawn top of the row */
+    int row_y   = layout_row_top(i, win->dpi);
+    int row_mid = row_y + PX(RESULT_HEIGHT) / 2;
+    int text_x  = PX(TEXT_LEFT_MARGIN), text_r = w - PX(TEXT_RIGHT_MARGIN);
     bool selected = (i == win->selected);
 
-    int icon_y = row_y + (RESULT_HEIGHT - RESULT_ICON_SIZE) / 2;
+    int icon_x = PX(RESULT_ICON_X), icon_size = PX(RESULT_ICON_SIZE);
+    int icon_y = row_y + (PX(RESULT_HEIGHT) - icon_size) / 2;
     if (display_icon) {
-        DrawIconEx(memDC, RESULT_ICON_X, icon_y, display_icon,
-                   RESULT_ICON_SIZE, RESULT_ICON_SIZE, 0, NULL, DI_NORMAL);
+        DrawIconEx(memDC, icon_x, icon_y, display_icon, icon_size, icon_size, 0, NULL, DI_NORMAL);
     } else if (entry_idx == CALC_SENTINEL) {
         /* No app icon — draw a muted '=' glyph as the calculator affordance. */
-        RECT glyphRect = { RESULT_ICON_X, icon_y,
-                           RESULT_ICON_X + RESULT_ICON_SIZE,
-                           icon_y + RESULT_ICON_SIZE };
+        RECT glyphRect = { icon_x, icon_y, icon_x + icon_size, icon_y + icon_size };
         SelectObject(memDC, win->hFontNameBold);
         SetTextColor(memDC, win->color->calc_glyph);
         DrawTextW(memDC, L"=", -1, &glyphRect,
@@ -1189,8 +1153,7 @@ static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
     int name_top = row_mid - tmName.tmAscent / 2 - tmName.tmDescent / 2;
     int name_baseline = name_top + tmName.tmAscent;
 
-    RECT nameRect = { TEXT_LEFT_MARGIN, name_top,
-                      w - TEXT_RIGHT_MARGIN, name_top + tmName.tmHeight };
+    RECT nameRect = { text_x, name_top, text_r, name_top + tmName.tmHeight };
     DrawTextW(memDC, display_name, -1, &nameRect, DT_LEFT | DT_SINGLELINE);
 
     /* type label — baseline-aligned with name */
@@ -1204,17 +1167,17 @@ static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
     GetTextMetricsW(memDC, &tmType);
     int type_top = name_baseline - tmType.tmAscent;
 
+    int type_x = text_x + name_px + PX(TYPE_LABEL_GAP);
     if (is_file) {
         /* Secondary text = parent folder, middle-ellipsized; clear of the Enter pill. */
-        int avail = w - TEXT_RIGHT_MARGIN - FILE_ENTER_RESERVE -
-                    (TEXT_LEFT_MARGIN + name_px + TYPE_LABEL_GAP);
-        folder_label(hdc_screen, win->hFontType, win->result_targets[i].path, avail,
+        int avail = text_r - PX(FILE_ENTER_RESERVE) - type_x;
+        folder_label(hdc_screen, win->hFontType, win->result_targets[i].path,
+                     avail, PX(FILE_LABEL_MIN),
                      file_label, MAX_PATH);
         type_label = file_label;
     }
 
-    RECT typeRect = { TEXT_LEFT_MARGIN + name_px + TYPE_LABEL_GAP, type_top,
-                      w - TEXT_RIGHT_MARGIN, type_top + tmType.tmHeight };
+    RECT typeRect = { type_x, type_top, text_r, type_top + tmType.tmHeight };
     DrawTextW(memDC, type_label, -1, &typeRect,
               DT_LEFT | DT_SINGLELINE | DT_VCENTER);
 }
@@ -1228,12 +1191,12 @@ static void paint_enter_pill(LauncherWindow *win, HDC memDC, HDC hdc_screen,
     int enter_len = 5;
     int text_w = measure_text_width(hdc_screen, win->hFontEnter,
                                     enter_text, enter_len);
-    int pill_w = text_w + PILL_WIDTH_PAD;
-    int pill_h = PILL_HEIGHT;
+    int pill_w = text_w + PX(PILL_WIDTH_PAD);
+    int pill_h = PX(PILL_HEIGHT);
 
     int pill_center_y = win->dropdown_visible ? highlight_y(win)
-                                              : WINDOW_HEIGHT_BASE / 2;
-    int pill_x = w - PILL_RIGHT_MARGIN - pill_w;
+                                              : PX(WINDOW_HEIGHT_BASE) / 2;
+    int pill_x = w - PX(PILL_RIGHT_MARGIN) - pill_w;
     int pill_y = pill_center_y - pill_h / 2;
 
     /* Over a GDI+ fill (selection pill) the memDC alpha channel is
@@ -1246,15 +1209,16 @@ static void paint_enter_pill(LauncherWindow *win, HDC memDC, HDC hdc_screen,
     if (g && win->dropdown_visible) {
         gdip_fill_round_rect(g, (float)pill_x, (float)pill_y,
                              (float)pill_w, (float)pill_h,
-                             win->shape->pill_radius,
+                             PXF(win->shape->pill_radius),
                              argb_opaque_from_colorref(window_bg_color(win)));
     }
 
     if (g) {
-        gdip_draw_round_rect(g, (float)pill_x + 0.5f, (float)pill_y + 0.5f,
-                             (float)(pill_w - 1), (float)(pill_h - 1),
-                             win->shape->pill_radius,
-                             win->color->pill_border, 1.0f);
+        float pen = (float)dpi_hairline(win->dpi);
+        gdip_draw_round_rect(g, (float)pill_x + pen / 2, (float)pill_y + pen / 2,
+                             (float)pill_w - pen, (float)pill_h - pen,
+                             PXF(win->shape->pill_radius),
+                             win->color->pill_border, pen);
     }
 
     SelectObject(memDC, win->hFontEnter);
@@ -1295,16 +1259,16 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
 
     if (win->dropdown_visible) {
         if (win->result_count > 0)
-            draw_line(memDC, SEPARATOR_INSET, WINDOW_HEIGHT_BASE,
-                      w - SEPARATOR_INSET, WINDOW_HEIGHT_BASE,
+            fill_rect(memDC, PX(SEPARATOR_INSET), PX(WINDOW_HEIGHT_BASE),
+                      w - 2 * PX(SEPARATOR_INSET), dpi_hairline(win->dpi),
                       win->color->separator);
 
         if (g && win->result_count > 0)
-            gdip_fill_round_rect(g, SELECTION_INSET,
-                                 (float)(highlight_y(win) - RESULT_HEIGHT / 2),
-                                 (float)(w - SELECTION_HMARGIN),
-                                 (float)RESULT_HEIGHT,
-                                 win->shape->selection_radius,
+            gdip_fill_round_rect(g, (float)PX(SELECTION_INSET),
+                                 (float)(highlight_y(win) - PX(RESULT_HEIGHT) / 2),
+                                 (float)(w - 2 * PX(SELECTION_INSET)),
+                                 (float)PX(RESULT_HEIGHT),
+                                 PXF(win->shape->selection_radius),
                                  win->color->selection_fill);
 
         const Index *idx = indexer_lock_read(win->indexer);
@@ -1479,7 +1443,7 @@ static void paint_chip(FrenChip *chip, HDC hdc_screen)
     GdipCreateFromHDC(memDC, &g);
     if (g) GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
 
-    float radius = (win->shape->dwm_pref == THEME_DWMWCP_ROUND) ? 8.0f : 0.0f;
+    float radius = (win->shape->dwm_pref == THEME_DWMWCP_ROUND) ? PXF(8.0f) : 0.0f;
 
     /* chip background, eased between rest and hot by hot_t. No outline — the
      * fill defines the chip, matching the search bar (no stroke is drawn). */
@@ -1488,19 +1452,19 @@ static void paint_chip(FrenChip *chip, HDC hdc_screen)
     float down = motion_value(&chip->press, now);
     DWORD fill = argb_lerp(win->color->chip_bg, win->color->chip_bg_hot, hot);
     /* Press dips the pill to ~97%; the content stays put so it stays sharp. */
-    float dx = down * 0.015f * (float)w, dy = down;
+    float dx = down * 0.015f * (float)w, dy = PXF(down);
     if (g)
         gdip_fill_round_rect(g, dx, dy, (float)w - 2 * dx, (float)h - 2 * dy,
                              radius, fill);
 
-    /* icon: 16x16, downscaled from the stored 48x48 HICON */
+    /* icon: 16x16 logical, downscaled from the row-sized HICON */
     if (chip->icon) {
-        int icon_y = (h - CHIP_ICON_SIZE) / 2;
-        DrawIconEx(memDC, CHIP_PAD_X, icon_y, chip->icon,
-                   CHIP_ICON_SIZE, CHIP_ICON_SIZE, 0, NULL, DI_NORMAL);
+        int size = PX(CHIP_ICON_SIZE);
+        DrawIconEx(memDC, PX(CHIP_PAD_X), (h - size) / 2, chip->icon,
+                   size, size, 0, NULL, DI_NORMAL);
     }
 
-    int name_x = CHIP_PAD_X + CHIP_ICON_SIZE + CHIP_ICON_NAME_GAP;
+    int name_x = PX(CHIP_PAD_X) + PX(CHIP_ICON_SIZE) + PX(CHIP_ICON_NAME_GAP);
 
     /* name — eased between the theme's chip_name (0.8 rest) and chip_name_hot */
     DWORD nameArgb = argb_lerp(win->color->chip_name, win->color->chip_name_hot,
@@ -1512,14 +1476,15 @@ static void paint_chip(FrenChip *chip, HDC hdc_screen)
 
     /* key-hint: bordered rounded box + the slot number (Shift+N) */
     int digit_w = measure_text_width(hdc_screen, win->hFontEnter, L"4", 1);
-    int key_w   = digit_w + CHIP_KEY_PAD_X * 2;
-    int key_h   = 10 + CHIP_KEY_PAD_Y * 2;
-    int key_x   = name_x + chip->name_area + CHIP_NAME_KEY_GAP;
+    int key_w   = digit_w + PX(CHIP_KEY_PAD_X) * 2;
+    int key_h   = PX(CHIP_KEY_HEIGHT);
+    int key_x   = name_x + chip->name_area + PX(CHIP_NAME_KEY_GAP);
     int key_y   = (h - key_h) / 2;
+    float pen   = (float)dpi_hairline(win->dpi);
     if (g)
-        gdip_draw_round_rect(g, (float)key_x + 0.5f, (float)key_y + 0.5f,
-                             (float)(key_w - 1), (float)(key_h - 1),
-                             CHIP_KEY_RADIUS, win->color->chip_key_border, 1.0f);
+        gdip_draw_round_rect(g, (float)key_x + pen / 2, (float)key_y + pen / 2,
+                             (float)key_w - pen, (float)key_h - pen,
+                             PXF(CHIP_KEY_RADIUS), win->color->chip_key_border, pen);
 
     wchar_t digit[2] = { (wchar_t)(L'1' + chip->slot), 0 };
     DWORD keyArgb = win->color->chip_key_text;
@@ -1543,6 +1508,8 @@ static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
         return 0;
     }
+    case WM_DPICHANGED:
+        return 0;                    /* the launcher re-lays out the row */
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;        /* a click never steals the launcher's focus */
     case WM_ERASEBKGND:
@@ -1604,7 +1571,7 @@ static void chips_create(LauncherWindow *win)
         c->hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
             CHIP_CLASS, L"", WS_POPUP,
-            0, 0, 10, CHIP_HEIGHT,
+            0, 0, 10, PX(CHIP_HEIGHT),
             win->hwnd, NULL, win->hInstance, c);
         if (c->hwnd) chip_apply_visual(win, c->hwnd);
     }
@@ -1684,7 +1651,7 @@ static void chips_build_snapshot(LauncherWindow *win)
     for (int i = 0; i < n; i++) {
         if (win->chips[i].icon) continue;
         const wchar_t *key = win->chips[i].icon_src[0] ? win->chips[i].icon_src : win->chips[i].path;
-        HICON src = icon_cache_get(&win->icon_cache, key);
+        HICON src = icon_cache_get(&win->icon_cache, key, PX(ICON_SIZE));
         win->chips[i].icon = src ? CopyIcon(src) : NULL;
     }
     win->chip_count = n;
@@ -1711,10 +1678,10 @@ static void chips_show(LauncherWindow *win)
 
     HDC ref = GetDC(NULL);
     int digit_w = measure_text_width(ref, win->hFontEnter, L"4", 1);
-    int key_w   = digit_w + CHIP_KEY_PAD_X * 2;
+    int key_w   = digit_w + PX(CHIP_KEY_PAD_X) * 2;
 
     RECT lr; GetWindowRect(win->hwnd, &lr);
-    int y = lr.bottom + CHIP_ROW_GAP;
+    int y = lr.bottom + PX(CHIP_ROW_GAP);
 
     /* Measure every chip first so the row can be centered under the launcher. */
     int total = 0;
@@ -1722,11 +1689,11 @@ static void chips_show(LauncherWindow *win)
         FrenChip *c = &win->chips[i];
         int npx = measure_text_width(ref, win->hFontChip, c->name,
                                      (int)wcslen(c->name));
-        c->truncated = npx > CHIP_NAME_MAX;
-        c->name_area = c->truncated ? CHIP_NAME_MAX : npx;
-        c->width = CHIP_PAD_X * 2 + CHIP_ICON_SIZE + CHIP_ICON_NAME_GAP
-                   + c->name_area + CHIP_NAME_KEY_GAP + key_w;
-        total += c->width + (i ? CHIP_GAP : 0);
+        c->truncated = npx > PX(CHIP_NAME_MAX);
+        c->name_area = c->truncated ? PX(CHIP_NAME_MAX) : npx;
+        c->width = PX(CHIP_PAD_X) * 2 + PX(CHIP_ICON_SIZE) + PX(CHIP_ICON_NAME_GAP)
+                   + c->name_area + PX(CHIP_NAME_KEY_GAP) + key_w;
+        total += c->width + (i ? PX(CHIP_GAP) : 0);
     }
 
     /* Centered under the launcher; start at the launcher's current fade alpha
@@ -1743,11 +1710,11 @@ static void chips_show(LauncherWindow *win)
            : 255;
     for (int i = 0; i < win->chip_count; i++) {
         FrenChip *c = &win->chips[i];
-        MoveWindow(c->hwnd, x, y, c->width, CHIP_HEIGHT, FALSE);
+        MoveWindow(c->hwnd, x, y, c->width, PX(CHIP_HEIGHT), FALSE);
         SetLayeredWindowAttributes(c->hwnd, 0, a, LWA_ALPHA);
         ShowWindow(c->hwnd, SW_SHOWNOACTIVATE);
         InvalidateRect(c->hwnd, NULL, TRUE);
-        x += c->width + CHIP_GAP;
+        x += c->width + PX(CHIP_GAP);
     }
     for (int i = win->chip_count; i < CHIP_MAX; i++)
         if (win->chips[i].hwnd) ShowWindow(win->chips[i].hwnd, SW_HIDE);
@@ -1774,6 +1741,47 @@ void window_update_chips(LauncherWindow *win)
 /* -----------------------------------------------------------------------
  * Window procedure
  * --------------------------------------------------------------------- */
+
+static HFONT make_font(int logical_px, int weight, int dpi)
+{
+    return CreateFontW(-dpi_px(logical_px, dpi), 0, 0, 0, weight, FALSE, FALSE, FALSE,
+                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+}
+
+static void fonts_destroy(LauncherWindow *win)
+{
+    HFONT *f[] = { &win->hFontName, &win->hFontNameBold, &win->hFontType,
+                   &win->hFontEnter, &win->hFontChip };
+    for (int i = 0; i < (int)(sizeof(f) / sizeof(f[0])); i++) {
+        if (*f[i]) DeleteObject(*f[i]);
+        *f[i] = NULL;
+    }
+}
+
+/* Everything that depends on the DPI besides plain layout: fonts and the icon cache
+ * (icons are extracted at their drawn size). The caller resizes and repaints. */
+static void launcher_set_dpi(LauncherWindow *win, int dpi)
+{
+    if (win->dpi == dpi) return;
+    win->dpi = dpi;
+    fonts_destroy(win);
+    win->hFontName     = make_font(24, FW_NORMAL, dpi);
+    win->hFontNameBold = make_font(24, FW_SEMIBOLD, dpi);
+    win->hFontType     = make_font(12, FW_NORMAL, dpi);
+    win->hFontEnter    = make_font(10, FW_SEMIBOLD, dpi);
+    win->hFontChip     = make_font(14, FW_NORMAL, dpi);
+    icon_cache_free(&win->icon_cache);
+}
+
+static void launcher_place(LauncherWindow *win, HMONITOR mon, int height)
+{
+    MONITORINFO mi = { sizeof(mi) };
+    GetMonitorInfoW(mon, &mi);
+    POINT p = layout_launcher_pos(&mi.rcMonitor, win->dpi);
+    SetWindowPos(win->hwnd, NULL, p.x, p.y, PX(WINDOW_WIDTH), height,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+}
 
 /* The indexer swapped in a new index: every stored entry position (results,
  * header icon) may now name a different entry. Re-run the search, keep the
@@ -1833,7 +1841,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
     case WM_FREN_ICON_READY: {
         IconLoadResult *r = (IconLoadResult *)lParam;
         if (!r) return 0;
-        if (win) {
+        if (win && r->px == PX(ICON_SIZE)) {   /* else: requested before a DPI change */
             icon_cache_put(&win->icon_cache, r->path, r->icon);   /* takes the icon */
             if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, NULL, FALSE);
         } else if (r->icon) {
@@ -1853,6 +1861,18 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         free(win->file_set);
         win->file_set = set;
         merge_file_results(win);
+        return 0;
+    }
+
+    case WM_DPICHANGED: {
+        if (!win || HIWORD(wParam) == win->dpi) return 0;   /* window_show already moved to it */
+        launcher_set_dpi(win, HIWORD(wParam));
+        stop_height_anim(win);
+        launcher_place(win, MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                       layout_window_height(win->dropdown_visible ? win->result_count : 0,
+                                            win->dpi));
+        InvalidateRect(hwnd, NULL, TRUE);
+        chips_update_visibility(win);
         return 0;
     }
 
@@ -1982,7 +2002,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             win->dropdown_timer = 0;
             set_dropdown_visible(win, true);
         }
-        int i = result_row_at_y(win, (int)(short)HIWORD(lParam));
+        int i = layout_row_at((int)(short)HIWORD(lParam), win->result_count, win->dpi);
         if (i >= 0 && i != win->selected)
             select_row(win, i);
         return 0;
@@ -1990,7 +2010,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
 
     case WM_LBUTTONDOWN: {
         if (!win || win->result_count == 0 || !win->dropdown_visible) break;
-        int i = result_row_at_y(win, (int)(short)HIWORD(lParam));
+        int i = layout_row_at((int)(short)HIWORD(lParam), win->result_count, win->dpi);
         if (i >= 0) {
             win->selected = i;
             execute_selected(win);
@@ -2103,36 +2123,9 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
     }
     load_search_icon(hInstance);
 
-    /* fonts */
-    win->hFontName = CreateFontW(
-        -24, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-
-    win->hFontNameBold = CreateFontW(
-        -24, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-
-    win->hFontType = CreateFontW(
-        -12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-
-    win->hFontPlaceholder = CreateFontW(
-        -24, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-
-    win->hFontEnter = CreateFontW(
-        -10, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-
-    win->hFontChip = CreateFontW(
-        -14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    /* The launcher opens on the primary monitor; window_show re-checks its DPI. */
+    HMONITOR primary = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+    launcher_set_dpi(win, (int)dpi_for_monitor(primary));
 
     /* register window class */
     WNDCLASSEXW wc;
@@ -2164,7 +2157,7 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
         WINDOW_CLASS, L"fren",
         WS_POPUP,
-        0, 0, WINDOW_WIDTH, WINDOW_HEIGHT_BASE,
+        0, 0, PX(WINDOW_WIDTH), PX(WINDOW_HEIGHT_BASE),
         NULL, NULL, hInstance, win);
 
     if (!win->hwnd) return false;
@@ -2220,18 +2213,14 @@ void window_show(LauncherWindow *win)
         win->icon_anim_timer = 0;
     }
 
-    /* reset size */
     stop_height_anim(win);
     win->select_tween = (MotionTween){0};
-    SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, WINDOW_HEIGHT_BASE,
-                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    apply_window_shape(win);
 
-    /* center horizontally, 36 % from top of primary monitor */
-    int screen_w = GetSystemMetrics(SM_CXSCREEN);
-    int screen_h = GetSystemMetrics(SM_CYSCREEN);
-    int x        = (screen_w - WINDOW_WIDTH) / 2;
-    int y        = (int)(screen_h * 0.36);
+    /* Set the DPI before moving, so the WM_DPICHANGED a cross-monitor move sends is a no-op. */
+    HMONITOR mon = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+    launcher_set_dpi(win, (int)dpi_for_monitor(mon));
+    launcher_place(win, mon, PX(WINDOW_HEIGHT_BASE));
+    apply_window_shape(win);
 
     /* Fade-in: start transparent if currently hidden, else continue from
      * the current alpha (reverses an in-progress fade-out). WS_EX_LAYERED
@@ -2249,8 +2238,8 @@ void window_show(LauncherWindow *win)
     }
     win->fading_out = false;
 
-    SetWindowPos(win->hwnd, HWND_TOPMOST, x, y, 0, 0,
-                 SWP_NOSIZE | SWP_SHOWWINDOW);
+    SetWindowPos(win->hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     SetForegroundWindow(win->hwnd);
     SetFocus(win->hwnd);
 
@@ -2334,12 +2323,7 @@ void window_destroy(LauncherWindow *win)
     free(win->file_set);
     win->file_set = NULL;
 
-    if (win->hFontName)        { DeleteObject(win->hFontName);        win->hFontName        = NULL; }
-    if (win->hFontNameBold)    { DeleteObject(win->hFontNameBold);    win->hFontNameBold    = NULL; }
-    if (win->hFontType)        { DeleteObject(win->hFontType);        win->hFontType        = NULL; }
-    if (win->hFontPlaceholder) { DeleteObject(win->hFontPlaceholder); win->hFontPlaceholder = NULL; }
-    if (win->hFontEnter)       { DeleteObject(win->hFontEnter);       win->hFontEnter       = NULL; }
-    if (win->hFontChip)        { DeleteObject(win->hFontChip);        win->hFontChip        = NULL; }
+    fonts_destroy(win);
 
     if (win->hwnd) {
         indexer_set_notify(win->indexer, NULL, 0);

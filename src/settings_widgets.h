@@ -6,83 +6,91 @@
 #include "config.h"
 #include "aliases.h"
 #include "blocklist.h"
+#include "dpi.h"
 
-/* ---- Panel geometry (logical px; OS scales for DPI) -------------------- */
-#define SET_PANEL_W      840
-#define SET_PANEL_H      500
-#define SET_PAD          15
+/* ---- Panel geometry ----------------------------------------------------
+ * Written in logical px and scaled by the settings window's current DPI (one modal
+ * window at a time), so every SET_* length below is in device px. */
+extern int g_settings_dpi;
+#define SP(v)  dpi_px((v), g_settings_dpi)
+#define SPF(v) dpi_pxf((v), g_settings_dpi)
+
+#define SET_PANEL_W      SP(840)
+#define SET_PANEL_H      SP(500)
+#define SET_PAD          SP(15)
 #define SET_DWM_RADIUS    8     /* DWMWCP_ROUND ~8px */
-#define SET_CORNER_R      8.0f  /* AA border stroke radius (matches DWM edge) */
 
-#define SET_TITLE_PX     24
-#define SET_BODY_PX      14
+#define SET_TITLE_PX     SP(24)
+#define SET_BODY_PX      SP(14)
 
-#define SET_CLOSE_SZ     24
-#define SET_CLOSE_R       4.0f
-#define SET_HEADER_DIV_Y 62
+#define SET_CLOSE_SZ     SP(24)
+#define SET_CLOSE_R       SPF(4.0f)
+#define SET_HEADER_DIV_Y SP(62)
 
-#define SET_SIDEBAR_X    15
-#define SET_SIDEBAR_Y    78
-#define SET_SIDEBAR_W   167
-#define SET_NAV_H        27    /* 14px text + py ~6 */
-#define SET_NAV_GAP       4
-#define SET_NAV_R         6.0f
+#define SET_SIDEBAR_X    SP(15)
+#define SET_SIDEBAR_Y    SP(78)
+#define SET_SIDEBAR_W   SP(167)
+#define SET_NAV_H        SP(27)    /* 14px text + py ~6 */
+#define SET_NAV_GAP       SP(4)
+#define SET_NAV_R         SPF(6.0f)
 
-#define SET_CONTENT_X   232
-#define SET_CONTENT_Y    78
+#define SET_CONTENT_X   SP(232)
+#define SET_CONTENT_Y    SP(78)
 #define SET_CONTENT_RIGHT (SET_PANEL_W - SET_PAD)   /* 825 */
 #define SET_CONTENT_BOTTOM (SET_PANEL_H - SET_PAD)  /* 485 (General, no action bar) */
-#define SET_LIST_DIV_Y  (SET_PANEL_H - 64)          /* 436: divider above action bar */
-#define SET_LIST_TOP    108   /* first list row y (below the page description) */
+#define SET_LIST_DIV_Y  (SET_PANEL_H - SP(64))          /* 436: divider above action bar */
+#define SET_LIST_TOP    SP(108)   /* first list row y (below the page description) */
 
-#define SET_ROW_GAP      20
-#define SET_CTRL_GAP     25
+#define SET_ROW_GAP      SP(20)
+#define SET_CTRL_GAP     SP(25)
 
-#define SET_TOGGLE_W     42
-#define SET_TOGGLE_H     26
-#define SET_TOGGLE_R      4.0f
-#define SET_TOGGLE_KNOB  20
-#define SET_TOGGLE_KNOB_R 2.0f
-#define SET_TOGGLE_INSET  3
+#define SET_TOGGLE_W     SP(42)
+#define SET_TOGGLE_H     SP(26)
+#define SET_TOGGLE_R      SPF(4.0f)
+#define SET_TOGGLE_KNOB  SP(20)
+#define SET_TOGGLE_KNOB_R SPF(2.0f)
+#define SET_TOGGLE_INSET  SP(3)
 #define SET_TOG_ANIM_MS  150   /* knob slide duration on state change */
 #define SET_TOG_ANIM_TICK  8   /* anim timer interval (ms); motion is time-based */
 
-#define SET_PILL_PX      10
-#define SET_PILL_PY       5
-#define SET_PILL_R        6.0f
-#define SET_PILL_GAP      5
+#define SET_PILL_PX      SP(10)
+#define SET_PILL_PY       SP(5)
+#define SET_PILL_R        SPF(6.0f)
+#define SET_PILL_GAP      SP(5)
 
-#define SET_BTN_PX       10
-#define SET_BTN_PY        5
-#define SET_BTN_R         6.0f
-#define SET_BTN_ICON     24
-#define SET_BTN_ICON_GAP 10
+#define SET_BODY_H       SP(19)   /* line height of the 14px body font */
+#define SET_BTN_H       (SET_BODY_H + SET_BTN_PY * 2)
+#define SET_PILL_H      (SET_BODY_H + SET_PILL_PY * 2)
+#define SET_BTN_PX       SP(10)
+#define SET_BTN_PY        SP(5)
+#define SET_BTN_R         SPF(6.0f)
+#define SET_BTN_ICON     SP(24)
+#define SET_BTN_ICON_GAP SP(10)
 
-#define SET_LISTROW_PX    8
-#define SET_LISTROW_PY    4
-#define SET_LISTROW_H    27
-#define SET_LISTROW_R     6.0f
+#define SET_LISTROW_PX    SP(8)
+#define SET_LISTROW_PY    SP(4)
+#define SET_LISTROW_H    SP(27)
+#define SET_LISTROW_R     SPF(6.0f)
 
-#define SET_SLOT_R        6.0f
-#define SET_SLOT_PX       8
-#define SET_SLOT_PY       4
+#define SET_SLOT_R        SPF(6.0f)
+#define SET_SLOT_PX       SP(8)
+#define SET_SLOT_PY       SP(4)
 
-#define SET_SCROLL_X    820
-#define SET_SCROLL_TRACK_W 1
-#define SET_SCROLL_THUMB_W 5
-#define SET_SCROLL_THUMB_R 1.0f
-#define SET_SCROLL_BOTTOM_GAP 12   /* keep the scrollbar clear of the action-bar divider */
+#define SET_SCROLL_X    SP(820)
+#define SET_SCROLL_THUMB_W SP(5)
+#define SET_SCROLL_THUMB_R SPF(1.0f)
+#define SET_SCROLL_BOTTOM_GAP SP(12)   /* keep the scrollbar clear of the action-bar divider */
 /* Right edge for row content (toggles, list rows, wrapped descriptions): stops
  * 18px short of the thumb's left edge (SET_SCROLL_X - 2) so the scrollbar
  * never crowds controls. Full-width chrome (dividers, clip) still uses
  * SET_CONTENT_RIGHT. */
-#define SET_ROW_RIGHT   (SET_SCROLL_X - 20)          /* 800 */
+#define SET_ROW_RIGHT   (SET_SCROLL_X - SP(20))          /* 800 */
 
 /* Action-bar button x positions (spec: left-242 / left-364 / left-478). */
-#define SET_BAR_X0      242
-#define SET_BAR_X1      364
-#define SET_BAR_X2      478
-#define SET_BAR_Y       (SET_PANEL_H - SET_PAD - 29)  /* 29 = pill height @14px */
+#define SET_BAR_X0      SP(242)
+#define SET_BAR_X1      SP(364)
+#define SET_BAR_X2      SP(478)
+#define SET_BAR_Y       (SET_PANEL_H - SET_PAD - SET_BTN_H)
 
 /* ---- Acrylic tint (AABBGGRR for ACCENT_POLICY.GradientColor) ----------- */
 #define SET_ACRYLIC_TINT 0x66000000u   /* 40% black */
@@ -208,11 +216,15 @@ typedef struct {
     DWORD tog_t0[SET_TOG_COUNT];
     bool  tog_anim[SET_TOG_COUNT];
 
-    HFONT hFontTitle;              /* Segoe UI 24 */
-    HFONT hFontBody;               /* Segoe UI 14 */
+    HFONT hFontTitle;              /* Segoe UI, SET_TITLE_PX */
+    HFONT hFontBody;               /* Segoe UI, SET_BODY_PX */
 } SettingsState;
 
 /* settings_render.c */
+/* Sets the DPI every SET_* length scales to and (re)creates the fonts, keeping each
+ * page's scroll position. */
+void settings_layout_init(SettingsState *st, int dpi);
+void settings_layout_free(SettingsState *st);
 void settings_paint(SettingsState *st, HDC hdc_screen);
 int  settings_build_items(SettingsState *st, SettingsItem *out, int max);
 int  settings_content_height(SettingsState *st);

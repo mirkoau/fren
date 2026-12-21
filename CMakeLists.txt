@@ -7,6 +7,7 @@ add_executable(fren WIN32
     src/main.c
     src/window.c
     src/motion.c
+    src/dpi.c
     src/search.c
     src/indexer.c
     src/config.c
@@ -60,6 +61,7 @@ add_executable(fren WIN32
     ${CMAKE_BINARY_DIR}/gen/svc_hash.h
     vendor/cJSON.c
     res/fren.rc
+    res/fren.manifest
 )
 
 # SHA-256 of the fren_svc.exe built alongside, embedded so fren.exe only ever installs
@@ -77,7 +79,7 @@ target_include_directories(fren PRIVATE src vendor ${CMAKE_BINARY_DIR}/gen)
 
 target_link_libraries(fren PRIVATE
     user32 gdi32 shell32 ole32 uuid
-    dwmapi comctl32 shlwapi gdiplus version msimg32 winmm advapi32
+    dwmapi comctl32 shlwapi gdiplus version msimg32 winmm advapi32 shcore
 )
 
 target_compile_definitions(fren PRIVATE
@@ -120,6 +122,7 @@ add_executable(fren_tests
     tests/test_svc_proto.c
     tests/test_svc_policy.c
     tests/test_motion.c
+    tests/test_dpi.c
     src/motion.c
     src/sha256.c
     src/svc_policy.c
@@ -202,6 +205,14 @@ target_compile_definitions(fren_tests PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS
 )
+
+# Dev only: renders the UI offscreen (tools/ui_harness.c). cmake --build build --target ui_harness
+get_target_property(FREN_UI_SOURCES fren SOURCES)
+list(REMOVE_ITEM FREN_UI_SOURCES src/main.c src/window.c)
+add_executable(ui_harness EXCLUDE_FROM_ALL tools/ui_harness.c ${FREN_UI_SOURCES})
+target_include_directories(ui_harness PRIVATE src vendor ${CMAKE_BINARY_DIR}/gen)
+target_link_libraries(ui_harness PRIVATE $<TARGET_PROPERTY:fren,LINK_LIBRARIES> windowscodecs)
+target_compile_definitions(ui_harness PRIVATE FREN_TESTS $<TARGET_PROPERTY:fren,COMPILE_DEFINITIONS>)
 
 enable_testing()
 add_test(NAME unit_tests COMMAND fren_tests)

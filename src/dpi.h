@@ -1,0 +1,71 @@
+#ifndef FREN_DPI_H
+#define FREN_DPI_H
+
+#include <windows.h>
+
+/* Layout constants are written in logical px (96 DPI) and scaled where they are used.
+ * At 96 DPI every function here is the identity. */
+#define DPI_BASE 96
+
+/* Logical -> device px, rounded to nearest (halves away from zero). */
+static inline int dpi_px(int v, int dpi)
+{
+    int n = v * dpi;
+    return (n >= 0 ? n + DPI_BASE / 2 : n - DPI_BASE / 2) / DPI_BASE;
+}
+
+/* Unrounded, for corner radii and other antialiased shapes. */
+static inline float dpi_pxf(float v, int dpi) { return v * (float)dpi / DPI_BASE; }
+
+/* Width of a 1px rule: whole device px (halves down), so it stays crisp. */
+static inline int dpi_hairline(int dpi)
+{
+    int w = (dpi + DPI_BASE / 2 - 1) / DPI_BASE;
+    return w < 1 ? 1 : w;
+}
+
+/* Re-scales a device px length measured at `from` DPI. */
+static inline int dpi_rescale(int v, int from, int to) { return MulDiv(v, to, from); }
+
+/* ---- launcher layout (logical constants, device px results) ------------- */
+#define WINDOW_WIDTH        600
+#define WINDOW_HEIGHT_BASE   70
+#define RESULT_HEIGHT        62
+#define RESULT_ROW_TOP_PAD    9   /* gap above the first row and below the last */
+#define RESULT_ROW_VOFFSET    3   /* rows draw this far above their slot */
+
+static inline int layout_window_height(int rows, int dpi)
+{
+    int h = dpi_px(WINDOW_HEIGHT_BASE, dpi);
+    if (rows <= 0) return h;
+    return h + 2 * dpi_px(RESULT_ROW_TOP_PAD, dpi) + rows * dpi_px(RESULT_HEIGHT, dpi);
+}
+
+/* Drawn top of result row i. Shared by the painter and hit-testing, so hover/click
+ * bands line up exactly with the drawn rows. */
+static inline int layout_row_top(int i, int dpi)
+{
+    return dpi_px(WINDOW_HEIGHT_BASE, dpi) + dpi_px(RESULT_ROW_TOP_PAD, dpi)
+           - dpi_px(RESULT_ROW_VOFFSET, dpi) + i * dpi_px(RESULT_HEIGHT, dpi);
+}
+
+/* Row under client y, or -1. */
+static inline int layout_row_at(int y, int rows, int dpi)
+{
+    int rel = y - layout_row_top(0, dpi);
+    if (rel < 0) return -1;
+    int i = rel / dpi_px(RESULT_HEIGHT, dpi);
+    return i < rows ? i : -1;
+}
+
+/* Launcher position on a monitor: centred, 36 % from the top. */
+static inline POINT layout_launcher_pos(const RECT *mon, int dpi)
+{
+    POINT p = { mon->left + (mon->right - mon->left - dpi_px(WINDOW_WIDTH, dpi)) / 2,
+                mon->top + (int)((mon->bottom - mon->top) * 0.36) };
+    return p;
+}
+
+UINT dpi_for_monitor(HMONITOR mon);
+
+#endif /* FREN_DPI_H */

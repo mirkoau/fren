@@ -35,6 +35,7 @@ int test_usn_run(void);
 int test_svc_proto_run(void);
 int test_svc_policy_run(void);
 int test_motion_run(void);
+int test_dpi_run(void);
 
 /* The suites exercise the real save+load code, which writes to file_data_path().
  * This build of it has no %APPDATA% path at all (FREN_TESTS): it fails until given a
@@ -125,6 +126,7 @@ int main(void)
     failures += test_svc_proto_run();
     failures += test_svc_policy_run();
     failures += test_motion_run();
+    failures += test_dpi_run();
 
     remove_private_data_dir();
 

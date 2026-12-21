@@ -10,13 +10,11 @@
 #include "theme.h"
 #include "icon_util.h"
 #include "file_result.h"
+#include "dpi.h"
 
 typedef struct AliasData AliasData;
 typedef struct BlockList BlockList;
 
-#define WINDOW_WIDTH        600
-#define WINDOW_HEIGHT_BASE   70
-#define RESULT_HEIGHT        62
 #define MAX_QUERY_LEN       256
 #define CHIP_MAX              4
 
@@ -58,6 +56,7 @@ typedef struct {
 struct LauncherWindow {
     HWND       hwnd;
     HINSTANCE  hInstance;
+    int        dpi;           /* everything drawn or sized scales from 96 to this */
 
     wchar_t    query[MAX_QUERY_LEN];
     int        query_len;
@@ -117,14 +116,13 @@ struct LauncherWindow {
     HFONT      hFontName;
     HFONT      hFontNameBold;
     HFONT      hFontType;
-    HFONT      hFontPlaceholder;
     HFONT      hFontEnter;
 
     const ColorTheme *color;
     const ShapeTheme *shape;
 
     const FrenConfig *config;   /* for show_popular; set by main.c after create */
-    HFONT     hFontChip;        /* Segoe UI 14px, chip names */
+    HFONT     hFontChip;        /* Segoe UI 14 logical px, chip names */
     FrenChip  chips[CHIP_MAX];
     int       chip_count;       /* chips currently shown (0 = none) */
     bool      chips_created;    /* the window pool exists */

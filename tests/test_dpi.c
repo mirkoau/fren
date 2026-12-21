@@ -1,0 +1,71 @@
+#include <stdio.h>
+#include "dpi.h"
+#include "icon_util.h"
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("  FAIL %s:%d %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+static void test_scale(void)
+{
+    for (int v = -50; v < 1000; v++) CHECK(dpi_px(v, 96) == v);
+    CHECK(dpi_px(27, 120) == 34);          /* 33.75 */
+    CHECK(dpi_px(62, 144) == 93);
+    CHECK(dpi_px(1, 144) == 2 && dpi_px(-1, 144) == -2);
+    CHECK(dpi_pxf(10.0f, 144) == 15.0f);
+    CHECK(dpi_hairline(96) == 1 && dpi_hairline(120) == 1 && dpi_hairline(144) == 1);
+    CHECK(dpi_hairline(168) == 2 && dpi_hairline(192) == 2 && dpi_hairline(288) == 3);
+    CHECK(dpi_rescale(100, 96, 192) == 200 && dpi_rescale(200, 192, 96) == 100);
+}
+
+static void test_launcher(void)
+{
+    static const int dpis[] = { 96, 120, 144, 168, 192, 240, 288 };
+    CHECK(layout_window_height(0, 96) == 70);
+    CHECK(layout_window_height(6, 96) == 70 + 9 + 6 * 62 + 9);
+    CHECK(layout_row_top(0, 96) == 76);
+    for (int d = 0; d < 7; d++) {
+        int dpi = dpis[d], h = dpi_px(RESULT_HEIGHT, dpi);
+        CHECK(layout_row_at(layout_row_top(0, dpi) - 1, 6, dpi) == -1);
+        CHECK(layout_row_at(layout_row_top(6, dpi), 6, dpi) == -1);
+        CHECK(layout_row_top(5, dpi) + h <= layout_window_height(6, dpi));
+        for (int i = 0; i < 6; i++) {      /* click bands are exactly the drawn rows */
+            CHECK(layout_row_at(layout_row_top(i, dpi), 6, dpi) == i);
+            CHECK(layout_row_at(layout_row_top(i, dpi) + h - 1, 6, dpi) == i);
+        }
+    }
+    RECT hd = { 0, 0, 1920, 1080 }, left = { -2560, 0, 0, 1440 };
+    POINT p = layout_launcher_pos(&hd, 96);
+    CHECK(p.x == 660 && p.y == 388);
+    p = layout_launcher_pos(&hd, 120);
+    CHECK(p.x == 585 && p.y == 388);
+    p = layout_launcher_pos(&left, 144);
+    CHECK(p.x == -1730 && p.y == 518);
+}
+
+static void test_downscale(void)
+{
+    DWORD src[16], dst[4];
+    for (int i = 0; i < 16; i++) src[i] = 0xFF336699;
+    icon_downscale(src, 4, 4, dst, 2, 2);
+    for (int i = 0; i < 4; i++) CHECK(dst[i] == 0xFF336699);
+    icon_downscale(src, 4, 4, dst, 1, 3);   /* non-integer ratio */
+    for (int i = 0; i < 3; i++) CHECK(dst[i] == 0xFF336699);
+
+    /* transparent pixels lower the alpha but don't bleed their color in */
+    DWORD half[4] = { 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF, 0x00000000 };
+    icon_downscale(half, 2, 2, dst, 1, 1);
+    CHECK(dst[0] == 0x80FFFFFF);
+    DWORD clear[4] = { 0 };
+    icon_downscale(clear, 2, 2, dst, 1, 1);
+    CHECK(dst[0] == 0);
+}
+
+int test_dpi_run(void)
+{
+    failures = 0;
+    test_scale();
+    test_launcher();
+    test_downscale();
+    printf("[dpi] %d failures\n", failures);
+    return failures;
+}

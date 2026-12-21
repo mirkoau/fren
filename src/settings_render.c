@@ -61,15 +61,55 @@ static void gp_fill_rr(GpGraphics *g, float x, float y, float w, float h,
     GdipDeletePath(path);
 }
 
-static void gp_draw_rr(GpGraphics *g, float x, float y, float w, float h,
-                       float r, DWORD argb, float pw)
+/* Hairline border just inside the rect. */
+static void gp_border_rr(GpGraphics *g, float x, float y, float w, float h,
+                         float r, DWORD argb)
 {
-    GpPath *path = make_round_rect_path(x, y, w, h, r);
+    float pw = (float)dpi_hairline(g_settings_dpi);
+    GpPath *path = make_round_rect_path(x + pw / 2, y + pw / 2, w - pw, h - pw, r);
     if (!path) return;
     GpPen *pen = NULL;
     GdipCreatePen1(argb, pw, UnitPixel, &pen);
     if (pen) { GdipDrawPath(g, pen, path); GdipDeletePen(pen); }
     GdipDeletePath(path);
+}
+
+static void gp_divider(GpGraphics *g, int x0, int x1, int y)
+{
+    GpPen *pen = NULL;
+    if (!g) return;
+    GdipCreatePen1(SET_ARGB_DIVIDER, (float)dpi_hairline(g_settings_dpi), UnitPixel, &pen);
+    if (!pen) return;
+    GdipDrawLine(g, pen, (float)x0, (float)y, (float)x1, (float)y);
+    GdipDeletePen(pen);
+}
+
+int g_settings_dpi = DPI_BASE;
+
+static HFONT make_font(int px)
+{
+    return CreateFontW(-px, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
+                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                       DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+}
+
+void settings_layout_free(SettingsState *st)
+{
+    if (st->hFontTitle) DeleteObject(st->hFontTitle);
+    if (st->hFontBody)  DeleteObject(st->hFontBody);
+    st->hFontTitle = st->hFontBody = NULL;
+}
+
+void settings_layout_init(SettingsState *st, int dpi)
+{
+    int old_row = SET_LISTROW_H, old_dpi = g_settings_dpi;
+    g_settings_dpi = dpi;
+    for (int p = 0; p < SET_PAGE_COUNT; p++)   /* list pages scroll by whole rows */
+        st->scroll[p] = p == SET_PAGE_GENERAL ? dpi_rescale(st->scroll[p], old_dpi, dpi)
+                                              : st->scroll[p] / old_row * SET_LISTROW_H;
+    settings_layout_free(st);
+    st->hFontTitle = make_font(SET_TITLE_PX);
+    st->hFontBody  = make_font(SET_BODY_PX);
 }
 
 /* Nav labels in page order (settings-local strings). */
@@ -98,17 +138,17 @@ static int set_measure(HFONT f, const wchar_t *s)
     return w;
 }
 
-#define GEN_ROW_H        44
-#define GEN_ROW_GAP      16               /* vertical gap between General rows */
-#define GEN_TITLE_H      20
-#define GEN_DESC_LH      18               /* description line height */
+#define GEN_ROW_H        SP(44)
+#define GEN_ROW_GAP      SP(16)               /* vertical gap between General rows */
+#define GEN_TITLE_H      SP(20)
+#define GEN_DESC_LH      SP(18)               /* description line height */
 #define GEN_FREQ_ROW      1               /* the "Index frequency" row */
-#define GEN_FREQ_PILL_GAP 6               /* gap from description to pill line */
+#define GEN_FREQ_PILL_GAP SP(6)               /* gap from description to pill line */
 /* The frequency row is taller than a normal row: its 5 option pills are too
  * wide to sit beside the description, so they get their own line below a
  * two-line description (title + 2 desc lines + gap + pill line). */
 #define GEN_FREQ_ROW_H   (GEN_TITLE_H + 2 * GEN_DESC_LH + GEN_FREQ_PILL_GAP \
-                          + (19 + SET_PILL_PY * 2))
+                          + SET_PILL_H)
 
 /* Description line count per row at the 539px desc width (Segoe UI 14px);
  * two-line rows get an extra GEN_DESC_LH of height so the following row keeps
@@ -173,10 +213,10 @@ const ShapeThemeId SHAPE_PILL_ORDER[2] = {
     SHAPE_THEME_DEFAULT, SHAPE_THEME_SHARP
 };
 
-#define THEME_COLOR_LABEL_Y  78
-#define THEME_COLOR_PILLS_Y 102
-#define THEME_SHAPE_LABEL_Y 147
-#define THEME_SHAPE_PILLS_Y 171
+#define THEME_COLOR_LABEL_Y  SP(78)
+#define THEME_COLOR_PILLS_Y SP(102)
+#define THEME_SHAPE_LABEL_Y SP(147)
+#define THEME_SHAPE_PILLS_Y SP(171)
 
 static SettingsItem *push_item(SettingsItem *out, int *n, int max,
                                SettingsItemKind k, int idx, bool dis,
@@ -211,7 +251,7 @@ static int set_scroll_track_len(int vh) { return vh - SET_SCROLL_BOTTOM_GAP; }
 static int set_scroll_thumb_h(int vh, int ch)
 {
     int t = set_scroll_track_len(vh) * vh / ch;
-    return t < 20 ? 20 : t;
+    return t < SP(20) ? SP(20) : t;
 }
 
 int settings_build_items(SettingsState *st, SettingsItem *out, int max)
@@ -233,11 +273,10 @@ int settings_build_items(SettingsState *st, SettingsItem *out, int max)
 
     /* Revert button (bottom-left, in the sidebar column). */
     {
-        int th = 19; /* ~14px line height */
-        int bh = th + SET_BTN_PY * 2;
+        int bh = SET_BTN_H;
         int by = SET_PANEL_H - SET_PAD - bh;
         push_item(out, &n, max, SI_REVERT, 0, false,
-                  SET_PAD, by, SET_PAD + 130, by + bh);
+                  SET_PAD, by, SET_PAD + SP(130), by + bh);
     }
 
     /* Page content (appended last = topmost for hit-test). */
@@ -259,7 +298,7 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
 {
     int sc = st->scroll[SET_PAGE_GENERAL];
     int th = SET_TOGGLE_H;
-    int pill_h = 19 + SET_PILL_PY * 2;
+    int pill_h = SET_PILL_H;
 
     /* helper to drop a right-aligned toggle for row i; a control scrolled
      * (partly) out of the content viewport is skipped so it can neither paint
@@ -310,12 +349,12 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
         int ty = SET_CONTENT_Y
                  + (maxs > 0 ? sc * (set_scroll_track_len(vh) - thumb_h) / maxs : 0);
         push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
-                  SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
+                  SET_SCROLL_X - SP(2), ty, SET_SCROLL_X - SP(2) + SET_SCROLL_THUMB_W, ty + thumb_h);
     }
 }
 static void build_theme(SettingsState *st, SettingsItem *o, int *n, int max)
 {
-    int pill_h = 19 + SET_PILL_PY * 2;
+    int pill_h = SET_PILL_H;
     int px = SET_CONTENT_X;
     for (int i = 0; i < 3; i++) {
         int w = set_measure(st->hFontBody, COLOR_PILL_LABELS[i]) + SET_PILL_PX * 2;
@@ -369,10 +408,10 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
         int maxs = ch - vh;
         int ty = top + (maxs > 0 ? sc * (set_scroll_track_len(vh) - thumb_h) / maxs : 0);
         push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
-                  SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
+                  SET_SCROLL_X - SP(2), ty, SET_SCROLL_X - SP(2) + SET_SCROLL_THUMB_W, ty + thumb_h);
     }
 
-    int bh = 19 + SET_BTN_PY * 2;
+    int bh = SET_BTN_H;
     int aw = set_measure(st->hFontBody, L"Add New") + SET_BTN_PX * 2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
     int rw = set_measure(st->hFontBody, L"Remove")  + SET_BTN_PX * 2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
     push_item(o, n, max, SI_BUTTON, add_id, false,
@@ -382,15 +421,15 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
 }
 
 /* "File Search" page: fixed layout (two toggle rows + a status line), no scroll. */
-#define FILES_ROW_H   44
-#define FILES_ROW_GAP 16
+#define FILES_ROW_H   SP(44)
+#define FILES_ROW_GAP SP(16)
 #define FILES_ROWS     3
 static int files_row_top(int i) { return SET_CONTENT_Y + i * (FILES_ROW_H + FILES_ROW_GAP); }
 
 /* Optional indexing service block below the status line: title, status text, buttons. */
-#define SVC_TITLE_Y  (SET_CONTENT_Y + FILES_ROWS * (FILES_ROW_H + FILES_ROW_GAP) + 36)
-#define SVC_STATUS_Y (SVC_TITLE_Y + 24)
-#define SVC_BTN_Y    (SVC_STATUS_Y + 58)
+#define SVC_TITLE_Y  (SET_CONTENT_Y + FILES_ROWS * (FILES_ROW_H + FILES_ROW_GAP) + SP(36))
+#define SVC_STATUS_Y (SVC_TITLE_Y + SP(24))
+#define SVC_BTN_Y    (SVC_STATUS_Y + SP(58))
 
 /* First volume whose USN journal is absent, or 0. */
 static wchar_t svc_absent_volume(const SvcStatusInfo *s)
@@ -411,14 +450,14 @@ static void build_files(SettingsState *st, SettingsItem *o, int *n, int max)
 
     SvcStatusInfo s;
     svc_client_status_get(&s);
-    int bh = 19 + SET_BTN_PY * 2;
+    int bh = SET_BTN_H;
     const wchar_t *lbl = s.installed ? L"Remove service" : L"Install service";
     int w = set_measure(st->hFontBody, lbl) + SET_BTN_PX * 2;
     push_item(o, n, max, SI_BUTTON, s.installed ? SET_BTN_SVC_UNINSTALL : SET_BTN_SVC_INSTALL, false,
               SET_CONTENT_X, SVC_BTN_Y, SET_CONTENT_X + w, SVC_BTN_Y + bh);
     if (svc_absent_volume(&s)) {
         int jw = set_measure(st->hFontBody, L"Create USN journal...") + SET_BTN_PX * 2;
-        int jx = SET_CONTENT_X + w + 12;
+        int jx = SET_CONTENT_X + w + SP(12);
         push_item(o, n, max, SI_BUTTON, SET_BTN_SVC_JOURNAL, false, jx, SVC_BTN_Y, jx + jw, SVC_BTN_Y + bh);
     }
 }
@@ -453,12 +492,12 @@ static int alias_active_count(const AliasData *ad)
 
 static void emit_alias_editor(SettingsState *st, SettingsItem *o, int *n, int max, int ry)
 {
-    int sh = 19 + SET_SLOT_PY * 2;
+    int sh = SET_BODY_H + SET_SLOT_PY * 2;
     int sy = ry + (SET_LISTROW_H - sh) / 2;
-    int short_w = 160;
+    int short_w = SP(160);
     int sx = SET_CONTENT_X;
     push_item(o, n, max, SI_TEXT_SLOT, 0, false, sx, sy, sx + short_w, sy + sh);
-    int nx = sx + short_w + 20;   /* 20px gap holds the " - " separator */
+    int nx = sx + short_w + SP(20);   /* the gap holds the " - " separator */
     push_item(o, n, max, SI_TEXT_SLOT, 1, false, nx, sy, SET_ROW_RIGHT, sy + sh);
 }
 
@@ -498,10 +537,10 @@ static void build_aliases(SettingsState *st, SettingsItem *o, int *n, int max)
         int maxs = ch - vh;
         int ty = top + (maxs > 0 ? sc * (set_scroll_track_len(vh) - thumb_h) / maxs : 0);
         push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
-                  SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
+                  SET_SCROLL_X - SP(2), ty, SET_SCROLL_X - SP(2) + SET_SCROLL_THUMB_W, ty + thumb_h);
     }
 
-    int bh = 19 + SET_BTN_PY * 2;
+    int bh = SET_BTN_H;
     if (st->editing) {
         int cw = set_measure(st->hFontBody, L"Cancel") + SET_BTN_PX * 2;
         push_item(o, n, max, SI_BUTTON, SET_BTN_CANCEL, false,
@@ -540,10 +579,10 @@ static void build_blacklist(SettingsState *st, SettingsItem *o, int *n, int max)
         int maxs = ch - vh;
         int ty = top + (maxs > 0 ? sc * (set_scroll_track_len(vh) - thumb_h) / maxs : 0);
         push_item(o, n, max, SI_SCROLL_THUMB, 0, false,
-                  SET_SCROLL_X - 2, ty, SET_SCROLL_X - 2 + SET_SCROLL_THUMB_W, ty + thumb_h);
+                  SET_SCROLL_X - SP(2), ty, SET_SCROLL_X - SP(2) + SET_SCROLL_THUMB_W, ty + thumb_h);
     }
 
-    int bh = 19 + SET_BTN_PY * 2;
+    int bh = SET_BTN_H;
     int rw = set_measure(st->hFontBody, L"Remove") + SET_BTN_PX*2 + SET_BTN_ICON + SET_BTN_ICON_GAP;
     push_item(o, n, max, SI_BUTTON, SET_BTN_BLOCK_REMOVE, st->list_sel < 0,
               SET_BAR_X0, SET_BAR_Y, SET_BAR_X0 + rw, SET_BAR_Y + bh);
@@ -701,8 +740,7 @@ static void draw_pill(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
         DWORD bg = selected ? SET_ARGB_PILL_SEL_BG
                             : lerp_argb(SET_ARGB_PILL_UNSEL_BG, SET_ARGB_HOVER_DARK, hover);
         gp_fill_rr(g, x, y, w, h, SET_PILL_R, bg);
-        gp_draw_rr(g, x + 0.5f, y + 0.5f, w - 1, h - 1, SET_PILL_R,
-                   SET_ARGB_PILL_BORDER, 1.0f);
+        gp_border_rr(g, x, y, w, h, SET_PILL_R, SET_ARGB_PILL_BORDER);
     }
     SelectObject(dc, f);
     SetTextColor(dc, selected ? SET_TXT_PILL_SEL : SET_TXT_80);
@@ -787,9 +825,9 @@ static void paint_theme_text(SettingsState *st, HDC dc)
 {
     SelectObject(dc, st->hFontBody);
     SetTextColor(dc, SET_TXT_60);
-    RECT c = { SET_CONTENT_X, THEME_COLOR_LABEL_Y, SET_CONTENT_RIGHT, THEME_COLOR_LABEL_Y + 20 };
+    RECT c = { SET_CONTENT_X, THEME_COLOR_LABEL_Y, SET_CONTENT_RIGHT, THEME_COLOR_LABEL_Y + SP(20) };
     DrawTextW(dc, L"Colour", -1, &c, DT_LEFT | DT_TOP | DT_SINGLELINE);
-    RECT s = { SET_CONTENT_X, THEME_SHAPE_LABEL_Y, SET_CONTENT_RIGHT, THEME_SHAPE_LABEL_Y + 20 };
+    RECT s = { SET_CONTENT_X, THEME_SHAPE_LABEL_Y, SET_CONTENT_RIGHT, THEME_SHAPE_LABEL_Y + SP(20) };
     DrawTextW(dc, L"Shape", -1, &s, DT_LEFT | DT_TOP | DT_SINGLELINE);
 }
 
@@ -805,7 +843,7 @@ static void paint_files_text(SettingsState *st, HDC dc)
     SelectObject(dc, st->hFontBody);
     for (int i = 0; i < FILES_ROWS; i++) {
         int ry = files_row_top(i);
-        int desc_r = SET_ROW_RIGHT - SET_TOGGLE_W - 12;
+        int desc_r = SET_ROW_RIGHT - SET_TOGGLE_W - SP(12);
         SetTextColor(dc, SET_TXT_WHITE);
         RECT t = { SET_CONTENT_X, ry, desc_r, ry + GEN_TITLE_H };
         DrawTextW(dc, titles[i], -1, &t, DT_LEFT | DT_TOP | DT_SINGLELINE);
@@ -825,8 +863,8 @@ static void paint_files_text(SettingsState *st, HDC dc)
                    file_indexer_is_crawling() ? L" (updating...)" : L"");
     status[ARRAYSIZE(status) - 1] = L'\0';
     SetTextColor(dc, SET_TXT_80);
-    RECT s = { SET_CONTENT_X, files_row_top(FILES_ROWS) + 4, SET_ROW_RIGHT,
-               files_row_top(FILES_ROWS) + 4 + GEN_TITLE_H };
+    RECT s = { SET_CONTENT_X, files_row_top(FILES_ROWS) + SP(4), SET_ROW_RIGHT,
+               files_row_top(FILES_ROWS) + SP(4) + GEN_TITLE_H };
     DrawTextW(dc, status, -1, &s, DT_LEFT | DT_TOP | DT_SINGLELINE);
 
     /* optional indexing service */
@@ -867,7 +905,7 @@ static void paint_files_text(SettingsState *st, HDC dc)
     RECT tt = { SET_CONTENT_X, SVC_TITLE_Y, SET_ROW_RIGHT, SVC_TITLE_Y + GEN_TITLE_H };
     DrawTextW(dc, L"Indexing service (optional)", -1, &tt, DT_LEFT | DT_TOP | DT_SINGLELINE);
     SetTextColor(dc, SET_TXT_60);
-    RECT td = { SET_CONTENT_X, SVC_STATUS_Y, SET_ROW_RIGHT, SVC_STATUS_Y + 54 };
+    RECT td = { SET_CONTENT_X, SVC_STATUS_Y, SET_ROW_RIGHT, SVC_STATUS_Y + SP(54) };
     DrawTextW(dc, txt, -1, &td, DT_LEFT | DT_TOP | DT_WORDBREAK);
 }
 
@@ -888,13 +926,13 @@ static void paint_general_text(SettingsState *st, HDC dc)
          * width on the frequency row (pills sit below it), else clear the
          * toggle so long text never runs under it. */
         int desc_r = freq ? SET_ROW_RIGHT
-                          : (SET_ROW_RIGHT - SET_TOGGLE_W - 12);
+                          : (SET_ROW_RIGHT - SET_TOGGLE_W - SP(12));
         SetTextColor(dc, dim ? SET_TXT_40 : SET_TXT_WHITE);
         RECT t = { SET_CONTENT_X, ry, desc_r, ry + GEN_TITLE_H };
         DrawTextW(dc, GEN_TITLES[i], -1, &t, DT_LEFT | DT_TOP | DT_SINGLELINE);
         SetTextColor(dc, dim ? SET_TXT_40 : SET_TXT_60);
         RECT d = { SET_CONTENT_X, ry + GEN_TITLE_H, desc_r,
-                   ry + GEN_TITLE_H + 2 * GEN_DESC_LH + 2 };
+                   ry + GEN_TITLE_H + 2 * GEN_DESC_LH + SP(2) };
         DrawTextW(dc, GEN_DESCS[i], -1, &d, DT_LEFT | DT_TOP | DT_WORDBREAK);
     }
     RestoreDC(dc, -1);
@@ -931,15 +969,15 @@ static void draw_button(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
         DWORD bg = disabled ? 0x14000000u
                             : lerp_argb(SET_ARGB_REVERT_BG, SET_ARGB_HOVER_DARK, hover);
         gp_fill_rr(g, x, y, w, h, SET_BTN_R, bg);
-        gp_draw_rr(g, x+0.5f, y+0.5f, w-1, h-1, SET_BTN_R, SET_ARGB_REVERT_BORDER, 1.0f);
+        gp_border_rr(g, x, y, w, h, SET_BTN_R, SET_ARGB_REVERT_BORDER);
     }
     int text_x = r->left + SET_BTN_PX;
     if (icon && g) {
         float cx = (float)(r->left + SET_BTN_PX + SET_BTN_ICON/2);
         float cy = (float)(r->top + (r->bottom-r->top)/2);
-        float k = 6.0f;
+        float k = SPF(6.0f);
         GpPen *pen = NULL;
-        GdipCreatePen1(disabled ? 0x66FFFFFFu : 0xCCFFFFFFu, 1.5f, UnitPixel, &pen);
+        GdipCreatePen1(disabled ? 0x66FFFFFFu : 0xCCFFFFFFu, SPF(1.5f), UnitPixel, &pen);
         if (pen) {
             GdipDrawLine(g, pen, cx-k, cy, cx+k, cy);                  /* h-bar */
             if (icon == 1) GdipDrawLine(g, pen, cx, cy-k, cx, cy+k);   /* plus v-bar */
@@ -962,7 +1000,7 @@ static void draw_scroll(GpGraphics *g, int page, const RECT *thumb)
     int len = (page == SET_PAGE_GENERAL)
               ? set_scroll_track_len(SET_CONTENT_BOTTOM - SET_CONTENT_Y)
               : (SET_LIST_DIV_Y - SET_LIST_TOP - SET_SCROLL_BOTTOM_GAP);
-    gp_fill_rr(g, (float)SET_SCROLL_X, (float)top, (float)SET_SCROLL_TRACK_W,
+    gp_fill_rr(g, (float)SET_SCROLL_X, (float)top, (float)dpi_hairline(g_settings_dpi),
                (float)len, 0.0f, SET_ARGB_SCROLL_TRACK);
     gp_fill_rr(g, (float)thumb->left, (float)thumb->top,
                (float)(thumb->right-thumb->left), (float)(thumb->bottom-thumb->top),
@@ -978,18 +1016,10 @@ static void paint_dirs_text(SettingsState *st, HDC dc, GpGraphics *g)
         desc = L"Folders that file search never indexes (everything below them is skipped).";
     SelectObject(dc, st->hFontBody);
     SetTextColor(dc, SET_TXT_60);
-    RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + 20 };
+    RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + SP(20) };
     DrawTextW(dc, desc, -1, &d,
               DT_LEFT | DT_TOP | DT_SINGLELINE);
-    if (g) {
-        GpPen *pen = NULL;
-        GdipCreatePen1(SET_ARGB_DIVIDER, 1.0f, UnitPixel, &pen);
-        if (pen) {
-            GdipDrawLine(g, pen, (float)SET_BAR_X0, (float)SET_LIST_DIV_Y,
-                         (float)SET_CONTENT_RIGHT, (float)SET_LIST_DIV_Y);
-            GdipDeletePen(pen);
-        }
-    }
+    gp_divider(g, SET_BAR_X0, SET_CONTENT_RIGHT, SET_LIST_DIV_Y);
 }
 
 static int set_text_w_dc(HDC dc, const wchar_t *s)
@@ -1014,12 +1044,10 @@ static void draw_text_slot(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
     DrawTextW(dc, empty ? placeholder : text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     if (focused && caret_on) {
         int cx = tx + (empty ? 0 : set_text_w_dc(dc, text));
-        HPEN pen = CreatePen(PS_SOLID, 1, SET_TXT_WHITE);
-        HPEN op = (HPEN)SelectObject(dc, pen);
-        MoveToEx(dc, cx, r->top + 6, NULL);
-        LineTo(dc, cx, r->bottom - 6);
-        SelectObject(dc, op);
-        DeleteObject(pen);
+        RECT c = { cx, r->top + SP(6), cx + dpi_hairline(g_settings_dpi), r->bottom - SP(6) };
+        HBRUSH br = CreateSolidBrush(SET_TXT_WHITE);
+        FillRect(dc, &c, br);
+        DeleteObject(br);
     }
 }
 
@@ -1027,36 +1055,20 @@ static void paint_aliases_text(SettingsState *st, HDC dc, GpGraphics *g)
 {
     SelectObject(dc, st->hFontBody);
     SetTextColor(dc, SET_TXT_60);
-    RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + 20 };
+    RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + SP(20) };
     DrawTextW(dc, L"Shorthands that jump straight to an app, e.g. \"ff\" - Firefox.",
               -1, &d, DT_LEFT | DT_TOP | DT_SINGLELINE);
-    if (g) {
-        GpPen *pen = NULL;
-        GdipCreatePen1(SET_ARGB_DIVIDER, 1.0f, UnitPixel, &pen);
-        if (pen) {
-            GdipDrawLine(g, pen, (float)SET_BAR_X0, (float)SET_LIST_DIV_Y,
-                         (float)SET_CONTENT_RIGHT, (float)SET_LIST_DIV_Y);
-            GdipDeletePen(pen);
-        }
-    }
+    gp_divider(g, SET_BAR_X0, SET_CONTENT_RIGHT, SET_LIST_DIV_Y);
 }
 
 static void paint_blacklist_text(SettingsState *st, HDC dc, GpGraphics *g)
 {
     SelectObject(dc, st->hFontBody);
     SetTextColor(dc, SET_TXT_60);
-    RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + 20 };
+    RECT d = { SET_CONTENT_X, SET_CONTENT_Y, SET_CONTENT_RIGHT, SET_CONTENT_Y + SP(20) };
     DrawTextW(dc, L"Entries blacklisted with Shift + Del shortcut appear here.",
               -1, &d, DT_LEFT | DT_TOP | DT_SINGLELINE);
-    if (g) {
-        GpPen *pen = NULL;
-        GdipCreatePen1(SET_ARGB_DIVIDER, 1.0f, UnitPixel, &pen);
-        if (pen) {
-            GdipDrawLine(g, pen, (float)SET_BAR_X0, (float)SET_LIST_DIV_Y,
-                         (float)SET_CONTENT_RIGHT, (float)SET_LIST_DIV_Y);
-            GdipDeletePen(pen);
-        }
-    }
+    gp_divider(g, SET_BAR_X0, SET_CONTENT_RIGHT, SET_LIST_DIV_Y);
 }
 
 static void draw_close(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r);
@@ -1134,19 +1146,11 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
     /* Title. */
     SelectObject(memDC, st->hFontTitle);
     SetTextColor(memDC, SET_TXT_40);
-    RECT tr = { SET_PAD, SET_PAD, 400, SET_PAD + 36 };
+    RECT tr = { SET_PAD, SET_PAD, SP(400), SET_PAD + SP(36) };
     DrawTextW(memDC, L"Settings", -1, &tr, DT_LEFT | DT_TOP | DT_SINGLELINE);
 
     /* Header divider. */
-    if (g) {
-        GpPen *pen = NULL;
-        GdipCreatePen1(SET_ARGB_DIVIDER, 1.0f, UnitPixel, &pen);
-        if (pen) {
-            GdipDrawLine(g, pen, (float)SET_PAD, (float)SET_HEADER_DIV_Y,
-                         (float)(SET_PAD + 810), (float)SET_HEADER_DIV_Y);
-            GdipDeletePen(pen);
-        }
-    }
+    gp_divider(g, SET_PAD, SET_CONTENT_RIGHT, SET_HEADER_DIV_Y);
 
     SettingsItem items[SET_MAX_ITEMS];
     int n = settings_build_items(st, items, SET_MAX_ITEMS);
@@ -1198,7 +1202,7 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
             if (it->index == 1) {   /* " - " separator left of the name slot */
                 SelectObject(memDC, st->hFontBody);
                 SetTextColor(memDC, SET_TXT_60);
-                RECT s = { it->rect.left - 20, it->rect.top, it->rect.left, it->rect.bottom };
+                RECT s = { it->rect.left - SP(20), it->rect.top, it->rect.left, it->rect.bottom };
                 DrawTextW(memDC, L"-", -1, &s, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
             draw_text_slot(g, memDC, st->hFontBody, &it->rect, txt, ph,
@@ -1244,9 +1248,9 @@ static void draw_close(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r)
                lerp_argb(SET_ARGB_CLOSE_BG, SET_ARGB_HOVER_DARK,
                          hover_amount(st, SI_CLOSE, 0)));
     /* 14px X centered. */
-    float cx = x + ww/2, cy = y + hh/2, k = 7.0f;
+    float cx = x + ww/2, cy = y + hh/2, k = SPF(7.0f);
     GpPen *pen = NULL;
-    GdipCreatePen1(0xCCFFFFFFu, 1.5f, UnitPixel, &pen);
+    GdipCreatePen1(0xCCFFFFFFu, SPF(1.5f), UnitPixel, &pen);
     if (pen) {
         GdipDrawLine(g, pen, cx-k, cy-k, cx+k, cy+k);
         GdipDrawLine(g, pen, cx-k, cy+k, cx+k, cy-k);
@@ -1283,7 +1287,7 @@ static void draw_revert(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r)
         gp_fill_rr(g, x, y, ww, hh, SET_BTN_R,
                    lerp_argb(SET_ARGB_REVERT_BG, SET_ARGB_HOVER_DARK,
                              hover_amount(st, SI_REVERT, 0)));
-        gp_draw_rr(g, x+0.5f, y+0.5f, ww-1, hh-1, SET_BTN_R, SET_ARGB_REVERT_BORDER, 1.0f);
+        gp_border_rr(g, x, y, ww, hh, SET_BTN_R, SET_ARGB_REVERT_BORDER);
     }
     SelectObject(dc, st->hFontBody);
     SetTextColor(dc, SET_TXT_80);

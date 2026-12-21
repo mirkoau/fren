@@ -11,6 +11,7 @@ static struct {
     HANDLE            event;
     CRITICAL_SECTION  lock;
     wchar_t           queue[ICON_QUEUE_CAP][MAX_PATH];   /* oldest first */
+    int               px;                                /* size of the latest request */
     int               count;
     wchar_t           inflight[MAX_PATH];
     volatile LONG     running;
@@ -29,6 +30,7 @@ static DWORD WINAPI loader_proc(LPVOID unused)
 
         for (;;) {
             wchar_t path[MAX_PATH];
+            int px;
             EnterCriticalSection(&g_loader.lock);
             if (!g_loader.running || g_loader.count == 0) {
                 LeaveCriticalSection(&g_loader.lock);
@@ -37,12 +39,14 @@ static DWORD WINAPI loader_proc(LPVOID unused)
             /* LIFO: the latest keystroke's rows are the ones on screen. */
             wcscpy(path, g_loader.queue[--g_loader.count]);
             wcscpy(g_loader.inflight, path);
+            px = g_loader.px;
             LeaveCriticalSection(&g_loader.lock);
 
             IconLoadResult *r = (IconLoadResult *)calloc(1, sizeof(*r));
             if (r) {
                 wcscpy(r->path, path);
-                r->icon = icon_get_for_path(path);
+                r->px = px;
+                r->icon = icon_get_for_path(path, px);
                 if (!PostMessageW(g_loader.hwnd, g_loader.msg, 0, (LPARAM)r)) {
                     if (r->icon) DestroyIcon(r->icon);
                     free(r);
@@ -71,12 +75,14 @@ void icon_loader_start(HWND notify_hwnd, UINT msg)
     g_loader.started = true;
 }
 
-void icon_loader_request(const wchar_t *path)
+void icon_loader_request(const wchar_t *path, int px)
 {
     if (!g_loader.started || !path || !*path || wcslen(path) >= MAX_PATH) return;
 
     EnterCriticalSection(&g_loader.lock);
-    bool dup = _wcsicmp(g_loader.inflight, path) == 0;
+    /* After a DPI change an in-flight load is at the old size and will be dropped. */
+    bool dup = px == g_loader.px && _wcsicmp(g_loader.inflight, path) == 0;
+    g_loader.px = px;
     for (int i = 0; i < g_loader.count && !dup; i++)
         dup = _wcsicmp(g_loader.queue[i], path) == 0;
     if (!dup) {

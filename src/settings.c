@@ -512,6 +512,16 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         EndPaint(hwnd, &ps);
         return 0;
     }
+    case WM_DPICHANGED: {   /* dragged to another monitor, or its scaling changed */
+        if (!st) break;
+        const RECT *r = (const RECT *)lParam;
+        settings_layout_init(st, HIWORD(wParam));
+        settings_clamp_scroll(st);
+        SetWindowPos(hwnd, NULL, r->left, r->top, SET_PANEL_W, SET_PANEL_H,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(hwnd, NULL, TRUE);
+        return 0;
+    }
     case WM_KEYDOWN:
         if (!st) break;
         if (st->editing) { settings_edit_keydown(st, hwnd, wParam); return 0; }
@@ -623,16 +633,11 @@ void settings_show(HWND parent, HINSTANCE hInstance,
     st.page = SET_PAGE_GENERAL;
     st.list_sel = -1;
     st.edit_index = -1;
-    st.hFontTitle = CreateFontW(-SET_TITLE_PX, 0,0,0, FW_NORMAL, 0,0,0,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    st.hFontBody = CreateFontW(-SET_BODY_PX, 0,0,0, FW_NORMAL, 0,0,0,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
 
-    /* center on the monitor under the cursor */
+    /* center on the monitor under the cursor, at that monitor's DPI */
     POINT cur; GetCursorPos(&cur);
     HMONITOR mon = MonitorFromPoint(cur, MONITOR_DEFAULTTONEAREST);
+    settings_layout_init(&st, (int)dpi_for_monitor(mon));
     MONITORINFO mi = { sizeof(mi) };
     GetMonitorInfoW(mon, &mi);
     int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - SET_PANEL_W) / 2;
@@ -675,6 +680,5 @@ void settings_show(HWND parent, HINSTANCE hInstance,
     if (blocklist) blocklist_save(blocklist);
 
 cleanup_fonts:
-    if (st.hFontTitle) DeleteObject(st.hFontTitle);
-    if (st.hFontBody)  DeleteObject(st.hFontBody);
+    settings_layout_free(&st);
 }
