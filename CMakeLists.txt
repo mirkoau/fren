@@ -198,6 +198,7 @@ target_link_libraries(fren_tests PRIVATE
 )
 
 target_compile_definitions(fren_tests PRIVATE
+    FREN_TESTS   # no access to the real %APPDATA%\fren, see file_util.h
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS
 )

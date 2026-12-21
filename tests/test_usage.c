@@ -156,51 +156,23 @@ static int test_cap_at_2x(void)
     return fails;
 }
 
-/* usage_save writes to %APPDATA%\fren\usage.json. Back it up around
- * any test that triggers a save so we don't trash the user's real data. */
-static void backup_real_usage(wchar_t *out_backup, size_t cch)
-{
-    out_backup[0] = L'\0';
-    wchar_t real[MAX_PATH], backup[MAX_PATH];
-    if (!file_data_path(L"usage.json", real, MAX_PATH) ||
-        !file_data_path(L"usage.json.testbak", backup, MAX_PATH)) return;
-
-    if (MoveFileExW(real, backup, MOVEFILE_REPLACE_EXISTING)) {
-        wcscpy_s(out_backup, cch, backup);
-    }
-}
-
-static void restore_real_usage(const wchar_t *backup_path)
-{
-    if (!backup_path || !backup_path[0]) return;
-    wchar_t real[MAX_PATH];
-    if (!file_data_path(L"usage.json", real, MAX_PATH)) return;
-
-    DeleteFileW(real);
-    MoveFileW(backup_path, real);
-}
-
 static int test_record_launch_evicts_oldest(void)
 {
     int fails = 0;
     printf("  test_record_launch_evicts_oldest...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_real_usage(backup, MAX_PATH);
-
     /* UsageData is ~2.8 MB — heap-allocate to avoid blowing the test stack. */
     UsageData *ud = (UsageData *)malloc(sizeof(UsageData));
     ASSERT(ud != NULL, "alloc UsageData");
-    if (!ud) { restore_real_usage(backup); return fails; }
+    if (!ud) return fails;
     usage_init(ud);
 
     const wchar_t *path = L"C:\\fake\\test_evict.exe";
     ULONGLONG base = FAKE_NOW;
 
     /* 21 launches with monotonically increasing timestamps. NOTE:
-     * usage_record_launch_at calls usage_save() which writes the real
-     * %APPDATA%\fren\usage.json — acceptable for now; the test shim
-     * path keeps us from colliding with a real entry. */
+     * usage_record_launch_at calls usage_save() which writes
+     * usage.json in the test data directory (see test_main.c). */
     for (int i = 0; i < MAX_LAUNCH_HISTORY + 1; i++) {
         usage_record_launch_at(ud, path, base + (ULONGLONG)i);
     }
@@ -225,7 +197,6 @@ static int test_record_launch_evicts_oldest(void)
     ReleaseSRWLockShared(&ud->lock);
 
     free(ud);
-    restore_real_usage(backup);
     return fails;
 }
 
