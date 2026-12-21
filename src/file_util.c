@@ -59,14 +59,33 @@ bool file_write_atomic(const wchar_t *path, const char *data, size_t len)
     return true;
 }
 
-bool file_data_path(const wchar_t *name, wchar_t *out, size_t cch)
+#ifdef FREN_TESTS
+static wchar_t g_data_dir[MAX_PATH];
+
+void file_data_set_dir(const wchar_t *dir)
 {
-    /* SHGetFolderPathW writes up to MAX_PATH chars regardless of cch. */
-    if (cch < MAX_PATH) return false;
+    if (wcscpy_s(g_data_dir, MAX_PATH, dir) != 0) g_data_dir[0] = L'\0';
+}
+
+static bool data_dir(wchar_t *out, size_t cch)
+{
+    return g_data_dir[0] && wcscpy_s(out, cch, g_data_dir) == 0;
+}
+#else
+static bool data_dir(wchar_t *out, size_t cch)
+{
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, out)))
         return false;
     if (wcsncat_s(out, cch, L"\\fren", _TRUNCATE) != 0) return false;
     CreateDirectoryW(out, NULL);   /* fails harmlessly if it exists */
+    return true;
+}
+#endif
+
+bool file_data_path(const wchar_t *name, wchar_t *out, size_t cch)
+{
+    /* SHGetFolderPathW writes up to MAX_PATH chars regardless of cch. */
+    if (cch < MAX_PATH || !data_dir(out, cch)) return false;
     /* A truncated name would save to the wrong file, so fail instead
      * (wcsncat_s returns STRUNCATE rather than 0 when it cuts). */
     return wcsncat_s(out, cch, L"\\", _TRUNCATE) == 0 &&

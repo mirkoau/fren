@@ -558,28 +558,6 @@ static int test_path_depth_clamps_to_zero(void)
     return fails;
 }
 
-/* Save target for QueryMemory is %APPDATA%\fren\query_memory.json. Back up around
- * tests that record so we don't stomp real user data. */
-static void backup_qm_file(wchar_t *out_backup, size_t cch)
-{
-    out_backup[0] = L'\0';
-    wchar_t real[MAX_PATH], backup[MAX_PATH];
-    if (!file_data_path(L"query_memory.json", real, MAX_PATH) ||
-        !file_data_path(L"query_memory.json.searchbak", backup, MAX_PATH)) return;
-    if (MoveFileExW(real, backup, MOVEFILE_REPLACE_EXISTING)) {
-        wcscpy_s(out_backup, cch, backup);
-    }
-}
-
-static void restore_qm_file(const wchar_t *backup)
-{
-    if (!backup || !backup[0]) return;
-    wchar_t real[MAX_PATH];
-    if (!file_data_path(L"query_memory.json", real, MAX_PATH)) return;
-    DeleteFileW(real);
-    MoveFileW(backup, real);
-}
-
 /* Build two entries mimicking the Firefox / Mozilla Maintenance Service situation. */
 static void build_mozilla_fixture(IndexEntry *entries)
 {
@@ -600,9 +578,6 @@ static int test_pin_overrides_base_score(void)
     int fails = 0;
     printf("  test_pin_overrides_base_score...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_qm_file(backup, MAX_PATH);
-
     IndexEntry entries[2];
     build_mozilla_fixture(entries);
 
@@ -616,7 +591,7 @@ static int test_pin_overrides_base_score(void)
     /* With pin: Firefox is pinned and should rank first. */
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_qm_file(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
     query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)time(NULL));
 
@@ -626,7 +601,6 @@ static int test_pin_overrides_base_score(void)
            "with pin, Firefox ranks first");
 
     free(qm);
-    restore_qm_file(backup);
     return fails;
 }
 
@@ -635,15 +609,12 @@ static int test_pin_prefix_trigger(void)
     int fails = 0;
     printf("  test_pin_prefix_trigger...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_qm_file(backup, MAX_PATH);
-
     IndexEntry entries[2];
     build_mozilla_fixture(entries);
 
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_qm_file(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
     query_memory_record_at(qm, L"mozilla", entries[0].path, (ULONGLONG)time(NULL));
 
@@ -655,7 +626,6 @@ static int test_pin_prefix_trigger(void)
            "'moz' prefix triggers pin -> Firefox first");
 
     free(qm);
-    restore_qm_file(backup);
     return fails;
 }
 
@@ -664,15 +634,12 @@ static int test_pin_does_not_trigger_for_longer_query(void)
     int fails = 0;
     printf("  test_pin_does_not_trigger_for_longer_query...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_qm_file(backup, MAX_PATH);
-
     IndexEntry entries[2];
     build_mozilla_fixture(entries);
 
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_qm_file(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
     query_memory_record_at(qm, L"moz", entries[0].path, (ULONGLONG)time(NULL));
 
@@ -684,7 +651,6 @@ static int test_pin_does_not_trigger_for_longer_query(void)
            "longer-than-recorded query -> normal ranking (MMS first)");
 
     free(qm);
-    restore_qm_file(backup);
     return fails;
 }
 
@@ -692,9 +658,6 @@ static int test_pin_resurrects_below_threshold(void)
 {
     int fails = 0;
     printf("  test_pin_resurrects_below_threshold...\n");
-
-    wchar_t backup[MAX_PATH];
-    backup_qm_file(backup, MAX_PATH);
 
     /* Entry has no name/metadata match for "xyzpin" — base score = 0. */
     IndexEntry entries[1];
@@ -711,7 +674,7 @@ static int test_pin_resurrects_below_threshold(void)
     /* Pin the entry for 'xyzpin' and re-search — should resurrect. */
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_qm_file(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
     query_memory_record_at(qm, L"xyzpin", entries[0].path, (ULONGLONG)time(NULL));
 
@@ -722,7 +685,6 @@ static int test_pin_resurrects_below_threshold(void)
     }
 
     free(qm);
-    restore_qm_file(backup);
     return fails;
 }
 
@@ -731,15 +693,12 @@ static int test_pin_missing_path_is_ignored(void)
     int fails = 0;
     printf("  test_pin_missing_path_is_ignored...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_qm_file(backup, MAX_PATH);
-
     IndexEntry entries[2];
     build_mozilla_fixture(entries);
 
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_qm_file(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
     /* Pin path that is NOT in the index (simulating an uninstalled app). */
     query_memory_record_at(qm, L"mozilla", L"C:\\gone\\gone.exe", (ULONGLONG)time(NULL));
@@ -751,7 +710,6 @@ static int test_pin_missing_path_is_ignored(void)
            "no resurrection of missing path -> normal ranking");
 
     free(qm);
-    restore_qm_file(backup);
     return fails;
 }
 
@@ -1078,9 +1036,6 @@ static int test_provenance_pin_corroboration_resurrects(void)
     int fails = 0;
     printf("  test_provenance_pin_corroboration_resurrects...\n");
 
-    wchar_t backup[MAX_PATH];
-    backup_qm_file(backup, MAX_PATH);
-
     IndexEntry e = make_src_entry(L"Widget Configurator", L"C:\\a\\widget.exe",
                                   ENTRY_SOURCE_SPECULATIVE);
 
@@ -1090,7 +1045,7 @@ static int test_provenance_pin_corroboration_resurrects(void)
 
     QueryMemory *qm = (QueryMemory *)malloc(sizeof(QueryMemory));
     ASSERT(qm != NULL, "alloc QueryMemory");
-    if (!qm) { restore_qm_file(backup); return fails; }
+    if (!qm) return fails;
     query_memory_init(qm);
     query_memory_record_at(qm, L"wgt", e.path, (ULONGLONG)time(NULL));
 
@@ -1101,7 +1056,6 @@ static int test_provenance_pin_corroboration_resurrects(void)
         ASSERT(r2[0].index == 0, "the resurrected entry is placed on top");
 
     free(qm);
-    restore_qm_file(backup);
     return fails;
 }
 

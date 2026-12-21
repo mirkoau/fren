@@ -1,7 +1,6 @@
 #include <windows.h>
-#include <shlobj.h>
 #include <stdio.h>
-#include <stdlib.h>
+#include "file_util.h"
 
 int test_search_run(void);
 int test_config_run(void);
@@ -37,82 +36,50 @@ int test_svc_proto_run(void);
 int test_svc_policy_run(void);
 int test_motion_run(void);
 
-/* The suites exercise the real config/usage/etc. save+load code, which writes to
- * %APPDATA%\fren\*.json — the very files the user's running fren reads. Without
- * isolation a test run silently overwrites real settings (the last config test
- * leaves open_on_startup + show_popular off). So we snapshot every data file the
- * suites touch before running and restore the exact original bytes afterward,
- * leaving the user's real config, usage history, aliases, etc. untouched. */
-static const wchar_t *kDataFiles[] = {
-    L"config.json", L"usage.json", L"aliases.json",
-    L"blocklist.json", L"query_memory.json",
-};
-#define NDATA (sizeof(kDataFiles) / sizeof(kDataFiles[0]))
+/* The suites exercise the real save+load code, which writes to file_data_path().
+ * This build of it has no %APPDATA% path at all (FREN_TESTS): it fails until given a
+ * directory, and gets one private to this process, so no run - crashed, killed or
+ * overlapping another - can touch the user's data. */
+static wchar_t g_data_dir[MAX_PATH];
 
-static wchar_t  g_data_dir[MAX_PATH];        /* %APPDATA%\fren (empty = unavailable) */
-static char    *g_backup[NDATA];             /* original bytes, NULL if file absent */
-static long     g_backup_len[NDATA];
-
-static void data_path(wchar_t *out, const wchar_t *file)
+static bool use_private_data_dir(void)
 {
-    _snwprintf(out, MAX_PATH, L"%s\\%s", g_data_dir, file);
+    wchar_t tmp[MAX_PATH], got[MAX_PATH];
+    if (file_data_path(L"x", got, MAX_PATH)) return false;   /* not the FREN_TESTS build */
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (n == 0 || n >= MAX_PATH) return false;
+
+    /* A killed run leaves its directory behind and pids get reused: never share one. */
+    int len = 0;
+    for (int i = 0; ; i++) {
+        if (i == 1000) return false;
+        len = _snwprintf(g_data_dir, MAX_PATH, L"%sfren_tests_%lu_%d", tmp, GetCurrentProcessId(), i);
+        if (len < 0 || len >= MAX_PATH) return false;
+        if (CreateDirectoryW(g_data_dir, NULL)) break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    }
+    file_data_set_dir(g_data_dir);
+    /* Suites use fixed file names under GetTempPathW: keep those per-process too. */
+    if (!SetEnvironmentVariableW(L"TMP", g_data_dir)) return false;
+    return file_data_path(L"x", got, MAX_PATH) && wcsncmp(got, g_data_dir, (size_t)len) == 0;
 }
 
-static void snapshot_user_data(void)
+static void remove_private_data_dir(void)
 {
-    wchar_t appdata[MAX_PATH];
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, appdata))) {
-        g_data_dir[0] = L'\0';
-        return;
+    wchar_t p[MAX_PATH];
+    _snwprintf(p, MAX_PATH, L"%s\\*", g_data_dir);
+    p[MAX_PATH - 1] = L'\0';
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(p, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            int len = _snwprintf(p, MAX_PATH, L"%s\\%s", g_data_dir, fd.cFileName);
+            if (len > 0 && len < MAX_PATH) DeleteFileW(p);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
     }
-    _snwprintf(g_data_dir, MAX_PATH, L"%s\\fren", appdata);
-
-    for (size_t i = 0; i < NDATA; i++) {
-        g_backup[i] = NULL;
-        g_backup_len[i] = 0;
-        wchar_t p[MAX_PATH];
-        data_path(p, kDataFiles[i]);
-        FILE *f = _wfopen(p, L"rb");
-        if (!f) continue;
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (n > 0) {
-            char *buf = (char *)malloc((size_t)n);
-            if (buf && fread(buf, 1, (size_t)n, f) == (size_t)n) {
-                g_backup[i] = buf;
-                g_backup_len[i] = n;
-            } else {
-                free(buf);
-            }
-        } else {
-            /* existed but empty: non-NULL sentinel so restore recreates it */
-            g_backup[i] = (char *)malloc(1);
-            g_backup_len[i] = 0;
-        }
-        fclose(f);
-    }
-}
-
-static void restore_user_data(void)
-{
-    if (!g_data_dir[0]) return;
-    for (size_t i = 0; i < NDATA; i++) {
-        wchar_t p[MAX_PATH];
-        data_path(p, kDataFiles[i]);
-        if (g_backup[i]) {
-            FILE *f = _wfopen(p, L"wb");
-            if (f) {
-                if (g_backup_len[i] > 0)
-                    fwrite(g_backup[i], 1, (size_t)g_backup_len[i], f);
-                fclose(f);
-            }
-            free(g_backup[i]);
-            g_backup[i] = NULL;
-        } else {
-            _wremove(p);   /* file was absent originally: drop any test-created one */
-        }
-    }
+    RemoveDirectoryW(g_data_dir);
 }
 
 int main(void)
@@ -120,7 +87,10 @@ int main(void)
     int failures = 0;
     printf("=== fren Tests ===\n\n");
 
-    snapshot_user_data();
+    if (!use_private_data_dir()) {
+        printf("cannot create a private data directory; not running\n\n=== FAILURES ===\n");
+        return 1;
+    }
 
     failures += test_search_run();
     failures += test_config_run();
@@ -156,7 +126,7 @@ int main(void)
     failures += test_svc_policy_run();
     failures += test_motion_run();
 
-    restore_user_data();
+    remove_private_data_dir();
 
     printf("\n=== %s ===\n", failures ? "FAILURES" : "ALL PASSED");
     return failures ? 1 : 0;
