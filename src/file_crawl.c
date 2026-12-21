@@ -270,7 +270,9 @@ static wchar_t *normalize_root(const wchar_t *root, wchar_t **base_out)
     wchar_t *base = _wcsdup(name);
     if (!base) { free(name); return NULL; }
     if (n == 2 && name[1] == L':') {      /* drive root keeps its trailing backslash */
-        name = (wchar_t *)realloc(name, 4 * sizeof(wchar_t));
+        wchar_t *grown = (wchar_t *)realloc(name, 4 * sizeof(wchar_t));
+        if (!grown) { free(name); free(base); return NULL; }
+        name = grown;
         name[2] = L'\\';
         name[3] = L'\0';
     }
