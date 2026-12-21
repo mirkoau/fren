@@ -75,24 +75,45 @@ add_executable(fren WIN32
     src/svc_install.c
     src/sha256.c
     src/svc_policy.c
-    ${CMAKE_BINARY_DIR}/gen/svc_hash.h
     vendor/cJSON.c
     res/fren.rc
     res/fren.manifest
 )
 
-# SHA-256 of the fren_svc.exe built alongside, embedded so fren.exe only ever installs
-# that exact binary as a LocalSystem service (see svc_install.c).
-add_custom_command(
-    OUTPUT ${CMAKE_BINARY_DIR}/gen/svc_hash.h
-    COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:fren_svc> -DOUT=${CMAKE_BINARY_DIR}/gen/svc_hash.h
-            -P ${CMAKE_SOURCE_DIR}/tools/gen_svc_hash.cmake
-    DEPENDS fren_svc ${CMAKE_SOURCE_DIR}/tools/gen_svc_hash.cmake
-    COMMENT "Embedding the SHA-256 of fren_svc.exe"
-    VERBATIM
-)
+# Optional LocalSystem indexing service (svc/, Rust), installed on demand by
+# `fren.exe --install-service`. fren.exe embeds the SHA-256 of the fren_svc.exe built
+# alongside, so it only ever installs that exact binary (see svc_install.c). Without cargo
+# the hash is empty: fren.exe still builds, and refuses to install a service.
+option(FREN_BUILD_SVC "Build the optional indexing service (needs cargo)" ON)
+find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{USERPROFILE}/.cargo/bin")
+set(FREN_SVC_EXE $<TARGET_FILE_DIR:fren>/fren_svc.exe)
+set(FREN_SVC_HASH_DIR ${CMAKE_BINARY_DIR}/gen/$<CONFIG>)
+if(FREN_BUILD_SVC AND CARGO_EXECUTABLE)
+    # The caller's RUSTFLAGS would replace the hardening flags in svc/.cargo/config.toml.
+    set(FREN_CARGO ${CMAKE_COMMAND} -E env --unset=RUSTFLAGS --unset=CARGO_ENCODED_RUSTFLAGS
+        --unset=CARGO_BUILD_TARGET SVC_XCHECK=$<TARGET_FILE:svc_xcheck> ${CARGO_EXECUTABLE})
+    set(FREN_CARGO_ARGS --locked --target-dir ${CMAKE_BINARY_DIR}/cargo)
+    # Always runs; cargo and the *_if_different steps make it a no-op when nothing changed.
+    add_custom_target(fren_svc ALL
+        COMMAND ${FREN_CARGO} build ${FREN_CARGO_ARGS} --profile $<IF:$<CONFIG:Debug>,dev,release>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${CMAKE_BINARY_DIR}/cargo/$<IF:$<CONFIG:Debug>,debug,release>/fren_svc.exe ${FREN_SVC_EXE}
+        COMMAND ${CMAKE_COMMAND} -DEXE=${FREN_SVC_EXE} -DOUT=${FREN_SVC_HASH_DIR}/svc_hash.h
+                -P ${CMAKE_SOURCE_DIR}/tools/gen_svc_hash.cmake
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/svc
+        COMMENT "Building fren_svc.exe and embedding its SHA-256"
+        VERBATIM
+    )
+else()
+    message(WARNING "cargo not found or FREN_BUILD_SVC off: fren_svc.exe is not built and this fren.exe will refuse to install the service")
+    add_custom_target(fren_svc ALL
+        COMMAND ${CMAKE_COMMAND} -DOUT=${FREN_SVC_HASH_DIR}/svc_hash.h -P ${CMAKE_SOURCE_DIR}/tools/gen_svc_hash.cmake
+        VERBATIM
+    )
+endif()
+add_dependencies(fren fren_svc)
 
-target_include_directories(fren PRIVATE src vendor ${CMAKE_BINARY_DIR}/gen)
+target_include_directories(fren PRIVATE src vendor ${FREN_SVC_HASH_DIR})
 
 target_link_libraries(fren PRIVATE
     user32 gdi32 shell32 ole32 uuid
@@ -142,7 +163,6 @@ add_executable(fren_tests
     tests/test_file_indexer.c
     tests/test_result_merge.c
     tests/test_everything_ipc.c
-    tests/test_usn.c
     tests/test_svc_proto.c
     tests/test_svc_policy.c
     tests/test_motion.c
@@ -150,8 +170,6 @@ add_executable(fren_tests
     src/motion.c
     src/sha256.c
     src/svc_policy.c
-    src/usn_parse.c
-    src/usn_index.c
     src/svc_proto.c
     src/svc_client.c
     src/result_merge.c
@@ -194,26 +212,16 @@ add_executable(fren_tests
     vendor/cJSON.c
 )
 
-# Optional LocalSystem indexing service (installed on demand by `fren.exe --install-service`).
-add_executable(fren_svc
-    src/svc_main.c
-    src/svc_policy.c
+# Test-only: checks the Rust service against the C search and protocol code.
+add_executable(svc_xcheck
+    tools/svc_xcheck.c
     src/svc_proto.c
-    src/usn_parse.c
-    src/usn_index.c
     src/file_search.c
     src/file_store.c
     src/fold.c
 )
-target_include_directories(fren_svc PRIVATE src)
-target_link_libraries(fren_svc PRIVATE advapi32 wtsapi32)
-if(MSVC)
-    # Hardening for the one binary that runs as LocalSystem: ASLR, DEP, control-flow guard.
-    target_compile_options(fren_svc PRIVATE /GS $<$<NOT:$<CONFIG:Debug>>:/guard:cf>)
-    target_link_options(fren_svc PRIVATE /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA
-                        $<$<NOT:$<CONFIG:Debug>>:/guard:cf>)
-endif()
-target_compile_definitions(fren_svc PRIVATE
+target_include_directories(svc_xcheck PRIVATE src)
+target_compile_definitions(svc_xcheck PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS
 )
@@ -234,12 +242,13 @@ target_compile_definitions(fren_tests PRIVATE
 get_target_property(FREN_UI_SOURCES fren SOURCES)
 list(REMOVE_ITEM FREN_UI_SOURCES src/main.c src/window.c)
 add_executable(ui_harness EXCLUDE_FROM_ALL tools/ui_harness.c ${FREN_UI_SOURCES})
-target_include_directories(ui_harness PRIVATE src vendor ${CMAKE_BINARY_DIR}/gen)
+target_include_directories(ui_harness PRIVATE src vendor ${FREN_SVC_HASH_DIR})
+add_dependencies(ui_harness fren_svc)   # generates svc_hash.h
 target_link_libraries(ui_harness PRIVATE $<TARGET_PROPERTY:fren,LINK_LIBRARIES>)
 target_compile_definitions(ui_harness PRIVATE FREN_TESTS $<TARGET_PROPERTY:fren,COMPILE_DEFINITIONS>)
 
 if(MSVC)
-    foreach(t fren fren_tests fren_svc ui_harness)
+    foreach(t fren fren_tests svc_xcheck ui_harness)
         target_compile_options(${t} PRIVATE /W4)
     endforeach()
     set_source_files_properties(vendor/cJSON.c PROPERTIES COMPILE_OPTIONS /W3)
@@ -254,3 +263,7 @@ endif()
 
 enable_testing()
 add_test(NAME unit_tests COMMAND fren_tests)
+if(FREN_BUILD_SVC AND CARGO_EXECUTABLE)
+    add_test(NAME svc_rust_tests COMMAND ${FREN_CARGO} test ${FREN_CARGO_ARGS}
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/svc)
+endif()

@@ -1,0 +1,54 @@
+[package]
+name = "fren_svc"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+description = "fren's optional LocalSystem file indexing service"
+
+[lib]
+name = "fren_svc_core"
+
+[[bin]]
+name = "fren_svc"
+path = "src/main.rs"
+test = false
+
+[dependencies.windows-sys]
+version = "0.61.2"
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Services",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+]
+
+[lints.rust]
+unsafe_code = "deny"                  # allowed in src/win/ only
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+# panic = "abort": see the panic policy in src/main.rs.
+[profile.dev]
+panic = "abort"
+
+[profile.test]
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

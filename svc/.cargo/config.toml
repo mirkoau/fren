@@ -1,0 +1,4 @@
+# Applies when cargo runs in this directory (CMake does). Static CRT and control-flow
+# guard; ASLR, high-entropy VA and DEP are linker defaults that build.rs pins.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard=yes"]

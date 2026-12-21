@@ -48,20 +48,6 @@ static int test_policy(void)
 {
     int fails = 0;
     printf("  test_policy...\n");
-    ASSERT(svc_group_attrs_active(0x7), "enabled (mandatory|default|enabled)");
-    ASSERT(!svc_group_attrs_active(0x10), "deny-only group is not held");
-    ASSERT(!svc_group_attrs_active(0x14), "enabled + deny-only (UAC filtered) is not held");
-    ASSERT(!svc_group_attrs_active(0x3), "disabled group is not held");
-
-    ASSERT(svc_token_may_create_journal(true, 0x7, 2, true), "elevated full-token admin");
-    ASSERT(svc_token_may_create_journal(true, 0x7, 1, true), "admin with no split token (UAC off)");
-    ASSERT(!svc_token_may_create_journal(true, 0x14, 3, false), "UAC-filtered admin refused");
-    ASSERT(!svc_token_may_create_journal(true, 0x7, 3, false), "limited token refused");
-    ASSERT(!svc_token_may_create_journal(true, 0x7, 2, false), "not elevated refused");
-    ASSERT(!svc_token_may_create_journal(true, 0x7, 3, true), "limited type refused even if flagged elevated");
-    ASSERT(!svc_token_may_create_journal(false, 0x7, 2, true), "no Administrators SID");
-    ASSERT(!svc_token_may_create_journal(true, 0x3, 2, true), "Administrators disabled");
-
     ASSERT(svc_acl_mask_is_write(0x2) && svc_acl_mask_is_write(0x4), "add file / subdirectory");
     ASSERT(svc_acl_mask_is_write(0x10000) && svc_acl_mask_is_write(0x40000) && svc_acl_mask_is_write(0x80000), "delete / dac / owner");
     ASSERT(svc_acl_mask_is_write(0x10000000) && svc_acl_mask_is_write(0x40000000), "generic all / write");
