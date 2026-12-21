@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD 17)
 add_executable(fren WIN32
     src/main.c
     src/window.c
+    src/motion.c
     src/search.c
     src/indexer.c
     src/config.c
@@ -118,6 +119,8 @@ add_executable(fren_tests
     tests/test_usn.c
     tests/test_svc_proto.c
     tests/test_svc_policy.c
+    tests/test_motion.c
+    src/motion.c
     src/sha256.c
     src/svc_policy.c
     src/usn_parse.c

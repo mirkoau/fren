@@ -289,13 +289,71 @@ static void chips_hide(LauncherWindow *win);
  * Results / search
  * --------------------------------------------------------------------- */
 
+#define HEIGHT_TIMER_ID     5
+#define CHIP_FADE_TIMER_ID  6
+#define SELECT_TIMER_ID     7
+#define MOTION_TICK         8   /* ms; all motion is time-based */
+
+static void stop_height_anim(LauncherWindow *win)
+{
+    if (win->height_timer) KillTimer(win->hwnd, HEIGHT_TIMER_ID);
+    win->height_timer = 0;
+}
+
+static void apply_height(LauncherWindow *win, int height)
+{
+    SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+/* Grows/shrinks the window toward `height`; rows are revealed by the clip.
+ * A new target mid-flight continues from the current height. */
+static void set_window_height(LauncherWindow *win, int height)
+{
+    RECT r;
+    GetWindowRect(win->hwnd, &r);
+    int current = r.bottom - r.top;
+    if (win->height_timer && (int)win->height_tween.to == height) return;
+
+    DWORD dur = motion_duration(height > current ? MOTION_OPEN_MS : MOTION_CLOSE_MS);
+    if (current == height || !dur || !IsWindowVisible(win->hwnd)) {
+        stop_height_anim(win);
+        apply_height(win, height);
+        return;
+    }
+    win->height_tween = (MotionTween){ (float)current, (float)height, GetTickCount(), dur };
+    win->height_timer = SetCoalescableTimer(win->hwnd, HEIGHT_TIMER_ID, MOTION_TICK,
+                                            NULL, TIMERV_NO_COALESCING);
+}
+
+/* Highlight position in rows. Anything that sets `selected` directly (new
+ * results) snaps, because the tween no longer targets it. */
+static float highlight_pos(const LauncherWindow *win)
+{
+    if ((int)win->select_tween.to != win->selected) return (float)win->selected;
+    return motion_value(&win->select_tween, GetTickCount());
+}
+
+/* A user-driven selection move: the highlight slides there. */
+static void select_row(LauncherWindow *win, int row)
+{
+    float from = highlight_pos(win);
+    win->selected = row;
+    win->selection_touched = true;
+    win->select_tween = (MotionTween){ from, (float)row, GetTickCount(),
+                                       motion_duration(MOTION_SELECT_MS) };
+    SetCoalescableTimer(win->hwnd, SELECT_TIMER_ID, MOTION_TICK, NULL,
+                        TIMERV_NO_COALESCING);
+    sound_play(SOUND_TICK);
+    InvalidateRect(win->hwnd, NULL, TRUE);
+}
+
 static void set_dropdown_visible(LauncherWindow *win, bool visible)
 {
     win->dropdown_visible = visible;
     int height = visible ? calc_window_height(win->result_count)
                          : WINDOW_HEIGHT_BASE;
-    SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
-                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    set_window_height(win, height);
     InvalidateRect(win->hwnd, NULL, TRUE);
     chips_update_visibility(win);   /* dropdown open -> hide chips; close -> show */
 }
@@ -351,9 +409,7 @@ static void settle_dropdown(LauncherWindow *win)
         set_dropdown_visible(win, false);
     } else if (win->dropdown_visible) {
         /* Already open — keep it open, just resize + repaint */
-        int height = calc_window_height(win->result_count);
-        SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, height,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        set_window_height(win, calc_window_height(win->result_count));
         InvalidateRect(win->hwnd, NULL, TRUE);
     } else {
         /* Dropdown hidden — decide whether/when to show */
@@ -496,8 +552,8 @@ static void update_results(LauncherWindow *win)
     /* Trigger icon animation if the confident match changed */
     {
         int target = win->preview_entry_idx; /* -1 = fren logo */
-        if (target != win->icon_shown &&
-            !(win->icon_anim_start_tick && target == win->icon_anim_target)) {
+        int heading = win->icon_anim_start_tick ? win->icon_anim_target : win->icon_shown;
+        if (target != heading) {
             start_icon_anim(win, target);
         }
     }
@@ -728,16 +784,12 @@ static void draw_search_icon(GpGraphics *g, int x, int y, int size)
 
 #define ICON_ANIM_TIMER_ID  3
 #define ICON_ANIM_INTERVAL  8     /* ms — target ~120 fps, halves vsync beat */
-#define ICON_ANIM_DURATION  200   /* ms — total animation length */
 
 #define FADE_TIMER_ID       4
-#define FADE_INTERVAL       15    /* ms per frame */
-#define FADE_DURATION       150   /* ms total */
-#define FADE_STEP           ((255 * FADE_INTERVAL + FADE_DURATION/2) / FADE_DURATION)
+#define FADE_INTERVAL       8     /* ms per frame */
 #define ICON_X              15
 #define ICON_Y              11
 #define ICON_SIZE           48
-#define ICON_SLIDE          48    /* pixels to slide up/down */
 
 /* Layout — used by paint_window() */
 #define TEXT_LEFT_MARGIN    73
@@ -868,14 +920,45 @@ static void draw_search_icon_alpha(HDC hdc, int x, int y, int size, BYTE alpha)
     DeleteDC(tmpDC);
 }
 
+/* Current weights (0..1) of the outgoing and incoming header icons. */
+static void icon_weights(const LauncherWindow *win, float *out, float *in)
+{
+    float t = motion_ease_in_out(motion_progress(win->icon_anim_start_tick,
+                                                 MOTION_ICON_SWAP_MS, GetTickCount()));
+    *out = win->icon_out_from * (1.0f - t);
+    *in  = win->icon_in_from + (1.0f - win->icon_in_from) * t;
+}
+
+/* Starts (or redirects) the header icon swap. Mid-flight, the new swap starts
+ * from the current weights so nothing jumps. */
 static void start_icon_anim(LauncherWindow *win, int target)
 {
-    if (win->icon_anim_timer) {
-        KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
-        /* If mid-animation, snap current to wherever we were heading */
-        win->icon_shown = win->icon_anim_target;
+    float out_from = 1.0f, in_from = 0.0f;
+    if (win->icon_anim_start_tick) {
+        float wo, wi;
+        icon_weights(win, &wo, &wi);
+        if (target == win->icon_shown) {            /* reversal */
+            win->icon_shown = win->icon_anim_target;
+            out_from = wi;
+            in_from  = wo;
+        } else if (wi >= wo) {                      /* keep the stronger one */
+            win->icon_shown = win->icon_anim_target;
+            out_from = wi;
+        } else {
+            out_from = wo;
+        }
     }
     win->icon_anim_target = target;
+    if (!motion_duration(MOTION_ICON_SWAP_MS)) {
+        if (win->icon_anim_timer) KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
+        win->icon_anim_timer = 0;
+        win->icon_anim_start_tick = 0;
+        win->icon_shown = target;
+        InvalidateRect(win->hwnd, NULL, FALSE);
+        return;
+    }
+    win->icon_out_from = out_from;
+    win->icon_in_from  = in_from;
     DWORD tick = GetTickCount();
     win->icon_anim_start_tick = tick ? tick : 1; /* 0 reserved for "not animating" */
     win->icon_anim_timer  = SetCoalescableTimer(win->hwnd, ICON_ANIM_TIMER_ID,
@@ -892,6 +975,12 @@ static void start_icon_anim(LauncherWindow *win, int target)
 static int result_row_mid(int i)
 {
     return RESULT_ROWS_TOP + i * RESULT_HEIGHT + RESULT_HEIGHT / 2;
+}
+
+/* Vertical center of the (possibly sliding) selection highlight. */
+static int highlight_y(const LauncherWindow *win)
+{
+    return result_row_mid(0) + (int)(highlight_pos(win) * RESULT_HEIGHT + 0.5f);
 }
 
 /* Result row under client y, or -1: the inverse of result_row_mid, so
@@ -914,40 +1003,36 @@ static void draw_line(HDC dc, int x0, int y0, int x1, int y1, COLORREF color)
     DeleteObject(pen);
 }
 
-/* One frame of the icon-slot slide: entry_idx -1 is the search glyph. */
-static void draw_slot_icon_alpha(LauncherWindow *win, HDC dc, int entry_idx,
-                                 int y, BYTE alpha)
+/* One icon of the header swap at weight w: fades and scales 0.25 -> 1 about the
+ * slot centre. entry_idx -1 is the search glyph. */
+static void draw_slot_icon(LauncherWindow *win, HDC dc, int entry_idx, float w)
 {
+    int size = (int)(ICON_SIZE * (0.25f + 0.75f * w) + 0.5f);
+    int x = ICON_X + (ICON_SIZE - size) / 2;
+    int y = ICON_Y + (ICON_SIZE - size) / 2;
+    BYTE alpha = (BYTE)(255.0f * w + 0.5f);
     if (entry_idx == -1) {
-        draw_search_icon_alpha(dc, ICON_X, y, ICON_SIZE, alpha);
+        draw_search_icon_alpha(dc, x, y, size, alpha);
         return;
     }
     const Index *idx = indexer_lock_read(win->indexer);
     if (entry_idx >= 0 && entry_idx < idx->count)
-        draw_hicon_alpha(dc, ICON_X, y, ICON_SIZE,
+        draw_hicon_alpha(dc, x, y, size,
                          window_entry_icon(win, &idx->entries[entry_idx]), alpha);
     indexer_unlock_read(win->indexer);
 }
 
 static void paint_icon_slot(LauncherWindow *win, HDC memDC, GpGraphics *g)
 {
-    /* Clip to icon area so sliding icons don't overflow */
     int savedDC = SaveDC(memDC);
     IntersectClipRect(memDC, ICON_X, ICON_Y,
                       ICON_X + ICON_SIZE, ICON_Y + ICON_SIZE);
 
     if (win->icon_anim_start_tick) {
-        /* Time-based t so dropped frames blur through instead of hitching. */
-        float t = ease_out_quad((float)(GetTickCount() - win->icon_anim_start_tick)
-                                / (float)ICON_ANIM_DURATION);
-
-        /* outgoing icon slides up and fades; incoming rises from below */
-        draw_slot_icon_alpha(win, memDC, win->icon_shown,
-                             ICON_Y - (int)(t * ICON_SLIDE),
-                             (BYTE)(255 * (1.0f - t)));
-        draw_slot_icon_alpha(win, memDC, win->icon_anim_target,
-                             ICON_Y + ICON_SLIDE - (int)(t * ICON_SLIDE),
-                             (BYTE)(255 * t));
+        float out, in;
+        icon_weights(win, &out, &in);
+        draw_slot_icon(win, memDC, win->icon_shown, out);
+        draw_slot_icon(win, memDC, win->icon_anim_target, in);
     } else if (win->icon_shown == -1) {
         if (g) draw_search_icon(g, ICON_X, ICON_Y, ICON_SIZE);
     } else {
@@ -1078,15 +1163,6 @@ static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
     int row_y   = row_mid - RESULT_HEIGHT / 2;   /* drawn top of the row */
     bool selected = (i == win->selected);
 
-    if (selected && g) {
-        gdip_fill_round_rect(g, SELECTION_INSET,
-                             (float)row_y,
-                             (float)(w - SELECTION_HMARGIN),
-                             (float)(RESULT_HEIGHT),
-                             win->shape->selection_radius,
-                             win->color->selection_fill);
-    }
-
     int icon_y = row_y + (RESULT_HEIGHT - RESULT_ICON_SIZE) / 2;
     if (display_icon) {
         DrawIconEx(memDC, RESULT_ICON_X, icon_y, display_icon,
@@ -1155,7 +1231,7 @@ static void paint_enter_pill(LauncherWindow *win, HDC memDC, HDC hdc_screen,
     int pill_w = text_w + PILL_WIDTH_PAD;
     int pill_h = PILL_HEIGHT;
 
-    int pill_center_y = win->dropdown_visible ? result_row_mid(win->selected)
+    int pill_center_y = win->dropdown_visible ? highlight_y(win)
                                               : WINDOW_HEIGHT_BASE / 2;
     int pill_x = w - PILL_RIGHT_MARGIN - pill_w;
     int pill_y = pill_center_y - pill_h / 2;
@@ -1222,6 +1298,14 @@ static void paint_window(LauncherWindow *win, HDC hdc_screen)
             draw_line(memDC, SEPARATOR_INSET, WINDOW_HEIGHT_BASE,
                       w - SEPARATOR_INSET, WINDOW_HEIGHT_BASE,
                       win->color->separator);
+
+        if (g && win->result_count > 0)
+            gdip_fill_round_rect(g, SELECTION_INSET,
+                                 (float)(highlight_y(win) - RESULT_HEIGHT / 2),
+                                 (float)(w - SELECTION_HMARGIN),
+                                 (float)RESULT_HEIGHT,
+                                 win->shape->selection_radius,
+                                 win->color->selection_fill);
 
         const Index *idx = indexer_lock_read(win->indexer);
         for (int i = 0; i < win->result_count; i++)
@@ -1332,15 +1416,10 @@ static DWORD argb_lerp(DWORD a, DWORD b, float t)
     return out;
 }
 
-/* Kick off (or redirect) a chip's hover ease toward `target` (0 or 1). The ease
- * starts from the current hot_t, so interrupting a partway enter/exit continues
- * smoothly instead of snapping. */
-static void chip_animate_hot(FrenChip *chip, float target)
+/* Retargets a chip's hover or press tween from wherever it is now. */
+static void chip_animate(FrenChip *chip, MotionTween *tw, float target, DWORD ms)
 {
-    chip->anim_from  = chip->hot_t;
-    chip->anim_to    = target;
-    chip->anim_start = GetTickCount();
-    if (chip->anim_start == 0) chip->anim_start = 1;  /* 0 reserved for idle */
+    motion_to(tw, target, GetTickCount(), motion_duration(ms));
     if (!chip->anim_timer)
         chip->anim_timer = SetCoalescableTimer(chip->hwnd, CHIP_HOVER_TIMER_ID,
                                                CHIP_HOVER_INTERVAL, NULL,
@@ -1404,10 +1483,15 @@ static void paint_chip(FrenChip *chip, HDC hdc_screen)
 
     /* chip background, eased between rest and hot by hot_t. No outline — the
      * fill defines the chip, matching the search bar (no stroke is drawn). */
-    DWORD fill = argb_lerp(win->color->chip_bg, win->color->chip_bg_hot,
-                           chip->hot_t);
+    DWORD now = GetTickCount();
+    float hot = motion_value(&chip->hover, now);
+    float down = motion_value(&chip->press, now);
+    DWORD fill = argb_lerp(win->color->chip_bg, win->color->chip_bg_hot, hot);
+    /* Press dips the pill to ~97%; the content stays put so it stays sharp. */
+    float dx = down * 0.015f * (float)w, dy = down;
     if (g)
-        gdip_fill_round_rect(g, 0, 0, (float)w, (float)h, radius, fill);
+        gdip_fill_round_rect(g, dx, dy, (float)w - 2 * dx, (float)h - 2 * dy,
+                             radius, fill);
 
     /* icon: 16x16, downscaled from the stored 48x48 HICON */
     if (chip->icon) {
@@ -1420,7 +1504,7 @@ static void paint_chip(FrenChip *chip, HDC hdc_screen)
 
     /* name — eased between the theme's chip_name (0.8 rest) and chip_name_hot */
     DWORD nameArgb = argb_lerp(win->color->chip_name, win->color->chip_name_hot,
-                               chip->hot_t);
+                               hot);
     draw_text_alpha(memDC, name_x, 0, chip->name_area, h, win->hFontChip,
                     chip->name, argb_to_colorref(nameArgb), argb_alpha(nameArgb),
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
@@ -1473,7 +1557,7 @@ static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
     case WM_MOUSEMOVE:
         if (chip && !chip->hot) {
             chip->hot = true;
-            chip_animate_hot(chip, 1.0f);   /* ease into the hot highlight */
+            chip_animate(chip, &chip->hover, 1.0f, MOTION_HOVER_IN_MS);
             sound_play(SOUND_TICK);
             TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tme);
@@ -1482,26 +1566,26 @@ static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
     case WM_MOUSELEAVE:
         if (chip && chip->hot) {
             chip->hot = false;
-            chip_animate_hot(chip, 0.0f);   /* ease back to rest */
+            chip_animate(chip, &chip->hover, 0.0f, MOTION_HOVER_OUT_MS);
+            chip_animate(chip, &chip->press, 0.0f, MOTION_RELEASE_MS);
         }
         return 0;
     case WM_TIMER:
         if (chip && wParam == CHIP_HOVER_TIMER_ID) {
-            float t = (float)(GetTickCount() - chip->anim_start)
-                      / (float)CHIP_HOVER_DURATION;
-            if (t >= 1.0f) {
-                chip->hot_t = chip->anim_to;
+            DWORD now = GetTickCount();
+            if (motion_done(&chip->hover, now) && motion_done(&chip->press, now)) {
                 KillTimer(hwnd, CHIP_HOVER_TIMER_ID);
                 chip->anim_timer = 0;
-            } else {
-                chip->hot_t = chip->anim_from
-                              + (chip->anim_to - chip->anim_from) * ease_out_quad(t);
             }
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
         break;
+    case WM_LBUTTONDOWN:
+        if (chip) chip_animate(chip, &chip->press, 1.0f, MOTION_PRESS_MS);
+        return 0;
     case WM_LBUTTONUP:
+        if (chip) chip_animate(chip, &chip->press, 0.0f, MOTION_RELEASE_MS);
         if (chip) chip_launch(chip);
         return 0;
     }
@@ -1530,14 +1614,16 @@ static void chips_create(LauncherWindow *win)
 static void chips_hide(LauncherWindow *win)
 {
     if (!win->chips_created) return;
+    if (win->chip_timer) KillTimer(win->hwnd, CHIP_FADE_TIMER_ID);
+    win->chip_timer = 0;
     for (int i = 0; i < CHIP_MAX; i++) {
         FrenChip *c = &win->chips[i];
         if (c->hwnd) ShowWindow(c->hwnd, SW_HIDE);
         c->hot = false;
         /* Drop any in-flight hover ease so the chip reopens cleanly at rest. */
         if (c->anim_timer) { KillTimer(c->hwnd, CHIP_HOVER_TIMER_ID); c->anim_timer = 0; }
-        c->hot_t = 0.0f;
-        c->anim_start = 0;
+        c->hover = (MotionTween){0};
+        c->press = (MotionTween){0};
         if (c->icon) {
             DestroyIcon(c->icon);
             c->icon = NULL;
@@ -1588,7 +1674,8 @@ static void chips_build_snapshot(LauncherWindow *win)
         wcsncpy_s(win->chips[i].icon_src, MAX_PATH, e->icon_src, _TRUNCATE);
         win->chips[i].icon = NULL;
         win->chips[i].hot  = false;
-        win->chips[i].hot_t = 0.0f;
+        win->chips[i].hover = (MotionTween){0};
+        win->chips[i].press = (MotionTween){0};
     }
     indexer_unlock_read(win->indexer);
 
@@ -1618,6 +1705,7 @@ static void chips_set_alpha(LauncherWindow *win, BYTE alpha)
 static void chips_show(LauncherWindow *win)
 {
     chips_create(win);
+    bool was_shown = win->chip_count > 0;
     chips_build_snapshot(win);
     if (win->chip_count == 0) { chips_hide(win); return; }
 
@@ -1644,7 +1732,15 @@ static void chips_show(LauncherWindow *win)
     /* Centered under the launcher; start at the launcher's current fade alpha
      * when a fade is in flight (0 on first show) so the row fades in with it. */
     int x = lr.left + ((lr.right - lr.left) - total) / 2;
-    BYTE a = win->fade_timer ? (BYTE)win->fade_alpha : 255;
+    /* With no window fade running, a row that was hidden fades in on its own. */
+    if (!was_shown && !win->fade_timer) {
+        win->chip_tween = (MotionTween){ 0.0f, 255.0f, GetTickCount(),
+                                         motion_duration(MOTION_FADE_IN_MS) };
+        win->chip_timer = SetTimer(win->hwnd, CHIP_FADE_TIMER_ID, MOTION_TICK, NULL);
+    }
+    BYTE a = win->fade_timer  ? (BYTE)win->fade_alpha
+           : win->chip_timer  ? (BYTE)motion_value(&win->chip_tween, GetTickCount())
+           : 255;
     for (int i = 0; i < win->chip_count; i++) {
         FrenChip *c = &win->chips[i];
         MoveWindow(c->hwnd, x, y, c->width, CHIP_HEIGHT, FALSE);
@@ -1665,7 +1761,7 @@ static void chips_update_visibility(LauncherWindow *win)
 {
     bool want = IsWindowVisible(win->hwnd) && !win->fading_out
                 && win->config && win->config->show_popular
-                && !win->dropdown_visible;
+                && !win->dropdown_visible && !win->height_timer;
     if (want) chips_show(win);
     else      chips_hide(win);
 }
@@ -1867,19 +1963,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             /* fall through to cycle selection */
         case VK_DOWN:
             if (win->result_count > 0) {
-                win->selected = (win->selected + 1) % win->result_count;
-                win->selection_touched = true;
-                sound_play(SOUND_TICK);
-                InvalidateRect(hwnd, NULL, TRUE);
+                select_row(win, (win->selected + 1) % win->result_count);
             }
             return 0;
         case VK_UP:
             if (win->result_count > 0) {
-                win->selected =
-                    (win->selected - 1 + win->result_count) % win->result_count;
-                win->selection_touched = true;
-                sound_play(SOUND_TICK);
-                InvalidateRect(hwnd, NULL, TRUE);
+                select_row(win, (win->selected - 1 + win->result_count) % win->result_count);
             }
             return 0;
         }
@@ -1894,12 +1983,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             set_dropdown_visible(win, true);
         }
         int i = result_row_at_y(win, (int)(short)HIWORD(lParam));
-        if (i >= 0 && i != win->selected) {
-            win->selected = i;
-            win->selection_touched = true;
-            sound_play(SOUND_TICK);
-            InvalidateRect(hwnd, NULL, TRUE);
-        }
+        if (i >= 0 && i != win->selected)
+            select_row(win, i);
         return 0;
     }
 
@@ -1926,7 +2011,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             win->cursor_visible = !win->cursor_visible;
             InvalidateRect(hwnd, NULL, TRUE);
         } else if (wParam == ICON_ANIM_TIMER_ID) {
-            if (GetTickCount() - win->icon_anim_start_tick >= ICON_ANIM_DURATION) {
+            if (GetTickCount() - win->icon_anim_start_tick >= MOTION_ICON_SWAP_MS) {
                 /* Animation complete */
                 KillTimer(hwnd, ICON_ANIM_TIMER_ID);
                 win->icon_anim_timer = 0;
@@ -1942,29 +2027,43 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             win->dropdown_timer = 0;
             if (win->result_count > 0 && !win->dropdown_visible)
                 set_dropdown_visible(win, true);
+        } else if (wParam == HEIGHT_TIMER_ID) {
+            DWORD now = GetTickCount();
+            bool done = motion_done(&win->height_tween, now);
+            apply_height(win, (int)(motion_value(&win->height_tween, now) + 0.5f));
+            if (done) {
+                stop_height_anim(win);
+                chips_update_visibility(win);   /* chips wait for the panel to close */
+            }
+            InvalidateRect(hwnd, NULL, FALSE);
+            UpdateWindow(hwnd);
+        } else if (wParam == SELECT_TIMER_ID) {
+            if (motion_done(&win->select_tween, GetTickCount()))
+                KillTimer(hwnd, SELECT_TIMER_ID);
+            InvalidateRect(hwnd, NULL, FALSE);
+            UpdateWindow(hwnd);
+        } else if (wParam == CHIP_FADE_TIMER_ID) {
+            DWORD now = GetTickCount();
+            if (!win->fade_timer)   /* a window fade owns the chips' alpha */
+                chips_set_alpha(win, (BYTE)motion_value(&win->chip_tween, now));
+            if (motion_done(&win->chip_tween, now)) {
+                KillTimer(hwnd, CHIP_FADE_TIMER_ID);
+                win->chip_timer = 0;
+            }
         } else if (wParam == FADE_TIMER_ID) {
-            if (win->fading_out) {
-                win->fade_alpha -= FADE_STEP;
-                if (win->fade_alpha <= 0) {
-                    win->fade_alpha = 0;
-                    SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
-                    KillTimer(hwnd, FADE_TIMER_ID);
-                    win->fade_timer = 0;
+            DWORD now = GetTickCount();
+            bool done = motion_done(&win->fade_tween, now);
+            win->fade_alpha = (int)(motion_value(&win->fade_tween, now) + 0.5f);
+            SetLayeredWindowAttributes(hwnd, 0, (BYTE)win->fade_alpha, LWA_ALPHA);
+            chips_set_alpha(win, (BYTE)win->fade_alpha);
+            if (done) {
+                KillTimer(hwnd, FADE_TIMER_ID);
+                win->fade_timer = 0;
+                if (win->fading_out) {
                     ShowWindow(hwnd, SW_HIDE);
                     chips_hide(win);   /* row fades with the window, then drops */
                     win->fading_out = false;
                 } else {
-                    SetLayeredWindowAttributes(hwnd, 0, (BYTE)win->fade_alpha, LWA_ALPHA);
-                    chips_set_alpha(win, (BYTE)win->fade_alpha);
-                }
-            } else {
-                win->fade_alpha += FADE_STEP;
-                if (win->fade_alpha >= 255) {
-                    win->fade_alpha = 255;
-                    SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
-                    chips_set_alpha(win, 255);
-                    KillTimer(hwnd, FADE_TIMER_ID);
-                    win->fade_timer = 0;
                     /* Drop WS_EX_LAYERED so ClearType subpixel AA works —
                      * layered windows force grayscale/color-fringed text.
                      * (Chips paint via per-pixel-alpha, so they stay layered.) */
@@ -1972,9 +2071,6 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                     if (ex & WS_EX_LAYERED)
                         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
                     InvalidateRect(hwnd, NULL, TRUE);
-                } else {
-                    SetLayeredWindowAttributes(hwnd, 0, (BYTE)win->fade_alpha, LWA_ALPHA);
-                    chips_set_alpha(win, (BYTE)win->fade_alpha);
                 }
             }
         }
@@ -2125,6 +2221,8 @@ void window_show(LauncherWindow *win)
     }
 
     /* reset size */
+    stop_height_anim(win);
+    win->select_tween = (MotionTween){0};
     SetWindowPos(win->hwnd, NULL, 0, 0, WINDOW_WIDTH, WINDOW_HEIGHT_BASE,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     apply_window_shape(win);
@@ -2156,6 +2254,8 @@ void window_show(LauncherWindow *win)
     SetForegroundWindow(win->hwnd);
     SetFocus(win->hwnd);
 
+    win->fade_tween = (MotionTween){ (float)win->fade_alpha, 255.0f, GetTickCount(),
+                                     motion_duration(MOTION_FADE_IN_MS) };
     win->fade_timer = SetTimer(win->hwnd, FADE_TIMER_ID, FADE_INTERVAL, NULL);
     win->cursor_timer = SetTimer(win->hwnd, 1, 500, NULL);
     InvalidateRect(win->hwnd, NULL, TRUE);
@@ -2183,6 +2283,8 @@ void window_hide(LauncherWindow *win)
         win->icon_anim_start_tick = 0;
     }
 
+    stop_height_anim(win);
+
     if (win->fading_out) return;
 
     /* Re-enable WS_EX_LAYERED (dropped at end of fade-in for ClearType) so
@@ -2195,6 +2297,8 @@ void window_hide(LauncherWindow *win)
     }
 
     win->fading_out = true;
+    win->fade_tween = (MotionTween){ (float)win->fade_alpha, 0.0f, GetTickCount(),
+                                     motion_duration(MOTION_FADE_OUT_MS) };
     if (!win->fade_timer)
         win->fade_timer = SetTimer(win->hwnd, FADE_TIMER_ID, FADE_INTERVAL, NULL);
 }

@@ -561,7 +561,8 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             hk = items[hit].kind; hi = items[hit].index; has = true;
         }
         if (has != st->has_hover || hk != st->hover_kind || hi != st->hover_index) {
-            st->has_hover = has; st->hover_kind = hk; st->hover_index = hi;
+            settings_hover_set(st, has, hk, hi);
+            SetTimer(hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
             InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;

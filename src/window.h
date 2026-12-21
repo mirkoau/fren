@@ -22,6 +22,8 @@ typedef struct BlockList BlockList;
 
 typedef struct LauncherWindow LauncherWindow;
 
+#include "motion.h"
+
 /* What a result row launches/blocks, copied at search time. results[].index is
  * a position in the live index, which a background swap can reassign to a
  * different entry — acting on this snapshot keeps Enter/Shift+Del on exactly
@@ -45,11 +47,9 @@ typedef struct {
     wchar_t  icon_src[MAX_PATH];   /* IndexEntry.icon_src (empty = use path) */
     HICON    icon;
     bool     hot;            /* hover state: pointer currently inside */
-    float    hot_t;          /* animated hover amount, 0 (rest) .. 1 (hot) */
-    float    anim_from;      /* hot_t captured at the current animation's start */
-    float    anim_to;        /* hover target the animation eases toward (0 or 1) */
-    DWORD    anim_start;     /* GetTickCount() at anim start; 0 = idle */
-    UINT_PTR anim_timer;     /* per-chip hover-animation timer (0 = none) */
+    MotionTween hover;       /* 0 (rest) .. 1 (hot) */
+    MotionTween press;       /* 0 (up) .. 1 (held down) */
+    UINT_PTR anim_timer;     /* per-chip hover/press timer (0 = none) */
     int      name_area;      /* px of the name box (<= CHIP_NAME_MAX) */
     bool     truncated;      /* name overflowed name_area */
     int      width;          /* full chip width in px */
@@ -91,12 +91,21 @@ struct LauncherWindow {
     int        icon_anim_target;   /* entry idx animating toward (-1 = fren logo) */
     DWORD      icon_anim_start_tick; /* GetTickCount() at animation start, 0 = not animating */
     UINT_PTR   icon_anim_timer;
+    float      icon_out_from;      /* weight of icon_shown when the swap began */
+    float      icon_in_from;       /* weight of icon_anim_target when it began */
+
+    MotionTween height_tween;      /* dropdown grow/shrink, px */
+    UINT_PTR    height_timer;
+    MotionTween select_tween;      /* highlight position, in rows */
+    MotionTween chip_tween;        /* chip row fade-in, 0..255 */
+    UINT_PTR    chip_timer;
 
     bool       cursor_visible;
     UINT_PTR   cursor_timer;
 
     int        fade_alpha;
     UINT_PTR   fade_timer;
+    MotionTween fade_tween;
     bool       fading_out;
 
     Indexer     *indexer;

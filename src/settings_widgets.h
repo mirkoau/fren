@@ -167,6 +167,8 @@ enum { SET_PAGE_GENERAL, SET_PAGE_THEME, SET_PAGE_DIRS,
        SET_PAGE_FILES, SET_PAGE_FILE_ROOTS, SET_PAGE_FILE_EXCL,
        SET_PAGE_ALIASES, SET_PAGE_BLACKLIST, SET_PAGE_COUNT };
 
+#include "motion.h"
+
 typedef struct {
     HWND        hwnd;
     HINSTANCE   hInstance;
@@ -181,6 +183,10 @@ typedef struct {
     SettingsItemKind hover_kind;
     int  hover_index;
     bool has_hover;
+    /* Hover fade: the hovered item eases in while the one just left eases out. */
+    MotionTween hover_in, hover_out;
+    SettingsItemKind prev_kind;
+    int  prev_index;
 
     bool editing;                  /* alias inline editor active */
     int  edit_index;               /* alias entry idx, -1 = new row */
@@ -219,6 +225,8 @@ void settings_scroll_drag(SettingsState *st, int cursor_y);
 void settings_anim_init(SettingsState *st);
 void settings_anim_kick(SettingsState *st, int id);
 bool settings_anim_tick(SettingsState *st);
+/* Moves hover to (has, kind, index), cross-fading from the previous item. */
+void settings_hover_set(SettingsState *st, bool has, SettingsItemKind kind, int index);
 
 #define SET_MAX_ITEMS 512
 

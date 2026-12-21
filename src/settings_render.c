@@ -610,10 +610,30 @@ void settings_scroll_drag(SettingsState *st, int cursor_y)
     settings_clamp_scroll(st);
 }
 
-/* hover test: is item (kind,index) the hovered one? */
-static bool is_hover(SettingsState *st, SettingsItemKind k, int idx)
+/* Hover amount (0..1) of item (kind,index). */
+static float hover_amount(SettingsState *st, SettingsItemKind k, int idx)
 {
-    return st->has_hover && st->hover_kind == k && st->hover_index == idx;
+    if (st->has_hover && st->hover_kind == k && st->hover_index == idx)
+        return motion_value(&st->hover_in, GetTickCount());
+    if (st->prev_kind == k && st->prev_index == idx)
+        return motion_value(&st->hover_out, GetTickCount());
+    return 0.0f;
+}
+
+void settings_hover_set(SettingsState *st, bool has, SettingsItemKind kind, int index)
+{
+    DWORD now = GetTickCount();
+    /* Returning to the item still fading out resumes from its current amount. */
+    float resume = has ? hover_amount(st, kind, index) : 0.0f;
+    if (st->has_hover) {
+        st->prev_kind  = st->hover_kind;
+        st->prev_index = st->hover_index;
+        st->hover_out  = (MotionTween){ motion_value(&st->hover_in, now), 0.0f, now,
+                                        motion_duration(MOTION_HOVER_OUT_MS) };
+    }
+    st->has_hover = has; st->hover_kind = kind; st->hover_index = index;
+    st->hover_in = (MotionTween){ resume, 1.0f, now,
+                                  motion_duration(MOTION_HOVER_IN_MS) };
 }
 
 /* Channel-wise lerp of two straight-ARGB colors (t in [0,1]). */
@@ -630,6 +650,12 @@ static DWORD lerp_argb(DWORD a, DWORD b, float t)
     return out;
 }
 
+/* Same color with its alpha scaled by t. */
+static DWORD fade_argb(DWORD c, float t)
+{
+    return lerp_argb(c & 0x00FFFFFFu, c, t);
+}
+
 /* Ease-in-out cubic: accelerate from rest, settle into the new state. */
 static float ease_io_cubic(float t)
 {
@@ -639,7 +665,7 @@ static float ease_io_cubic(float t)
 }
 
 /* t is the eased slide position: 0 = off (knob left), 1 = on (knob right). */
-static void draw_toggle(GpGraphics *g, const RECT *r, float t, bool disabled, bool hover)
+static void draw_toggle(GpGraphics *g, const RECT *r, float t, bool disabled, float hover)
 {
     if (!g) return;
     float x = (float)r->left, y = (float)r->top;
@@ -655,9 +681,10 @@ static void draw_toggle(GpGraphics *g, const RECT *r, float t, bool disabled, bo
     /* Hover over the track only (before the knob). Off toggles preview the
      * accent with a slight orange tint; on toggles keep the unified dark
      * hover. Lerp by t so the hue tracks the knob through the on/off slide. */
-    if (hover && !disabled)
+    if (hover > 0.0f && !disabled)
         gp_fill_rr(g, x, y, w, h, SET_TOGGLE_R,
-                   lerp_argb(SET_ARGB_TOG_OFF_HOVER, SET_ARGB_HOVER_DARK, t));
+                   fade_argb(lerp_argb(SET_ARGB_TOG_OFF_HOVER, SET_ARGB_HOVER_DARK, t),
+                             hover));
     float ks = (float)SET_TOGGLE_KNOB;
     float ky = y + SET_TOGGLE_INSET;
     float travel = w - 2.0f * SET_TOGGLE_INSET - ks;
@@ -666,13 +693,13 @@ static void draw_toggle(GpGraphics *g, const RECT *r, float t, bool disabled, bo
 }
 
 static void draw_pill(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
-                      const wchar_t *label, bool selected, bool hover)
+                      const wchar_t *label, bool selected, float hover)
 {
     float x = (float)r->left, y = (float)r->top;
     float w = (float)(r->right - r->left), h = (float)(r->bottom - r->top);
     if (g) {
         DWORD bg = selected ? SET_ARGB_PILL_SEL_BG
-                            : (hover ? SET_ARGB_HOVER_DARK : SET_ARGB_PILL_UNSEL_BG);
+                            : lerp_argb(SET_ARGB_PILL_UNSEL_BG, SET_ARGB_HOVER_DARK, hover);
         gp_fill_rr(g, x, y, w, h, SET_PILL_R, bg);
         gp_draw_rr(g, x + 0.5f, y + 0.5f, w - 1, h - 1, SET_PILL_R,
                    SET_ARGB_PILL_BORDER, 1.0f);
@@ -724,7 +751,7 @@ bool settings_anim_tick(SettingsState *st)
     for (int id = 0; id < SET_TOG_COUNT; id++) {
         if (!st->tog_anim[id]) continue;
         float target = toggle_on(st, id) ? 1.0f : 0.0f;
-        float lin = (float)(now - st->tog_t0[id]) / (float)SET_TOG_ANIM_MS;
+        float lin = motion_progress(st->tog_t0[id], motion_duration(SET_TOG_ANIM_MS), now);
         if (lin >= 1.0f) {
             st->tog_pos[id] = target;
             st->tog_anim[id] = false;
@@ -734,7 +761,8 @@ bool settings_anim_tick(SettingsState *st)
             active = true;
         }
     }
-    return active;
+    return active || !motion_done(&st->hover_in, now)
+                  || !motion_done(&st->hover_out, now);
 }
 
 /* pill_label / pill_selected: FREQ + COLOR + SHAPE groups. */
@@ -873,10 +901,10 @@ static void paint_general_text(SettingsState *st, HDC dc)
 }
 
 static void draw_list_row(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
-                          const wchar_t *text, bool selected, bool hover, bool hug)
+                          const wchar_t *text, bool selected, float hover, bool hug)
 {
     SelectObject(dc, f);
-    if (g && (selected || hover)) {
+    if (g && (selected || hover > 0.0f)) {
         /* Default fills the whole row; `hug` (Aliases) shrinks the highlight to
          * the text width + symmetric SET_LISTROW_PX padding so short entries
          * like "ff - Firefox" don't get a row-spanning bar. */
@@ -886,7 +914,7 @@ static void draw_list_row(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
             if ((float)hw < bw) bw = (float)hw;
         }
         gp_fill_rr(g, (float)r->left, (float)r->top, bw, (float)(r->bottom-r->top),
-                   SET_LISTROW_R, selected ? SET_ARGB_LISTROW_SEL : SET_ARGB_HOVER);
+                   SET_LISTROW_R, selected ? SET_ARGB_LISTROW_SEL : fade_argb(SET_ARGB_HOVER, hover));
     }
     SetTextColor(dc, selected ? SET_TXT_WHITE : SET_TXT_80);
     RECT t = { r->left + SET_LISTROW_PX, r->top, r->right - SET_LISTROW_PX, r->bottom };
@@ -894,13 +922,14 @@ static void draw_list_row(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
 }
 
 static void draw_button(GpGraphics *g, HDC dc, HFONT f, const RECT *r,
-                        const wchar_t *label, int icon, bool hover, bool disabled)
+                        const wchar_t *label, int icon, float hover, bool disabled)
 {
     /* icon: 0 none, 1 plus, 2 minus */
     float x = (float)r->left, y = (float)r->top;
     float w = (float)(r->right-r->left), h = (float)(r->bottom-r->top);
     if (g) {
-        DWORD bg = disabled ? 0x14000000u : (hover ? SET_ARGB_HOVER_DARK : SET_ARGB_REVERT_BG);
+        DWORD bg = disabled ? 0x14000000u
+                            : lerp_argb(SET_ARGB_REVERT_BG, SET_ARGB_HOVER_DARK, hover);
         gp_fill_rr(g, x, y, w, h, SET_BTN_R, bg);
         gp_draw_rr(g, x+0.5f, y+0.5f, w-1, h-1, SET_BTN_R, SET_ARGB_REVERT_BORDER, 1.0f);
     }
@@ -1129,15 +1158,15 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
         case SI_REVERT: draw_revert(g, memDC, st, &it->rect); break;
         case SI_TOGGLE:
             draw_toggle(g, &it->rect, st->tog_pos[it->index], it->disabled,
-                        is_hover(st, SI_TOGGLE, it->index));
+                        hover_amount(st, SI_TOGGLE, it->index));
             break;
         case SI_PILL:
             draw_pill(g, memDC, st->hFontBody, &it->rect, pill_label(it->index),
-                      pill_selected(st, it->index), is_hover(st, SI_PILL, it->index));
+                      pill_selected(st, it->index), hover_amount(st, SI_PILL, it->index));
             break;
         case SI_LIST_ROW:
             draw_list_row(g, memDC, st->hFontBody, &it->rect, list_row_text(st, it->index),
-                          st->list_sel == it->index, is_hover(st, SI_LIST_ROW, it->index),
+                          st->list_sel == it->index, hover_amount(st, SI_LIST_ROW, it->index),
                           st->page == SET_PAGE_ALIASES);
             break;
         case SI_SCROLL_THUMB:
@@ -1159,7 +1188,7 @@ void settings_paint(SettingsState *st, HDC hdc_screen)
             default: lbl = L""; icon = 0; break;
             }
             draw_button(g, memDC, st->hFontBody, &it->rect, lbl, icon,
-                        is_hover(st, SI_BUTTON, it->index), it->disabled);
+                        hover_amount(st, SI_BUTTON, it->index), it->disabled);
             break;
         }
         case SI_TEXT_SLOT: {
@@ -1212,7 +1241,8 @@ static void draw_close(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r)
     float x = (float)r->left, y = (float)r->top;
     float ww = (float)(r->right - r->left), hh = (float)(r->bottom - r->top);
     gp_fill_rr(g, x, y, ww, hh, SET_CLOSE_R,
-               is_hover(st, SI_CLOSE, 0) ? SET_ARGB_HOVER_DARK : SET_ARGB_CLOSE_BG);
+               lerp_argb(SET_ARGB_CLOSE_BG, SET_ARGB_HOVER_DARK,
+                         hover_amount(st, SI_CLOSE, 0)));
     /* 14px X centered. */
     float cx = x + ww/2, cy = y + hh/2, k = 7.0f;
     GpPen *pen = NULL;
@@ -1233,10 +1263,10 @@ static void draw_nav(GpGraphics *g, HDC dc, SettingsState *st, const SettingsIte
             gp_fill_rr(g, (float)r->left, (float)r->top,
                        (float)(r->right-r->left), (float)(r->bottom-r->top),
                        SET_NAV_R, SET_ARGB_NAV_SEL);
-        else if (is_hover(st, SI_NAV, it->index))
+        else if (hover_amount(st, SI_NAV, it->index) > 0.0f)
             gp_fill_rr(g, (float)r->left, (float)r->top,
                        (float)(r->right-r->left), (float)(r->bottom-r->top),
-                       SET_NAV_R, SET_ARGB_HOVER);
+                       SET_NAV_R, fade_argb(SET_ARGB_HOVER, hover_amount(st, SI_NAV, it->index)));
     }
     SelectObject(dc, st->hFontBody);
     SetTextColor(dc, selected ? SET_TXT_WHITE : SET_TXT_80);
@@ -1251,7 +1281,8 @@ static void draw_revert(GpGraphics *g, HDC dc, SettingsState *st, const RECT *r)
     float ww = (float)(r->right-r->left), hh = (float)(r->bottom-r->top);
     if (g) {
         gp_fill_rr(g, x, y, ww, hh, SET_BTN_R,
-                   is_hover(st, SI_REVERT, 0) ? SET_ARGB_HOVER_DARK : SET_ARGB_REVERT_BG);
+                   lerp_argb(SET_ARGB_REVERT_BG, SET_ARGB_HOVER_DARK,
+                             hover_amount(st, SI_REVERT, 0)));
         gp_draw_rr(g, x+0.5f, y+0.5f, ww-1, hh-1, SET_BTN_R, SET_ARGB_REVERT_BORDER, 1.0f);
     }
     SelectObject(dc, st->hFontBody);

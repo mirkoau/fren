@@ -1,0 +1,34 @@
+#ifndef FREN_MOTION_H
+#define FREN_MOTION_H
+
+#include <windows.h>
+#include <stdbool.h>
+
+/* UI motion tokens and tweens. Zero-initialised tweens rest at 0. */
+#define MOTION_FADE_IN_MS    150
+#define MOTION_FADE_OUT_MS   100
+#define MOTION_OPEN_MS       250   /* dropdown grows */
+#define MOTION_CLOSE_MS      150   /* dropdown shrinks */
+#define MOTION_SELECT_MS     250   /* highlight slide */
+#define MOTION_ICON_SWAP_MS  250
+#define MOTION_HOVER_IN_MS   120
+#define MOTION_HOVER_OUT_MS  200
+#define MOTION_PRESS_MS       80
+#define MOTION_RELEASE_MS    150
+
+typedef struct {
+    float from, to;
+    DWORD start, dur;
+} MotionTween;
+
+float motion_ease_out(float t);      /* cubic-bezier(0.22, 1, 0.36, 1) */
+float motion_ease_in_out(float t);   /* cubic-bezier(0.42, 0, 0.58, 1) */
+float motion_progress(DWORD start, DWORD dur, DWORD now);   /* linear 0..1 */
+float motion_value(const MotionTween *tw, DWORD now);       /* eased out */
+bool  motion_done(const MotionTween *tw, DWORD now);
+/* Retargets from wherever the tween currently is, so interruptions don't jump. */
+void  motion_to(MotionTween *tw, float to, DWORD now, DWORD dur);
+/* ms, or 0 when Windows "Animation effects" is off. */
+DWORD motion_duration(DWORD ms);
+
+#endif /* FREN_MOTION_H */
