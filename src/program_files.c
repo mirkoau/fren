@@ -6,6 +6,7 @@
 #include "search.h"
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 

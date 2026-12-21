@@ -85,6 +85,7 @@ static void remove_private_data_dir(void)
 
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);   /* keep the output of a crashing test (e.g. an ASan abort) */
     int failures = 0;
     printf("=== fren Tests ===\n\n");
 

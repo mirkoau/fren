@@ -3,6 +3,21 @@ project(fren C)
 
 set(CMAKE_C_STANDARD 17)
 
+option(FREN_ASAN "Build fren_tests with AddressSanitizer (see tests/fuzz/README.md)" OFF)
+if(MSVC AND FREN_ASAN)
+    string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")   # incompatible with ASan
+endif()
+
+# ASan for one target; the runtime DLL lives next to cl.exe, so put it beside the exe.
+function(fren_enable_asan target)
+    target_compile_options(${target} PRIVATE /fsanitize=address /Zi)
+    target_link_options(${target} PRIVATE /INCREMENTAL:NO /DEBUG)
+    get_filename_component(cl_dir "${CMAKE_C_COMPILER}" DIRECTORY)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${cl_dir}/clang_rt.asan_dynamic-x86_64.dll" $<TARGET_FILE_DIR:${target}> VERBATIM)
+endfunction()
+
 add_executable(fren WIN32
     src/main.c
     src/window.c
@@ -203,6 +218,16 @@ target_compile_definitions(fren_tests PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS
 )
+
+if(MSVC)
+    foreach(t fren fren_tests fren_svc)
+        target_compile_options(${t} PRIVATE /W4)
+    endforeach()
+    set_source_files_properties(vendor/cJSON.c PROPERTIES COMPILE_OPTIONS /W3)
+    if(FREN_ASAN)
+        fren_enable_asan(fren_tests)
+    endif()
+endif()
 
 enable_testing()
 add_test(NAME unit_tests COMMAND fren_tests)

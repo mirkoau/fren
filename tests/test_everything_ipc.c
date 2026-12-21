@@ -47,7 +47,7 @@ static int test_build_query(void)
     ASSERT(q.max_results == 50 && q.offset == 0, "paging");
     ASSERT(q.request_flags == (0x1 | 0x2 | 0x100), "name|path|attributes requested");
     ASSERT(q.sort_type == 1, "name ascending");
-    ASSERT(sizeof(EVERYTHING_IPC_QUERY2) == 28, "packed 7 DWORDs");
+    _Static_assert(sizeof(EVERYTHING_IPC_QUERY2) == 28, "packed 7 DWORDs");
     ASSERT(wcscmp((const wchar_t *)(buf + sizeof(q)), L"report") == 0, "search text follows the header");
 
     ASSERT(everything_build_query2(L"", 1, 1, 50, 0, buf, sizeof(buf)) == 0, "empty query rejected");

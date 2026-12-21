@@ -168,11 +168,11 @@ static int test_typo_tolerance(void)
 
     /* "ch" is too short for typo matching (qlen < 3) */
     int s2 = search_score_full(L"ch", &entry);
-    /* "ch" does prefix-match Chrome, so it returns > 0 via normal scoring */
+    ASSERT(s2 > 0, "'ch' prefix-matches Chrome via normal scoring");
     /* But let's test a real typo that's too short */
     IndexEntry entry2 = make_entry(L"Zoom", NULL, NULL);
     int s3 = search_score_full(L"zo", &entry2);
-    /* "zo" prefix-matches "Zoom" normally, that's fine */
+    ASSERT(s3 > 0, "'zo' prefix-matches Zoom via normal scoring");
     /* Test that a 2-char non-matching typo doesn't typo-match */
     int s4 = search_score_full(L"oz", &entry2);
     /* "oz" won't prefix/substring/boundary match "Zoom", and is too short for typo */
