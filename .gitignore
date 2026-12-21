@@ -42,3 +42,6 @@ Makefile
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Rust service crate, when cargo is run by hand
+svc/target/
