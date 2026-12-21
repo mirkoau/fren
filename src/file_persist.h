@@ -33,4 +33,8 @@ bool file_persist_save(const wchar_t *path, const FileStore *fs, const FileRootM
 bool file_persist_load(const wchar_t *path, FileStore *fs, FileRootMeta *roots, int max_roots,
                        int *n_roots, FileSerialFn serial_fn);
 
+/* The parsing half of file_persist_load, over an in-memory image (8-byte aligned). */
+bool file_persist_load_buffer(const uint8_t *buf, size_t len, FileStore *fs, FileRootMeta *roots,
+                              int max_roots, int *n_roots, FileSerialFn serial_fn);
+
 #endif

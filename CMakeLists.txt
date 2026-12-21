@@ -4,7 +4,8 @@ project(fren C)
 set(CMAKE_C_STANDARD 17)
 
 option(FREN_ASAN "Build fren_tests with AddressSanitizer (see tests/fuzz/README.md)" OFF)
-if(MSVC AND FREN_ASAN)
+option(FREN_FUZZ "Build the libFuzzer targets in tests/fuzz (see its README.md)" OFF)
+if(MSVC AND (FREN_ASAN OR FREN_FUZZ))
     string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")   # incompatible with ASan
 endif()
 
@@ -227,6 +228,10 @@ if(MSVC)
     if(FREN_ASAN)
         fren_enable_asan(fren_tests)
     endif()
+endif()
+
+if(FREN_FUZZ)
+    add_subdirectory(tests/fuzz)
 endif()
 
 enable_testing()
