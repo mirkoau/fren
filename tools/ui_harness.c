@@ -1,13 +1,15 @@
 /*
- * ui_harness.c — dev-only UI harness (CMake target `ui_harness`, not built by default,
+ * ui_harness.c â€” dev-only UI harness (CMake target `ui_harness`, not built by default,
  * never shipped). Renders the real launcher, chips and settings painting code over a
  * synthetic index, so UI changes can be compared without driving the live desktop.
  *
  *   ui_harness shots <outdir> [dpi ...]   PNG of every state x theme x shape
- *   ui_harness bench                      time per paint and private memory
+ *   ui_harness bench [dpi]                time per paint and private memory
+ *   ui_harness widths                     GDI vs gfx text extents and metrics
  *   ui_harness live <outdir>              the real windows on screen for a few seconds, over
  *                                         a private backdrop, grabbing only that area
  *
+ * FREN_WARP=1 in the environment forces the software device.
  * Built with FREN_TESTS: its data directory is private, never %APPDATA%\fren.
  */
 #define COBJMACROS
@@ -90,17 +92,8 @@ static bool setup(void)
 
 /* ---- capture ----------------------------------------------------------- */
 
-typedef struct { int w, h; HDC dc; HBITMAP bmp, old; DWORD *px; } Shot;
-
-static Shot shot_begin(int w, int h)
-{
-    BITMAPINFO bi = { .bmiHeader = { sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB } };
-    Shot s = { w, h };
-    s.dc = CreateCompatibleDC(NULL);
-    s.bmp = CreateDIBSection(s.dc, &bi, DIB_RGB_COLORS, (void **)&s.px, NULL, 0);
-    s.old = (HBITMAP)SelectObject(s.dc, s.bmp);
-    return s;
-}
+/* Offscreen surface all shots are drawn into. */
+static GfxSurface *g_off;
 
 static void save_png(const wchar_t *name, int w, int h, const DWORD *px)
 {
@@ -134,31 +127,29 @@ static void save_png(const wchar_t *name, int w, int h, const DWORD *px)
     IWICImagingFactory_Release(f);
 }
 
-/* What DWM does with the window's premultiplied pixels: src + backdrop * (1 - a).
- * Opaque windows ignore alpha; translucent ones get a fixed dark blur stand-in. */
-static void shot_end(Shot *s, const wchar_t *name, bool opaque)
+/* Reads g_off back and does what DWM does with the window's premultiplied pixels:
+ * src + backdrop * (1 - a), over a fixed dark stand-in for the blur. */
+static void shot_save(const wchar_t *name, int w, int h, int shot_h)
 {
-    GdiFlush();
-    for (int y = 0; y < s->h; y++)
-        for (int x = 0; x < s->w; x++) {
-            DWORD p = s->px[y * s->w + x], out = 0;
-            int a = opaque ? 255 : (int)(p >> 24);
-            int bg[3] = { 78 - 20 * y / s->h, 56, 48 + 24 * x / s->w };   /* b, g, r */
-            for (int c = 0; c < 3; c++) {
-                int v = (int)((p >> (c * 8)) & 0xFF) + bg[c] * (255 - a) / 255;
-                out |= (DWORD)(v > 255 ? 255 : v) << (c * 8);
+    DWORD *px = (DWORD *)malloc((size_t)w * h * 4);
+    if (px && gfx_read_pixels(g_off, px)) {
+        for (int y = 0; y < shot_h; y++)
+            for (int x = 0; x < w; x++) {
+                DWORD p = px[y * w + x], out = 0;
+                int a = (int)(p >> 24);
+                int bg[3] = { 78 - 20 * y / shot_h, 56, 48 + 24 * x / w };   /* b, g, r */
+                for (int c = 0; c < 3; c++) {
+                    int v = (int)((p >> (c * 8)) & 0xFF) + bg[c] * (255 - a) / 255;
+                    out |= (DWORD)(v > 255 ? 255 : v) << (c * 8);
+                }
+                px[y * w + x] = out | 0xFF000000u;
             }
-            s->px[y * s->w + x] = out | 0xFF000000u;
-        }
-    save_png(name, s->w, s->h, s->px);
-    SelectObject(s->dc, s->old);
-    DeleteObject(s->bmp);
-    DeleteDC(s->dc);
+        save_png(name, w, shot_h, px);
+    } else {
+        printf("no pixels for %ls\n", name);
+    }
+    free(px);
 }
-
-static void render_launcher(Shot *s) { paint_window(&g_win, s->dc); }
-static void render_chip(FrenChip *c, Shot *s) { paint_chip(c, s->dc); }
-static void render_settings(SettingsState *st, Shot *s) { settings_paint(st, s->dc); }
 
 /* ---- states ------------------------------------------------------------ */
 
@@ -197,11 +188,13 @@ static void shot_launcher(int dpi, const wchar_t *what, int c, int s)
 {
     RECT r;
     wchar_t name[MAX_PATH];
+    int h = layout_window_height(MAX_RESULTS, dpi);
     GetClientRect(g_win.hwnd, &r);
-    Shot sh = shot_begin(r.right, r.bottom);
-    render_launcher(&sh);
+    if (!gfx_begin(g_off, r.right, h, window_bg(&g_win))) return;
+    draw_launcher(&g_win, g_off);
+    gfx_end(g_off);
     name_shot(name, dpi, what, c, s);
-    shot_end(&sh, name, g_win.color->opaque);
+    shot_save(name, r.right, h, r.bottom);
 }
 
 static void settings_state(SettingsState *st, int dpi)
@@ -216,19 +209,21 @@ static void settings_state(SettingsState *st, int dpi)
     memset(st, 0, sizeof(*st));
     st->cfg = &g_cfg; st->aliases = &g_al; st->blocklist = &g_bl;
     st->list_sel = -1; st->edit_index = -1;
-    settings_layout_init(st, dpi);
-    st->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"HarnessSettings", L"", WS_POPUP, 0, 0,
+    settings_set_dpi(st, dpi);
+    st->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, L"HarnessSettings", L"", WS_POPUP, 0, 0,
                                SET_PANEL_W, SET_PANEL_H, NULL, NULL, NULL, NULL);
+    st->surface = gfx_surface_create(st->hwnd);
     settings_anim_init(st);
 }
 
 static void shot_settings(SettingsState *st, int dpi, const wchar_t *what)
 {
     wchar_t name[MAX_PATH];
-    Shot sh = shot_begin(SET_PANEL_W, SET_PANEL_H);
-    render_settings(st, &sh);
+    if (!gfx_begin(g_off, SET_PANEL_W, SET_PANEL_H, 0)) return;
+    settings_draw(st, g_off);
+    gfx_end(g_off);
     _snwprintf(name, MAX_PATH, L"%03d_settings_%s", dpi, what);
-    shot_end(&sh, name, false);
+    shot_save(name, SET_PANEL_W, SET_PANEL_H, SET_PANEL_H);
 }
 
 static void shots(int dpi)
@@ -247,11 +242,12 @@ static void shots(int dpi)
                 wchar_t what[16], name[MAX_PATH];
                 GetClientRect(g_win.chips[i].hwnd, &r);
                 if (i == 1) g_win.chips[i].hover = (MotionTween){ 1.0f, 1.0f, 0, 0 };
-                Shot sh = shot_begin(r.right, r.bottom);
-                render_chip(&g_win.chips[i], &sh);
+                if (!gfx_begin(g_off, r.right, r.bottom, window_bg(&g_win))) return;
+                draw_chip(&g_win.chips[i], g_off);
+                gfx_end(g_off);
                 _snwprintf(what, 16, L"chip%d", i + 1);
                 name_shot(name, dpi, what, c, s);
-                shot_end(&sh, name, g_win.color->opaque);
+                shot_save(name, r.right, r.bottom, r.bottom);
             }
             chips_hide(&g_win);
         }
@@ -273,8 +269,8 @@ static void shots(int dpi)
     st.editing = true; st.edit_index = -1; st.edit_slot = 1; st.caret_on = true;
     wcscpy(st.edit_key, L"vs"); wcscpy(st.edit_target, L"Visual St");
     shot_settings(&st, dpi, L"alias_edit");
+    gfx_surface_destroy(st.surface);
     DestroyWindow(st.hwnd);
-    settings_layout_free(&st);
 }
 
 /* ---- bench ------------------------------------------------------------- */
@@ -300,34 +296,206 @@ static void bench(int dpi)
     launcher_set_dpi(&g_win, dpi);
     window_set_theme(&g_win, COLOR_THEME_GLASS, SHAPE_THEME_DEFAULT);
     set_state(L"visual", 1, true);
-    RECT r;
-    GetClientRect(g_win.hwnd, &r);
-    Shot sh = shot_begin(r.right, r.bottom);
     double t = now_ms();
-    render_launcher(&sh);
+    gfx_prewarm();
+    printf("dpi %d device %.2f ms (%ls)\n", dpi, now_ms() - t, gfx_test_adapter());
+    t = now_ms();
+    paint_window(&g_win);
     printf("dpi %d launcher first paint %.2f ms\n", dpi, now_ms() - t);
     t = now_ms();
-    for (int i = 0; i < N; i++) render_launcher(&sh);
+    for (int i = 0; i < N; i++) paint_window(&g_win);
     printf("dpi %d launcher paint %.3f ms\n", dpi, (now_ms() - t) / N);
 
     SettingsState st;
     settings_state(&st, dpi);
-    Shot ss = shot_begin(SET_PANEL_W, SET_PANEL_H);
-    render_settings(&st, &ss);
+    settings_paint(&st);
     t = now_ms();
-    for (int i = 0; i < N; i++) render_settings(&st, &ss);
+    for (int i = 0; i < N; i++) settings_paint(&st);
     printf("dpi %d settings paint %.3f ms\n", dpi, (now_ms() - t) / N);
+    gfx_surface_destroy(st.surface);
     DestroyWindow(st.hwnd);
-    settings_layout_free(&st);
+}
+
+/* ---- text widths against GDI ------------------------------------------- */
+
+static void widths(void)
+{
+    static const wchar_t *text[] = { L"Enter", L"=", L"4", L"Visual Studio Code", L"Application",
+        L"An Application With A Very Long Name Indeed", L"AVATAR To Wave", L"C:\\Windows\\System32" };
+    static const int px[] = { 10, 12, 14, 18, 21, 24, 36, 48 }, wt[] = { FW_NORMAL, FW_SEMIBOLD, FW_BOLD };
+    HDC dc = CreateCompatibleDC(NULL);
+    for (int w = 0; w < 3; w++)
+        for (int p = 0; p < 8; p++) {
+            HFONT f = CreateFontW(-px[p], 0, 0, 0, wt[w], 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                                  CLEARTYPE_QUALITY, FF_SWISS, L"Segoe UI");
+            HGDIOBJ old = SelectObject(dc, f);
+            printf("%d/%d:", px[p], wt[w]);
+            for (int i = 0; i < 8; i++) {
+                SIZE sz;
+                GetTextExtentPoint32W(dc, text[i], (int)wcslen(text[i]), &sz);
+                printf(" %ld/%d", sz.cx, gfx_text_width((GfxFont){ (float)px[p], wt[w] }, text[i],
+                                                        (int)wcslen(text[i])));
+            }
+            TEXTMETRICW tm;
+            int a, d;
+            GetTextMetricsW(dc, &tm);
+            gfx_font_metrics((GfxFont){ (float)px[p], wt[w] }, &a, &d);
+            printf("  asc %ld/%d desc %ld/%d\n", tm.tmAscent, a, tm.tmDescent, d);
+            SelectObject(dc, old);
+            DeleteObject(f);
+        }
+    DeleteDC(dc);
+}
+
+/* ---- live -------------------------------------------------------------- */
+
+static RECT g_area;      /* the backdrop: the only part of the screen ever captured */
+static HWND g_backdrop;
+
+static LRESULT CALLBACK backdrop_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg != WM_PAINT) return DefWindowProcW(hwnd, msg, wp, lp);
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    static const COLORREF cols[] = { RGB(220,60,50), RGB(240,190,40), RGB(40,160,90),
+                                     RGB(40,110,220), RGB(250,250,250), RGB(20,20,20) };
+    RECT r;
+    GetClientRect(hwnd, &r);
+    for (int x = 0; x < r.right; x += 70) {
+        RECT s = { x, 0, x + 70, r.bottom };
+        HBRUSH b = CreateSolidBrush(cols[x / 70 % 6]);
+        FillRect(dc, &s, b);
+        DeleteObject(b);
+    }
+    EndPaint(hwnd, &ps);
+    return 0;
+}
+
+static void pump(DWORD ms)
+{
+    DWORD end = GetTickCount() + ms, now;
+    MSG m;
+    while ((now = GetTickCount()) < end) {
+        MsgWaitForMultipleObjects(0, NULL, FALSE, end - now, QS_ALLINPUT);
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+}
+
+static void grab(const wchar_t *name)
+{
+    int w = g_area.right - g_area.left, h = g_area.bottom - g_area.top;
+    DWORD *px;
+    BITMAPINFO bi = { .bmiHeader = { sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB } };
+    HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+    HGDIOBJ old = SelectObject(dc, bmp);
+    BitBlt(dc, 0, 0, w, h, screen, g_area.left, g_area.top, SRCCOPY);
+    GdiFlush();
+    save_png(name, w, h, px);
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    ReleaseDC(NULL, screen);
+}
+
+static void type_text(const wchar_t *s)
+{
+    for (; *s; s++) SendMessageW(g_win.hwnd, WM_CHAR, *s, 0);
+}
+
+static HWND own_window(const wchar_t *cls)
+{
+    HWND h = NULL;
+    DWORD pid;
+    while ((h = FindWindowExW(NULL, h, cls, NULL)) != NULL)
+        if (GetWindowThreadProcessId(h, &pid) && pid == GetCurrentProcessId()) return h;
+    return NULL;
+}
+
+/* Runs inside settings_show's modal loop. */
+static void CALLBACK settings_tick(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
+{
+    static int step;
+    (void)hwnd; (void)msg; (void)time;
+    HWND st = own_window(L"FrenSettings");
+    if (!st) return;
+    if (step == 0) { grab(L"live_settings"); gfx_test_lose_device(); InvalidateRect(st, NULL, FALSE); }
+    if (step == 1) {
+        RECT r;
+        grab(L"live_settings_device_lost");
+        GetWindowRect(st, &r);
+        SendMessageW(st, WM_DPICHANGED, MAKEWPARAM(96, 96),
+                     (LPARAM)&(RECT){ r.left, r.top, r.left + 750, r.top + 560 });
+    }
+    if (step == 2) grab(L"live_settings_to_96");
+    if (step == 3) { KillTimer(NULL, id); SendMessageW(st, WM_CLOSE, 0, 0); }
+    step++;
+}
+
+static void live(void)
+{
+    WNDCLASSW wc = { .lpfnWndProc = backdrop_proc, .hInstance = GetModuleHandleW(NULL),
+                     .lpszClassName = L"HarnessBackdrop" };
+    RegisterClassW(&wc);
+    int w = 1100, h = 900;
+    int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2, y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+    g_area = (RECT){ x, y, x + w, y + h };
+    g_backdrop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                                 L"HarnessBackdrop", L"", WS_POPUP, x, y, w, h,
+                                 NULL, NULL, NULL, NULL);
+    ShowWindow(g_backdrop, SW_SHOWNOACTIVATE);
+    pump(150);
+
+    for (int c = 0; c < COLOR_THEME_COUNT; c++) {
+        wchar_t n[64];
+        window_set_theme(&g_win, c, c == COLOR_THEME_CHARCOAL ? SHAPE_THEME_SHARP : SHAPE_THEME_DEFAULT);
+        window_show(&g_win);
+        pump(45);
+        _snwprintf(n, 64, L"live_%hs_1_fade_in", theme_color_key(c));  grab(n);
+        pump(500);
+        _snwprintf(n, 64, L"live_%hs_2_chips", theme_color_key(c));    grab(n);
+        type_text(L"visual");
+        pump(DROPDOWN_DELAY_MS + 60);
+        _snwprintf(n, 64, L"live_%hs_3_growing", theme_color_key(c));  grab(n);
+        pump(500);
+        _snwprintf(n, 64, L"live_%hs_4_results", theme_color_key(c));  grab(n);
+        if (c == COLOR_THEME_GLASS) {
+            gfx_test_lose_device();
+            InvalidateRect(g_win.hwnd, NULL, FALSE);
+            pump(150);
+            grab(L"live_glass_5_device_lost");
+            int old = g_win.dpi;
+            RECT r;
+            GetWindowRect(g_win.hwnd, &r);
+            SendMessageW(g_win.hwnd, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&r);
+            pump(200);
+            grab(L"live_glass_6_to_96");
+            SendMessageW(g_win.hwnd, WM_DPICHANGED, MAKEWPARAM(old, old), (LPARAM)&r);
+            pump(150);
+        }
+        window_hide(&g_win);
+        pump(45);
+        _snwprintf(n, 64, L"live_%hs_7_fade_out", theme_color_key(c)); grab(n);
+        pump(400);
+        if (window_is_visible(&g_win)) printf("still visible after hide\n");
+    }
+    SetTimer(NULL, 0, 500, settings_tick);
+    settings_show(g_backdrop, GetModuleHandleW(NULL), &g_cfg, &g_al, &g_bl);
+    DestroyWindow(g_backdrop);
 }
 
 int wmain(int argc, wchar_t **argv)
 {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (argc < 2) { printf("usage: ui_harness shots <outdir> [dpi...] | bench | live <outdir>\n"); return 2; }
+    if (argc < 2) { printf("usage: ui_harness shots <outdir> [dpi...] | bench [dpi] | widths | live <outdir>\n"); return 2; }
     if (argc > 2) wcscpy_s(g_out, MAX_PATH, argv[2]);
+    if (argc > 1 && GetEnvironmentVariableW(L"FREN_WARP", NULL, 0)) gfx_test_force_warp(true);
     if (!setup()) { printf("setup failed\n"); return 1; }
 
+    g_off = gfx_surface_create(NULL);
     if (!wcscmp(argv[1], L"shots") && argc > 2) {
         if (argc == 3) shots(96);
         for (int i = 3; i < argc; i++) shots(_wtoi(argv[i]));
@@ -335,8 +503,14 @@ int wmain(int argc, wchar_t **argv)
         bench(96);
         if (argc > 2) bench(_wtoi(argv[2]));
         print_mem("after bench");
+    } else if (!wcscmp(argv[1], L"widths")) {
+        widths();
+    } else if (!wcscmp(argv[1], L"live") && argc > 2) {
+        live();
     }
+    gfx_surface_destroy(g_off);
     window_destroy(&g_win);
+    gfx_shutdown();
     wchar_t dir[MAX_PATH];
     static const wchar_t *files[] = { L"usage.json", L"query_memory.json", L"blocklist.json",
                                       L"config.json", L"aliases.json", L"" };

@@ -5,17 +5,9 @@
 
 #pragma comment(lib, "winmm.lib")
 
-typedef struct {
-    UINT32 GdiplusVersion;
-    void  *DebugEventCallback;
-    BOOL   SuppressBackgroundThread;
-    BOOL   SuppressExternalCodecs;
-} GdiplusStartupInput;
-int  __stdcall GdiplusStartup(ULONG_PTR*, const GdiplusStartupInput*, void*);
-void __stdcall GdiplusShutdown(ULONG_PTR);
-static ULONG_PTR g_gdip_token = 0;
 #include "config.h"
 #include "window.h"
+#include "gfx.h"
 #include "icon_loader.h"
 #include "indexer.h"
 #include "file_indexer.h"
@@ -199,11 +191,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     /* 1 ms system timer resolution so WM_TIMER fires smoothly for animations. */
     timeBeginPeriod(1);
 
-    /* GDI+ is used by both the indexer (steam icon loading) and window painting.
-     * Start it before any thread that might call GDI+ is spawned. */
-    GdiplusStartupInput gdip_input = { 1, NULL, FALSE, FALSE };
-    GdiplusStartup(&g_gdip_token, &gdip_input, NULL);
-
     config_load(&g_config);
 
     usage_init(&g_usage);
@@ -295,6 +282,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     if (g_config.open_on_startup)
         set_startup_registry(true);
 
+    /* Ready for the hotkey; create the graphics device now so the first open is instant. */
+    gfx_prewarm();
+
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0)) {
         TranslateMessage(&msg);
@@ -309,7 +299,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     window_destroy(&g_launcher);
     file_indexer_stop();
     indexer_stop(&g_indexer);
-    if (g_gdip_token) { GdiplusShutdown(g_gdip_token); g_gdip_token = 0; }
+    gfx_shutdown();
     timeEndPeriod(1);
     CoUninitialize();
     CloseHandle(hMutex);

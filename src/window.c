@@ -1,8 +1,8 @@
 /*
  * window.c — fren main launcher window
  *
- * GDI + GDI+ (antialiased rounded rects), acrylic blur via undocumented
- * SetWindowCompositionAttribute, double-buffered WM_PAINT.
+ * Drawn with Direct2D through gfx.h over an acrylic blur (undocumented
+ * SetWindowCompositionAttribute). Painting happens only in WM_PAINT.
  */
 
 #include "window.h"
@@ -13,6 +13,7 @@
 #include "sound.h"
 #include "icon_loader.h"
 #include "result_merge.h"
+#include "gfx.h"
 #include "file_search.h"
 #include "file_search_worker.h"
 
@@ -25,67 +26,11 @@
 #include <stdio.h>
 #include <time.h>
 
-/* AlphaBlend — pull in wingdi.h declaration via pragma */
-#pragma comment(lib, "msimg32.lib")
-
-/* -----------------------------------------------------------------------
- * GDI+ flat API declarations (C-compatible, no C++ headers needed)
- * --------------------------------------------------------------------- */
-
-typedef int GpStatus;
-typedef void GpGraphics;
-typedef void GpPath;
-typedef void GpBrush;
-typedef void GpPen;
-
-typedef struct {
-    UINT32 GdiplusVersion;
-    void  *DebugEventCallback;
-    BOOL   SuppressBackgroundThread;
-    BOOL   SuppressExternalCodecs;
-} GdiplusStartupInput;
-
-#define SmoothingModeAntiAlias 4
-#define FillModeAlternate      0
-#define UnitPixel              2
-
-GpStatus __stdcall GdiplusStartup(ULONG_PTR*, const GdiplusStartupInput*, void*);
-void     __stdcall GdiplusShutdown(ULONG_PTR);
-GpStatus __stdcall GdipCreateFromHDC(HDC, GpGraphics**);
-GpStatus __stdcall GdipDeleteGraphics(GpGraphics*);
-GpStatus __stdcall GdipSetSmoothingMode(GpGraphics*, int);
-GpStatus __stdcall GdipCreateSolidFill(DWORD, GpBrush**);
-GpStatus __stdcall GdipDeleteBrush(GpBrush*);
-GpStatus __stdcall GdipCreatePen1(DWORD, float, int, GpPen**);
-GpStatus __stdcall GdipDeletePen(GpPen*);
-GpStatus __stdcall GdipCreatePath(int, GpPath**);
-GpStatus __stdcall GdipDeletePath(GpPath*);
-GpStatus __stdcall GdipAddPathArc(GpPath*, float, float, float, float, float, float);
-GpStatus __stdcall GdipAddPathLine(GpPath*, float, float, float, float);
-GpStatus __stdcall GdipClosePathFigure(GpPath*);
-GpStatus __stdcall GdipFillPath(GpGraphics*, GpBrush*, GpPath*);
-GpStatus __stdcall GdipDrawPath(GpGraphics*, GpPen*, GpPath*);
-GpStatus __stdcall GdipDrawEllipse(GpGraphics*, GpPen*, float, float, float, float);
-GpStatus __stdcall GdipDrawLine(GpGraphics*, GpPen*, float, float, float, float);
-
-typedef void GpImage;
-typedef void GpBitmap;
-typedef int   InterpolationMode;
-#define InterpolationModeHighQualityBicubic 7
-
-GpStatus __stdcall GdipCreateBitmapFromStream(IStream*, GpBitmap**);
-GpStatus __stdcall GdipDrawImageRectI(GpGraphics*, GpImage*, int, int, int, int);
-GpStatus __stdcall GdipDisposeImage(GpImage*);
-GpStatus __stdcall GdipSetInterpolationMode(GpGraphics*, InterpolationMode);
-
-static ULONG_PTR gdip_token = 0;
 /* Cache key (and extraction source) for an entry's icon. */
 static const wchar_t *entry_icon_key(const IndexEntry *e)
 {
     return e->icon_src[0] ? e->icon_src : e->path;
 }
-
-static GpBitmap *search_icon_bmp = NULL;
 
 /* -----------------------------------------------------------------------
  * Acrylic blur (undocumented Win10/11 API)
@@ -143,21 +88,31 @@ static void set_window_accent(HWND hwnd, ACCENT_STATE state, DWORD tint)
  * Whether the window paints solid (no acrylic blur). Follows the COLOR theme
  * alone — the shape never overrides it. Cream/Charcoal are opaque; Glass is the
  * only translucent theme and stays acrylic (the user expects glass to look like
- * glass). The acrylic blur washes out GDI dark text, so dark text (Cream)
- * requires opaque.
+ * glass).
  */
 static bool window_is_opaque(const LauncherWindow *win)
 {
     return win->color->opaque;
 }
 
-/* The color the window is actually cleared to. Opaque themes paint their solid
- * prime surface; translucent themes (Glass) clear to black so the acrylic blur
- * composites over it. The Enter pill primes its interior with this same color
- * so it always matches the window surface. */
-static COLORREF window_bg_color(const LauncherWindow *win)
+/* COLORREF (0x00BBGGRR) -> ARGB with the given alpha. */
+static DWORD argb_from(COLORREF c, DWORD alpha)
 {
-    return window_is_opaque(win) ? win->color->prime : RGB(0, 0, 0);
+    return alpha << 24 | (DWORD)GetRValue(c) << 16 | (DWORD)GetGValue(c) << 8 | GetBValue(c);
+}
+
+/* What the window is cleared to: the solid prime surface, or nothing at all (Glass) so
+ * the acrylic shows. */
+static DWORD window_bg(const LauncherWindow *win)
+{
+    return window_is_opaque(win) ? argb_from(win->color->prime, 0xFF) : 0;
+}
+
+/* A theme COLORREF as a drawing color: solid on opaque themes, "ink" (see gfx.h) over
+ * acrylic, where it brightens with the backdrop. */
+static DWORD ink(const LauncherWindow *win, COLORREF c)
+{
+    return argb_from(c, window_is_opaque(win) ? 0xFF : 0);
 }
 
 static void apply_acrylic(LauncherWindow *win)
@@ -179,19 +134,12 @@ static const wchar_t WINDOW_CLASS[] = L"FrenLauncher";
 #define PX(v)  dpi_px((v), win->dpi)
 #define PXF(v) dpi_pxf((v), win->dpi)
 
-/* Measure the pixel width of a string using a given font on a scratch DC. */
-static int measure_text_width(HDC ref_dc, HFONT hFont,
-                               const wchar_t *text, int len)
-{
-    HDC mdc = CreateCompatibleDC(ref_dc);
-    if (!mdc) return 0;
-    HFONT old = (HFONT)SelectObject(mdc, hFont);
-    SIZE sz = {0, 0};
-    GetTextExtentPoint32W(mdc, text, len, &sz);
-    SelectObject(mdc, old);
-    DeleteDC(mdc);
-    return sz.cx;
-}
+/* GDI drew these two bold ones as a synthesized semibold; the real Bold is closest. */
+#define FONT_NAME      ((GfxFont){ PXF(24), FW_NORMAL })
+#define FONT_NAME_BOLD ((GfxFont){ PXF(24), FW_BOLD })
+#define FONT_TYPE      ((GfxFont){ PXF(12), FW_NORMAL })
+#define FONT_ENTER     ((GfxFont){ PXF(10), FW_BOLD })
+#define FONT_CHIP      ((GfxFont){ PXF(14), FW_NORMAL })
 
 /* Apply the active shape theme. DWM rounds the corners natively (ROUND ≈ 8px for
  * Default, DONOTROUND/square for Sharp) and the compositor antialiases them, so
@@ -202,70 +150,6 @@ static void apply_window_shape(LauncherWindow *win)
     INT pref = win->shape->dwm_pref;
     DwmSetWindowAttribute(win->hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
                           &pref, sizeof(pref));
-}
-
-/* -----------------------------------------------------------------------
- * GDI+ antialiased drawing helpers
- * --------------------------------------------------------------------- */
-
-static GpPath *make_round_rect_path(float x, float y, float w, float h, float r)
-{
-    GpPath *path = NULL;
-    GdipCreatePath(FillModeAlternate, &path);
-    if (!path) return NULL;
-    if (r < 0.5f) {
-        /* Square corners: arcs of diameter 0 degenerate, so add the edges. */
-        GdipAddPathLine(path, x,     y,     x + w, y);
-        GdipAddPathLine(path, x + w, y,     x + w, y + h);
-        GdipAddPathLine(path, x + w, y + h, x,     y + h);
-        GdipClosePathFigure(path);
-        return path;
-    }
-    float d = r * 2;
-    GdipAddPathArc(path, x, y, d, d, 180, 90);              /* top-left     */
-    GdipAddPathArc(path, x + w - d, y, d, d, 270, 90);      /* top-right    */
-    GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0, 90);/* bottom-right */
-    GdipAddPathArc(path, x, y + h - d, d, d, 90, 90);       /* bottom-left  */
-    GdipClosePathFigure(path);
-    return path;
-}
-
-/* COLORREF (0x00BBGGRR) -> opaque GDI+ ARGB (0xFFRRGGBB), for prime fills. */
-static DWORD argb_opaque_from_colorref(COLORREF c)
-{
-    return 0xFF000000u | ((DWORD)GetRValue(c) << 16)
-                       | ((DWORD)GetGValue(c) << 8)
-                       |  (DWORD)GetBValue(c);
-}
-
-static void gdip_fill_round_rect(GpGraphics *g,
-                                  float x, float y, float w, float h,
-                                  float r, DWORD argb)
-{
-    GpPath *path = make_round_rect_path(x, y, w, h, r);
-    if (!path) return;
-    GpBrush *brush = NULL;
-    GdipCreateSolidFill(argb, &brush);
-    if (brush) {
-        GdipFillPath(g, brush, path);
-        GdipDeleteBrush(brush);
-    }
-    GdipDeletePath(path);
-}
-
-static void gdip_draw_round_rect(GpGraphics *g,
-                                  float x, float y, float w, float h,
-                                  float r, DWORD argb, float pen_width)
-{
-    GpPath *path = make_round_rect_path(x, y, w, h, r);
-    if (!path) return;
-    GpPen *pen = NULL;
-    GdipCreatePen1(argb, pen_width, UnitPixel, &pen);
-    if (pen) {
-        GdipDrawPath(g, pen, path);
-        GdipDeletePen(pen);
-    }
-    GdipDeletePath(path);
 }
 
 /* Chip visibility helpers — forward-declared here so set_dropdown_visible (the
@@ -728,48 +612,6 @@ static void block_selected(LauncherWindow *win)
 }
 
 /* -----------------------------------------------------------------------
- * Painting (pure GDI, double-buffered)
- * --------------------------------------------------------------------- */
-
-/*
- * Load search icon PNG from embedded resource into GDI+ bitmap.
- * Called once after GdiplusStartup.
- */
-static void load_search_icon(HINSTANCE hInst)
-{
-    if (search_icon_bmp) return;
-
-    HRSRC hRes = FindResourceW(hInst, MAKEINTRESOURCEW(IDR_SEARCH_PNG), RT_RCDATA);
-    if (!hRes) return;
-    HGLOBAL hMem = LoadResource(hInst, hRes);
-    if (!hMem) return;
-    void *data = LockResource(hMem);
-    DWORD size = SizeofResource(hInst, hRes);
-    if (!data || !size) return;
-
-    HGLOBAL hBuf = GlobalAlloc(GMEM_MOVEABLE, size);
-    if (!hBuf) return;
-    void *buf = GlobalLock(hBuf);
-    memcpy(buf, data, size);
-    GlobalUnlock(hBuf);
-
-    IStream *stream = NULL;
-    if (SUCCEEDED(CreateStreamOnHGlobal(hBuf, TRUE, &stream))) {
-        GdipCreateBitmapFromStream(stream, &search_icon_bmp);
-        stream->lpVtbl->Release(stream);
-    } else {
-        GlobalFree(hBuf);
-    }
-}
-
-static void draw_search_icon(GpGraphics *g, int x, int y, int size)
-{
-    if (!search_icon_bmp) return;
-    GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
-    GdipDrawImageRectI(g, (GpImage *)search_icon_bmp, x, y, size, size);
-}
-
-/* -----------------------------------------------------------------------
  * Icon swap animation helpers
  * --------------------------------------------------------------------- */
 
@@ -815,48 +657,7 @@ static void draw_search_icon(GpGraphics *g, int x, int y, int size)
 #define CHIP_HOVER_DURATION 250   /* ms — total enter/exit length */
 static const wchar_t CHIP_CLASS[] = L"FrenChip";
 
-/* Draw an HICON with global alpha onto a DC via AlphaBlend. */
-static void draw_hicon_alpha(HDC hdc, int x, int y, int size,
-                             HICON icon, BYTE alpha)
-{
-    if (!icon || alpha == 0) return;
-    if (alpha == 255) {
-        DrawIconEx(hdc, x, y, icon, size, size, 0, NULL, DI_NORMAL);
-        return;
-    }
-
-    HDC tmpDC = CreateCompatibleDC(hdc);
-    BITMAPINFO bmi;
-    memset(&bmi, 0, sizeof(bmi));
-    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth       = size;
-    bmi.bmiHeader.biHeight      = -size; /* top-down */
-    bmi.bmiHeader.biPlanes      = 1;
-    bmi.bmiHeader.biBitCount    = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    void *bits = NULL;
-    HBITMAP tmpBmp = CreateDIBSection(tmpDC, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-    HBITMAP oldBmp = (HBITMAP)SelectObject(tmpDC, tmpBmp);
-    memset(bits, 0, size * size * 4);
-    DrawIconEx(tmpDC, 0, 0, icon, size, size, 0, NULL, DI_NORMAL);
-
-    BLENDFUNCTION bf;
-    bf.BlendOp             = AC_SRC_OVER;
-    bf.BlendFlags          = 0;
-    bf.SourceConstantAlpha = alpha;
-    bf.AlphaFormat         = AC_SRC_ALPHA;
-    AlphaBlend(hdc, x, y, size, size, tmpDC, 0, 0, size, size, bf);
-
-    SelectObject(tmpDC, oldBmp);
-    DeleteObject(tmpBmp);
-    DeleteDC(tmpDC);
-}
-
-/* Icon to draw for an index entry. Freshly-built entries carry a live HICON;
-   entries loaded from the on-disk snapshot have icon == NULL and are rehydrated
-   lazily (per visible row) via the UI-thread icon cache — never mutating the
-   shared Index, so no race with the indexer swap. */
+/* Cached icon for an index entry, or NULL while the loader thread fetches it. */
 static HICON window_entry_icon(LauncherWindow *win, const IndexEntry *e)
 {
     const wchar_t *key = entry_icon_key(e);
@@ -866,44 +667,18 @@ static HICON window_entry_icon(LauncherWindow *win, const IndexEntry *e)
     return NULL;
 }
 
-/* Draw the fren search-icon PNG with global alpha via a temp GDI+ surface. */
-static void draw_search_icon_alpha(HDC hdc, int x, int y, int size, BYTE alpha)
+/* The fren logo (embedded PNG), drawn at `size` inside the header icon slot. */
+static void draw_logo(const LauncherWindow *win, GfxSurface *g, int x, int y, int size, float alpha)
 {
-    if (!search_icon_bmp || alpha == 0) return;
-
-    HDC tmpDC = CreateCompatibleDC(hdc);
-    BITMAPINFO bmi;
-    memset(&bmi, 0, sizeof(bmi));
-    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth       = size;
-    bmi.bmiHeader.biHeight      = -size;
-    bmi.bmiHeader.biPlanes      = 1;
-    bmi.bmiHeader.biBitCount    = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    void *bits = NULL;
-    HBITMAP tmpBmp = CreateDIBSection(tmpDC, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-    HBITMAP oldBmp = (HBITMAP)SelectObject(tmpDC, tmpBmp);
-    memset(bits, 0, size * size * 4);
-
-    GpGraphics *tmpG = NULL;
-    GdipCreateFromHDC(tmpDC, &tmpG);
-    if (tmpG) {
-        GdipSetInterpolationMode(tmpG, InterpolationModeHighQualityBicubic);
-        GdipDrawImageRectI(tmpG, (GpImage *)search_icon_bmp, 0, 0, size, size);
-        GdipDeleteGraphics(tmpG);
+    static const void *data;
+    static DWORD len;
+    if (!data) {
+        HRSRC res = FindResourceW(win->hInstance, MAKEINTRESOURCEW(IDR_SEARCH_PNG), RT_RCDATA);
+        HGLOBAL mem = res ? LoadResource(win->hInstance, res) : NULL;
+        len = res ? SizeofResource(win->hInstance, res) : 0;
+        data = mem ? LockResource(mem) : NULL;
     }
-
-    BLENDFUNCTION bf;
-    bf.BlendOp             = AC_SRC_OVER;
-    bf.BlendFlags          = 0;
-    bf.SourceConstantAlpha = alpha;
-    bf.AlphaFormat         = AC_SRC_ALPHA;
-    AlphaBlend(hdc, x, y, size, size, tmpDC, 0, 0, size, size, bf);
-
-    SelectObject(tmpDC, oldBmp);
-    DeleteObject(tmpBmp);
-    DeleteDC(tmpDC);
+    gfx_png(g, data, len, PX(ICON_SIZE), x, y, size, alpha);
 }
 
 /* Current weights (0..1) of the outgoing and incoming header icons. */
@@ -960,96 +735,61 @@ static int highlight_y(const LauncherWindow *win)
            + (int)(highlight_pos(win) * (float)PX(RESULT_HEIGHT) + 0.5f);
 }
 
-static void fill_rect(HDC dc, int x, int y, int w, int h, COLORREF color)
-{
-    RECT r = { x, y, x + w, y + h };
-    HBRUSH br = CreateSolidBrush(color);
-    FillRect(dc, &r, br);
-    DeleteObject(br);
-}
-
 /* One icon of the header swap at weight w: fades and scales 0.25 -> 1 about the
- * slot centre. entry_idx -1 is the search glyph. */
-static void draw_slot_icon(LauncherWindow *win, HDC dc, int entry_idx, float w)
+ * slot centre. entry_idx -1 is the logo, also shown until an app's icon has loaded. */
+static void draw_slot_icon(LauncherWindow *win, GfxSurface *g, int entry_idx, float w)
 {
     int full = PX(ICON_SIZE);
     int size = (int)((float)full * (0.25f + 0.75f * w) + 0.5f);
     int x = PX(ICON_X) + (full - size) / 2;
     int y = PX(ICON_Y) + (full - size) / 2;
-    BYTE alpha = (BYTE)(255.0f * w + 0.5f);
-    if (entry_idx == -1) {
-        draw_search_icon_alpha(dc, x, y, size, alpha);
-        return;
+    HICON icon = NULL;
+    if (entry_idx >= 0) {
+        const Index *idx = indexer_lock_read(win->indexer);
+        if (entry_idx < idx->count) icon = window_entry_icon(win, &idx->entries[entry_idx]);
+        indexer_unlock_read(win->indexer);
     }
-    const Index *idx = indexer_lock_read(win->indexer);
-    if (entry_idx >= 0 && entry_idx < idx->count)
-        draw_hicon_alpha(dc, x, y, size,
-                         window_entry_icon(win, &idx->entries[entry_idx]), alpha);
-    indexer_unlock_read(win->indexer);
+    if (icon) gfx_icon(g, icon, x, y, size, w);
+    else if (entry_idx < 0 || !win->icon_anim_start_tick) draw_logo(win, g, x, y, size, w);
 }
 
-static void paint_icon_slot(LauncherWindow *win, HDC memDC, GpGraphics *g)
+static void draw_icon_slot(LauncherWindow *win, GfxSurface *g)
 {
-    int savedDC = SaveDC(memDC);
-    int x = PX(ICON_X), y = PX(ICON_Y), size = PX(ICON_SIZE);
-    IntersectClipRect(memDC, x, y, x + size, y + size);
-
     if (win->icon_anim_start_tick) {
         float out, in;
         icon_weights(win, &out, &in);
-        draw_slot_icon(win, memDC, win->icon_shown, out);
-        draw_slot_icon(win, memDC, win->icon_anim_target, in);
-    } else if (win->icon_shown == -1) {
-        if (g) draw_search_icon(g, x, y, size);
+        draw_slot_icon(win, g, win->icon_shown, out);
+        draw_slot_icon(win, g, win->icon_anim_target, in);
     } else {
-        const Index *idx = indexer_lock_read(win->indexer);
-        if (win->icon_shown >= 0 && win->icon_shown < idx->count) {
-            HICON ic = window_entry_icon(win, &idx->entries[win->icon_shown]);
-            if (ic)
-                DrawIconEx(memDC, x, y, ic, size, size, 0, NULL, DI_NORMAL);
-            else if (g)
-                draw_search_icon(g, x, y, size);
-        }
-        indexer_unlock_read(win->indexer);
+        draw_slot_icon(win, g, win->icon_shown, 1.0f);
     }
-
-    RestoreDC(memDC, savedDC);
 }
 
 /* Query (or placeholder), ghost autocomplete, and the blinking caret. */
-static void paint_query(LauncherWindow *win, HDC memDC, HDC hdc_screen, int w)
+static void draw_query(LauncherWindow *win, GfxSurface *g, int w)
 {
-    RECT textRect = { PX(TEXT_LEFT_MARGIN), 0, w - PX(TEXT_RIGHT_MARGIN), PX(WINDOW_HEIGHT_BASE) };
+    RECT r = { PX(TEXT_LEFT_MARGIN), 0, w - PX(TEXT_RIGHT_MARGIN), PX(WINDOW_HEIGHT_BASE) };
     bool show_ghost = win->query_len > 0 && win->has_preview && win->preview_len > 0;
     int query_px = (win->query_len > 0 && (show_ghost || win->cursor_visible))
-        ? measure_text_width(hdc_screen, win->hFontName, win->query, win->query_len)
-        : 0;
+        ? gfx_text_width(FONT_NAME, win->query, win->query_len) : 0;
 
     if (win->query_len == 0) {
-        SelectObject(memDC, win->hFontName);
-        SetTextColor(memDC, win->color->placeholder);
-        DrawTextW(memDC, L"Search anything...", -1, &textRect,
-                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        gfx_text(g, FONT_NAME, L"Search anything...", 18, r, GFX_VCENTER,
+                 ink(win, win->color->placeholder));
     } else {
-        SelectObject(memDC, win->hFontName);
-        SetTextColor(memDC, win->color->query);
-        DrawTextW(memDC, win->query, win->query_len, &textRect,
-                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-
+        gfx_text(g, FONT_NAME, win->query, win->query_len, r, GFX_VCENTER,
+                 ink(win, win->color->query));
         if (show_ghost) {
-            RECT ghostRect = textRect;
-            ghostRect.left += query_px;
-            SetTextColor(memDC, win->color->ghost);
-            DrawTextW(memDC, win->preview, win->preview_len, &ghostRect,
-                      DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+            RECT ghost = r;
+            ghost.left += query_px;
+            gfx_text(g, FONT_NAME, win->preview, (int)wcslen(win->preview), ghost, GFX_VCENTER,
+                     ink(win, win->color->ghost));
         }
     }
 
-    if (win->cursor_visible) {
-        int cy0 = (PX(WINDOW_HEIGHT_BASE) - PX(CURSOR_HEIGHT)) / 2;
-        fill_rect(memDC, PX(TEXT_LEFT_MARGIN) + query_px, cy0,
-                  dpi_hairline(win->dpi), PX(CURSOR_HEIGHT), win->color->cursor);
-    }
+    if (win->cursor_visible)
+        gfx_fill_rect(g, r.left + query_px, (PX(WINDOW_HEIGHT_BASE) - PX(CURSOR_HEIGHT)) / 2,
+                      dpi_hairline(win->dpi), PX(CURSOR_HEIGHT), ink(win, win->color->cursor));
 }
 
 #define FILE_LABEL_MIN      40   /* no folder text when there is less room than this */
@@ -1057,7 +797,7 @@ static void paint_query(LauncherWindow *win, HDC memDC, HDC hdc_screen, int w)
 
 /* Parent folder of `path` (a drive root keeps its backslash), shortened in the
  * middle with an ellipsis to fit max_px; empty when there is no room. */
-static void folder_label(HDC ref, HFONT font, const wchar_t *path, int max_px, int min_px,
+static void folder_label(GfxFont font, const wchar_t *path, int max_px, int min_px,
                          wchar_t *out, int cap)
 {
     const wchar_t *sl = wcsrchr(path, L'\\');
@@ -1067,7 +807,7 @@ static void folder_label(HDC ref, HFONT font, const wchar_t *path, int max_px, i
     if (len <= 0 || len >= cap - 2 || max_px < min_px) return;
     wmemcpy(out, path, (size_t)len);
     out[len] = L'\0';
-    if (measure_text_width(ref, font, out, len) <= max_px) return;
+    if (gfx_text_width(font, out, len) <= max_px) return;
 
     /* Binary search the largest number of kept characters that fits. */
     wchar_t cut[MAX_PATH];
@@ -1079,7 +819,7 @@ static void folder_label(HDC ref, HFONT font, const wchar_t *path, int max_px, i
         cut[head] = L'\x2026';
         wmemcpy(cut + head + 1, path + len - tail, (size_t)tail);
         cut[head + 1 + tail] = L'\0';
-        if (measure_text_width(ref, font, cut, head + 1 + tail) <= max_px) lo = keep;
+        if (gfx_text_width(font, cut, head + 1 + tail) <= max_px) lo = keep;
         else hi = keep - 1;
     }
     int head = (lo + 1) / 2, tail = lo / 2;
@@ -1090,8 +830,7 @@ static void folder_label(HDC ref, HFONT font, const wchar_t *path, int max_px, i
 }
 
 /* Draws result row i. Caller holds the index read lock (idx). */
-static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
-                             GpGraphics *g, int w, const Index *idx, int i)
+static void draw_result_row(LauncherWindow *win, GfxSurface *g, int w, const Index *idx, int i)
 {
     int entry_idx = win->results[i].index;
     const wchar_t *display_name;
@@ -1127,242 +866,110 @@ static void paint_result_row(LauncherWindow *win, HDC memDC, HDC hdc_screen,
     int row_y   = layout_row_top(i, win->dpi);
     int row_mid = row_y + PX(RESULT_HEIGHT) / 2;
     int text_x  = PX(TEXT_LEFT_MARGIN), text_r = w - PX(TEXT_RIGHT_MARGIN);
-    bool selected = (i == win->selected);
 
     int icon_x = PX(RESULT_ICON_X), icon_size = PX(RESULT_ICON_SIZE);
     int icon_y = row_y + (PX(RESULT_HEIGHT) - icon_size) / 2;
     if (display_icon) {
-        DrawIconEx(memDC, icon_x, icon_y, display_icon, icon_size, icon_size, 0, NULL, DI_NORMAL);
+        gfx_icon(g, display_icon, icon_x, icon_y, icon_size, 1.0f);
     } else if (entry_idx == CALC_SENTINEL) {
         /* No app icon — draw a muted '=' glyph as the calculator affordance. */
-        RECT glyphRect = { icon_x, icon_y, icon_x + icon_size, icon_y + icon_size };
-        SelectObject(memDC, win->hFontNameBold);
-        SetTextColor(memDC, win->color->calc_glyph);
-        DrawTextW(memDC, L"=", -1, &glyphRect,
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        RECT r = { icon_x, icon_y, icon_x + icon_size, icon_y + icon_size };
+        gfx_text(g, FONT_NAME_BOLD, L"=", 1, r, GFX_CENTER | GFX_VCENTER,
+                 ink(win, win->color->calc_glyph));
     }
 
-    /* Selection only changes opacity (80% → 100%); weight stays constant to
-     * avoid layout shift. */
-    SelectObject(memDC, win->hFontName);
-    SetTextColor(memDC, selected ? win->color->name_active
-                                 : win->color->name_inactive);
-
-    TEXTMETRICW tmName;
-    GetTextMetricsW(memDC, &tmName);
-    int name_top = row_mid - tmName.tmAscent / 2 - tmName.tmDescent / 2;
-    int name_baseline = name_top + tmName.tmAscent;
-
-    RECT nameRect = { text_x, name_top, text_r, name_top + tmName.tmHeight };
-    DrawTextW(memDC, display_name, -1, &nameRect, DT_LEFT | DT_SINGLELINE);
+    /* Selection only changes the color; weight stays constant to avoid layout shift. */
+    int name_len = (int)wcslen(display_name);
+    int ascent, descent;
+    gfx_font_metrics(FONT_NAME, &ascent, &descent);
+    int name_top = row_mid - ascent / 2 - descent / 2;
+    int baseline = name_top + ascent;
+    RECT name_r = { text_x, name_top, text_r, name_top + ascent + descent };
+    gfx_text(g, FONT_NAME, display_name, name_len, name_r, 0,
+             ink(win, i == win->selected ? win->color->name_active : win->color->name_inactive));
 
     /* type label — baseline-aligned with name */
-    int name_px = measure_text_width(hdc_screen, win->hFontName, display_name,
-                                     (int)wcslen(display_name));
-
-    SelectObject(memDC, win->hFontType);
-    SetTextColor(memDC, win->color->type_label);
-
-    TEXTMETRICW tmType;
-    GetTextMetricsW(memDC, &tmType);
-    int type_top = name_baseline - tmType.tmAscent;
-
-    int type_x = text_x + name_px + PX(TYPE_LABEL_GAP);
+    int type_x = text_x + gfx_text_width(FONT_NAME, display_name, name_len) + PX(TYPE_LABEL_GAP);
     if (is_file) {
         /* Secondary text = parent folder, middle-ellipsized; clear of the Enter pill. */
-        int avail = text_r - PX(FILE_ENTER_RESERVE) - type_x;
-        folder_label(hdc_screen, win->hFontType, win->result_targets[i].path,
-                     avail, PX(FILE_LABEL_MIN),
+        folder_label(FONT_TYPE, win->result_targets[i].path,
+                     text_r - PX(FILE_ENTER_RESERVE) - type_x, PX(FILE_LABEL_MIN),
                      file_label, MAX_PATH);
         type_label = file_label;
     }
-
-    RECT typeRect = { type_x, type_top, text_r, type_top + tmType.tmHeight };
-    DrawTextW(memDC, type_label, -1, &typeRect,
-              DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    gfx_font_metrics(FONT_TYPE, &ascent, &descent);
+    RECT type_r = { type_x, baseline - ascent, text_r, baseline + descent };
+    gfx_text(g, FONT_TYPE, type_label, (int)wcslen(type_label), type_r, 0,
+             ink(win, win->color->type_label));
 }
 
 /* Enter-key hint pill: centered on the search bar when the dropdown is
  * hidden, otherwise on the selected row so the hint follows the selection. */
-static void paint_enter_pill(LauncherWindow *win, HDC memDC, HDC hdc_screen,
-                             GpGraphics *g, int w)
+static void draw_enter_pill(LauncherWindow *win, GfxSurface *g, int w)
 {
-    const wchar_t *enter_text = L"Enter";
-    int enter_len = 5;
-    int text_w = measure_text_width(hdc_screen, win->hFontEnter,
-                                    enter_text, enter_len);
-    int pill_w = text_w + PX(PILL_WIDTH_PAD);
+    int pill_w = gfx_text_width(FONT_ENTER, L"Enter", 5) + PX(PILL_WIDTH_PAD);
     int pill_h = PX(PILL_HEIGHT);
+    int mid    = win->dropdown_visible ? highlight_y(win) : PX(WINDOW_HEIGHT_BASE) / 2;
+    int x = w - PX(PILL_RIGHT_MARGIN) - pill_w, y = mid - pill_h / 2;
+    float radius = PXF(win->shape->pill_radius);
 
-    int pill_center_y = win->dropdown_visible ? highlight_y(win)
-                                              : PX(WINDOW_HEIGHT_BASE) / 2;
-    int pill_x = w - PX(PILL_RIGHT_MARGIN) - pill_w;
-    int pill_y = pill_center_y - pill_h / 2;
+    /* On the selection highlight the pill is a solid key in the window's own color
+     * (Glass: its black prime). */
+    if (win->dropdown_visible)
+        gfx_fill_rrect(g, (float)x, (float)y, (float)pill_w, (float)pill_h, radius,
+                       argb_from(win->color->prime, 0xFF));
+    gfx_border(g, (float)x, (float)y, (float)pill_w, (float)pill_h, radius,
+               win->color->pill_border, (float)dpi_hairline(win->dpi));
 
-    /* Over a GDI+ fill (selection pill) the memDC alpha channel is
-     * non-opaque, which makes ClearType render garbled. Prime the pill
-     * interior with the opaque window background (rounded, matching the border) so
-     * ClearType has a valid surface — this also gives the pill a
-     * consistent look regardless of whether it sits on plain acrylic
-     * or on the selection highlight. GDI+ fill with alpha=255 forces
-     * the destination alpha to 255. */
-    if (g && win->dropdown_visible) {
-        gdip_fill_round_rect(g, (float)pill_x, (float)pill_y,
-                             (float)pill_w, (float)pill_h,
-                             PXF(win->shape->pill_radius),
-                             argb_opaque_from_colorref(window_bg_color(win)));
-    }
-
-    if (g) {
-        float pen = (float)dpi_hairline(win->dpi);
-        gdip_draw_round_rect(g, (float)pill_x + pen / 2, (float)pill_y + pen / 2,
-                             (float)pill_w - pen, (float)pill_h - pen,
-                             PXF(win->shape->pill_radius),
-                             win->color->pill_border, pen);
-    }
-
-    SelectObject(memDC, win->hFontEnter);
-    SetTextColor(memDC, win->color->pill_text);
-
-    RECT er = { pill_x, pill_y, pill_x + pill_w, pill_y + pill_h };
-    DrawTextW(memDC, enter_text, enter_len, &er,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    RECT r = { x, y, x + pill_w, y + pill_h };
+    gfx_text(g, FONT_ENTER, L"Enter", 5, r, GFX_CENTER | GFX_VCENTER,
+             ink(win, win->color->pill_text));
 }
 
-static void paint_window(LauncherWindow *win, HDC hdc_screen)
+static void draw_launcher(LauncherWindow *win, GfxSurface *g)
 {
-    RECT rc;
-    GetClientRect(win->hwnd, &rc);
-    int w = rc.right;
-    int h = rc.bottom;
+    int w = PX(WINDOW_WIDTH);
 
-    /* --- double buffer ------------------------------------------------ */
-    HDC     memDC  = CreateCompatibleDC(hdc_screen);
-    HBITMAP memBmp = CreateCompatibleBitmap(hdc_screen, w, h);
-    HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, memBmp);
+    draw_icon_slot(win, g);
+    draw_query(win, g, w);
 
-    /* window_bg_color: acrylic (Glass) clears to black so the blur shows through;
-     * opaque themes (Charcoal/Cream) clear to the solid prime surface. */
-    HBRUSH clearBrush = CreateSolidBrush(window_bg_color(win));
-    RECT   allRc      = {0, 0, w, h};
-    FillRect(memDC, &allRc, clearBrush);
-    DeleteObject(clearBrush);
-
-    /* --- GDI+ graphics for antialiased drawing ----------------------- */
-    GpGraphics *g = NULL;
-    GdipCreateFromHDC(memDC, &g);
-    if (g) GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-    SetBkMode(memDC, TRANSPARENT);   /* every text helper below relies on it */
-
-    paint_icon_slot(win, memDC, g);
-    paint_query(win, memDC, hdc_screen, w);
-
-    if (win->dropdown_visible) {
-        if (win->result_count > 0)
-            fill_rect(memDC, PX(SEPARATOR_INSET), PX(WINDOW_HEIGHT_BASE),
+    if (win->dropdown_visible && win->result_count > 0) {
+        gfx_fill_rect(g, PX(SEPARATOR_INSET), PX(WINDOW_HEIGHT_BASE),
                       w - 2 * PX(SEPARATOR_INSET), dpi_hairline(win->dpi),
-                      win->color->separator);
-
-        if (g && win->result_count > 0)
-            gdip_fill_round_rect(g, (float)PX(SELECTION_INSET),
-                                 (float)(highlight_y(win) - PX(RESULT_HEIGHT) / 2),
-                                 (float)(w - 2 * PX(SELECTION_INSET)),
-                                 (float)PX(RESULT_HEIGHT),
-                                 PXF(win->shape->selection_radius),
-                                 win->color->selection_fill);
+                      ink(win, win->color->separator));
+        gfx_fill_rrect(g, (float)PX(SELECTION_INSET),
+                       (float)(highlight_y(win) - PX(RESULT_HEIGHT) / 2),
+                       (float)(w - 2 * PX(SELECTION_INSET)), (float)PX(RESULT_HEIGHT),
+                       PXF(win->shape->selection_radius), win->color->selection_fill);
 
         const Index *idx = indexer_lock_read(win->indexer);
         for (int i = 0; i < win->result_count; i++)
-            paint_result_row(win, memDC, hdc_screen, g, w, idx, i);
+            draw_result_row(win, g, w, idx, i);
         indexer_unlock_read(win->indexer);
     }
 
     /* No window outline on any theme — the fill (or DWM-rounded edge) defines
-     * the panel; a stroke is no longer drawn. */
+     * the panel. */
 
     if (win->result_count > 0)
-        paint_enter_pill(win, memDC, hdc_screen, g, w);
+        draw_enter_pill(win, g, w);
+}
 
-    if (g) GdipDeleteGraphics(g);
-
-    BitBlt(hdc_screen, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
-
-    SelectObject(memDC, oldBmp);
-    DeleteObject(memBmp);
-    DeleteDC(memDC);
+/* The surface always has the full dropdown height and the window clips it, so growing
+ * and shrinking the window never reallocates it. */
+static void paint_window(LauncherWindow *win)
+{
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (!gfx_begin(win->surface, PX(WINDOW_WIDTH),
+                       layout_window_height(MAX_RESULTS, win->dpi), window_bg(win))) return;
+        draw_launcher(win, win->surface);
+        if (gfx_end(win->surface)) return;
+    }
 }
 
 /* -----------------------------------------------------------------------
  * Frequent-results chips
  * --------------------------------------------------------------------- */
-
-/* Render `text` into a (w x h) box at (x,y) with true per-pixel alpha. Alpha is
- * synthesized from white-on-black glyph coverage (so it is independent of the
- * text color), scaled by global_alpha, recolored to `color`, premultiplied, and
- * AlphaBlended. With ramp=true the alpha additionally fades to 0 across the
- * right 40% of the box (the long-name mask). This avoids GDI SetTextColor
- * dropping the ARGB alpha, and works identically on light and dark themes. */
-static void draw_text_alpha(HDC dst, int x, int y, int w, int h, HFONT font,
-                            const wchar_t *text, COLORREF color,
-                            int global_alpha, UINT dt_flags, bool ramp)
-{
-    if (w <= 0 || h <= 0) return;
-    HDC dc = CreateCompatibleDC(dst);
-    BITMAPINFO bmi;
-    memset(&bmi, 0, sizeof(bmi));
-    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth       = w;
-    bmi.bmiHeader.biHeight      = -h;       /* top-down */
-    bmi.bmiHeader.biPlanes      = 1;
-    bmi.bmiHeader.biBitCount    = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    void *bits = NULL;
-    HBITMAP bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-    HBITMAP oldb = (HBITMAP)SelectObject(dc, bmp);
-    memset(bits, 0, (size_t)w * h * 4);     /* transparent black */
-
-    SetBkMode(dc, TRANSPARENT);
-    SelectObject(dc, font);
-    SetTextColor(dc, RGB(255, 255, 255));   /* white coverage on black */
-    RECT tr = { 0, 0, w, h };
-    DrawTextW(dc, text, -1, &tr, dt_flags);
-
-    int rampStart = ramp ? (w * 60) / 100 : w;
-    int nr = GetRValue(color), ng = GetGValue(color), nb = GetBValue(color);
-    unsigned char *base = (unsigned char *)bits;
-    for (int row = 0; row < h; row++) {
-        unsigned char *p = base + (size_t)row * w * 4;
-        for (int col = 0; col < w; col++, p += 4) {
-            int cov = p[0];                 /* B, G, R — grayscale-ish */
-            if (p[1] > cov) cov = p[1];
-            if (p[2] > cov) cov = p[2];
-            int a = cov * global_alpha / 255;
-            if (ramp && col >= rampStart) {
-                int denom = w - rampStart; if (denom < 1) denom = 1;
-                a = a * (255 - 255 * (col - rampStart) / denom) / 255;
-            }
-            p[0] = (unsigned char)(nb * a / 255);
-            p[1] = (unsigned char)(ng * a / 255);
-            p[2] = (unsigned char)(nr * a / 255);
-            p[3] = (unsigned char)a;
-        }
-    }
-
-    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-    AlphaBlend(dst, x, y, w, h, dc, 0, 0, w, h, bf);
-
-    SelectObject(dc, oldb);
-    DeleteObject(bmp);
-    DeleteDC(dc);
-}
-
-/* ARGB (0xAARRGGBB) -> COLORREF / alpha for the per-pixel-alpha text path. */
-static COLORREF argb_to_colorref(DWORD argb)
-{
-    return RGB((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
-}
-static int argb_alpha(DWORD argb) { return (int)((argb >> 24) & 0xFF); }
 
 /* Per-channel linear blend between two ARGB colors. t<=0 -> a, t>=1 -> b. */
 static DWORD argb_lerp(DWORD a, DWORD b, float t)
@@ -1422,81 +1029,50 @@ static void chip_launch(FrenChip *chip)
     window_hide(win);
 }
 
-static void paint_chip(FrenChip *chip, HDC hdc_screen)
+static void draw_chip(const FrenChip *chip, GfxSurface *g)
 {
-    LauncherWindow *win = chip->win;
-    RECT rc; GetClientRect(chip->hwnd, &rc);
-    int w = rc.right, h = rc.bottom;
-
-    HDC     memDC  = CreateCompatibleDC(hdc_screen);
-    HBITMAP memBmp = CreateCompatibleBitmap(hdc_screen, w, h);
-    HBITMAP oldBmp = (HBITMAP)SelectObject(memDC, memBmp);
-
-    /* Glass clears to black (acrylic composites over it); opaque themes clear
-     * to their solid prime surface. Same rule as the launcher. */
-    HBRUSH clearBrush = CreateSolidBrush(window_bg_color(win));
-    RECT   allRc      = { 0, 0, w, h };
-    FillRect(memDC, &allRc, clearBrush);
-    DeleteObject(clearBrush);
-
-    GpGraphics *g = NULL;
-    GdipCreateFromHDC(memDC, &g);
-    if (g) GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-
+    const LauncherWindow *win = chip->win;
+    int w = chip->width, h = PX(CHIP_HEIGHT);
     float radius = (win->shape->dwm_pref == THEME_DWMWCP_ROUND) ? PXF(8.0f) : 0.0f;
 
-    /* chip background, eased between rest and hot by hot_t. No outline — the
-     * fill defines the chip, matching the search bar (no stroke is drawn). */
+    /* Background, eased between rest and hot. No outline — the fill defines the chip,
+     * matching the search bar. */
     DWORD now = GetTickCount();
     float hot = motion_value(&chip->hover, now);
     float down = motion_value(&chip->press, now);
-    DWORD fill = argb_lerp(win->color->chip_bg, win->color->chip_bg_hot, hot);
     /* Press dips the pill to ~97%; the content stays put so it stays sharp. */
     float dx = down * 0.015f * (float)w, dy = PXF(down);
-    if (g)
-        gdip_fill_round_rect(g, dx, dy, (float)w - 2 * dx, (float)h - 2 * dy,
-                             radius, fill);
+    gfx_fill_rrect(g, dx, dy, (float)w - 2 * dx, (float)h - 2 * dy, radius,
+                   argb_lerp(win->color->chip_bg, win->color->chip_bg_hot, hot));
 
-    /* icon: 16x16 logical, downscaled from the row-sized HICON */
-    if (chip->icon) {
-        int size = PX(CHIP_ICON_SIZE);
-        DrawIconEx(memDC, PX(CHIP_PAD_X), (h - size) / 2, chip->icon,
-                   size, size, 0, NULL, DI_NORMAL);
-    }
+    int icon = PX(CHIP_ICON_SIZE);
+    gfx_icon(g, chip->icon, PX(CHIP_PAD_X), (h - icon) / 2, icon, 1.0f);
 
-    int name_x = PX(CHIP_PAD_X) + PX(CHIP_ICON_SIZE) + PX(CHIP_ICON_NAME_GAP);
-
-    /* name — eased between the theme's chip_name (0.8 rest) and chip_name_hot */
-    DWORD nameArgb = argb_lerp(win->color->chip_name, win->color->chip_name_hot,
-                               hot);
-    draw_text_alpha(memDC, name_x, 0, chip->name_area, h, win->hFontChip,
-                    chip->name, argb_to_colorref(nameArgb), argb_alpha(nameArgb),
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                    chip->truncated);
+    int name_x = PX(CHIP_PAD_X) + icon + PX(CHIP_ICON_NAME_GAP);
+    RECT name_r = { name_x, 0, name_x + chip->name_area, h };
+    gfx_text(g, FONT_CHIP, chip->name, (int)wcslen(chip->name), name_r,
+             GFX_VCENTER | (chip->truncated ? GFX_FADE : 0),
+             argb_lerp(win->color->chip_name, win->color->chip_name_hot, hot));
 
     /* key-hint: bordered rounded box + the slot number (Shift+N) */
-    int digit_w = measure_text_width(hdc_screen, win->hFontEnter, L"4", 1);
-    int key_w   = digit_w + PX(CHIP_KEY_PAD_X) * 2;
-    int key_h   = PX(CHIP_KEY_HEIGHT);
-    int key_x   = name_x + chip->name_area + PX(CHIP_NAME_KEY_GAP);
-    int key_y   = (h - key_h) / 2;
-    float pen   = (float)dpi_hairline(win->dpi);
-    if (g)
-        gdip_draw_round_rect(g, (float)key_x + pen / 2, (float)key_y + pen / 2,
-                             (float)key_w - pen, (float)key_h - pen,
-                             PXF(CHIP_KEY_RADIUS), win->color->chip_key_border, pen);
+    int key_w = gfx_text_width(FONT_ENTER, L"4", 1) + PX(CHIP_KEY_PAD_X) * 2;
+    int key_h = PX(CHIP_KEY_HEIGHT);
+    int key_x = name_r.right + PX(CHIP_NAME_KEY_GAP), key_y = (h - key_h) / 2;
+    gfx_border(g, (float)key_x, (float)key_y, (float)key_w, (float)key_h,
+               PXF(CHIP_KEY_RADIUS), win->color->chip_key_border, (float)dpi_hairline(win->dpi));
+    wchar_t digit = (wchar_t)(L'1' + chip->slot);
+    RECT key_r = { key_x, key_y, key_x + key_w, key_y + key_h };
+    gfx_text(g, FONT_ENTER, &digit, 1, key_r, GFX_CENTER | GFX_VCENTER, win->color->chip_key_text);
+}
 
-    wchar_t digit[2] = { (wchar_t)(L'1' + chip->slot), 0 };
-    DWORD keyArgb = win->color->chip_key_text;
-    draw_text_alpha(memDC, key_x, key_y, key_w, key_h, win->hFontEnter,
-                    digit, argb_to_colorref(keyArgb), argb_alpha(keyArgb),
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
-
-    if (g) GdipDeleteGraphics(g);
-    BitBlt(hdc_screen, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
-    SelectObject(memDC, oldBmp);
-    DeleteObject(memBmp);
-    DeleteDC(memDC);
+static void paint_chip(FrenChip *chip)
+{
+    LauncherWindow *win = chip->win;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (!gfx_begin(chip->surface, chip->width, PX(CHIP_HEIGHT), window_bg(win))) return;
+        draw_chip(chip, chip->surface);
+        if (gfx_end(chip->surface)) return;
+    }
 }
 
 static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -1516,9 +1092,9 @@ static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        if (chip) paint_chip(chip, hdc);
-        EndPaint(hwnd, &ps);
+        BeginPaint(hwnd, &ps);
+        EndPaint(hwnd, &ps);   /* validate first: a lost device re-invalidates */
+        if (chip) paint_chip(chip);
         return 0;
     }
     case WM_MOUSEMOVE:
@@ -1559,6 +1135,14 @@ static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+static void chip_drop_icon(FrenChip *c)
+{
+    if (!c->icon) return;
+    gfx_icon_forget(c->icon);
+    DestroyIcon(c->icon);
+    c->icon = NULL;
+}
+
 static void chips_create(LauncherWindow *win)
 {
     if (win->chips_created) return;
@@ -1569,11 +1153,14 @@ static void chips_create(LauncherWindow *win)
         c->icon = NULL;
         c->hot  = false;
         c->hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED |
+                WS_EX_NOREDIRECTIONBITMAP,
             CHIP_CLASS, L"", WS_POPUP,
             0, 0, 10, PX(CHIP_HEIGHT),
             win->hwnd, NULL, win->hInstance, c);
-        if (c->hwnd) chip_apply_visual(win, c->hwnd);
+        if (!c->hwnd) continue;
+        chip_apply_visual(win, c->hwnd);
+        c->surface = gfx_surface_create(c->hwnd);
     }
     win->chips_created = true;
 }
@@ -1591,10 +1178,7 @@ static void chips_hide(LauncherWindow *win)
         if (c->anim_timer) { KillTimer(c->hwnd, CHIP_HOVER_TIMER_ID); c->anim_timer = 0; }
         c->hover = (MotionTween){0};
         c->press = (MotionTween){0};
-        if (c->icon) {
-            DestroyIcon(c->icon);
-            c->icon = NULL;
-        }
+        chip_drop_icon(c);
     }
     win->chip_count = 0;
 }
@@ -1603,10 +1187,9 @@ static void chips_destroy(LauncherWindow *win)
 {
     if (!win->chips_created) return;
     for (int i = 0; i < CHIP_MAX; i++) {
-        if (win->chips[i].icon) {
-            DestroyIcon(win->chips[i].icon);
-            win->chips[i].icon = NULL;
-        }
+        chip_drop_icon(&win->chips[i]);
+        gfx_surface_destroy(win->chips[i].surface);
+        win->chips[i].surface = NULL;
         if (win->chips[i].hwnd) {
             DestroyWindow(win->chips[i].hwnd);
             win->chips[i].hwnd = NULL;
@@ -1621,12 +1204,7 @@ static void chips_destroy(LauncherWindow *win)
  * indexer's swap-and-destroy. Sets win->chip_count. */
 static void chips_build_snapshot(LauncherWindow *win)
 {
-    for (int i = 0; i < CHIP_MAX; i++) {
-        if (win->chips[i].icon) {
-            DestroyIcon(win->chips[i].icon);
-            win->chips[i].icon = NULL;
-        }
-    }
+    for (int i = 0; i < CHIP_MAX; i++) chip_drop_icon(&win->chips[i]);
 
     int idxs[FREQUENT_MAX];
     const Index *idx = indexer_lock_read(win->indexer);
@@ -1676,8 +1254,7 @@ static void chips_show(LauncherWindow *win)
     chips_build_snapshot(win);
     if (win->chip_count == 0) { chips_hide(win); return; }
 
-    HDC ref = GetDC(NULL);
-    int digit_w = measure_text_width(ref, win->hFontEnter, L"4", 1);
+    int digit_w = gfx_text_width(FONT_ENTER, L"4", 1);
     int key_w   = digit_w + PX(CHIP_KEY_PAD_X) * 2;
 
     RECT lr; GetWindowRect(win->hwnd, &lr);
@@ -1687,8 +1264,7 @@ static void chips_show(LauncherWindow *win)
     int total = 0;
     for (int i = 0; i < win->chip_count; i++) {
         FrenChip *c = &win->chips[i];
-        int npx = measure_text_width(ref, win->hFontChip, c->name,
-                                     (int)wcslen(c->name));
+        int npx = gfx_text_width(FONT_CHIP, c->name, (int)wcslen(c->name));
         c->truncated = npx > PX(CHIP_NAME_MAX);
         c->name_area = c->truncated ? PX(CHIP_NAME_MAX) : npx;
         c->width = PX(CHIP_PAD_X) * 2 + PX(CHIP_ICON_SIZE) + PX(CHIP_ICON_NAME_GAP)
@@ -1718,8 +1294,6 @@ static void chips_show(LauncherWindow *win)
     }
     for (int i = win->chip_count; i < CHIP_MAX; i++)
         if (win->chips[i].hwnd) ShowWindow(win->chips[i].hwnd, SW_HIDE);
-
-    ReleaseDC(NULL, ref);
 }
 
 /* Central predicate: chips show iff the launcher is visible and not fading,
@@ -1742,35 +1316,12 @@ void window_update_chips(LauncherWindow *win)
  * Window procedure
  * --------------------------------------------------------------------- */
 
-static HFONT make_font(int logical_px, int weight, int dpi)
-{
-    return CreateFontW(-dpi_px(logical_px, dpi), 0, 0, 0, weight, FALSE, FALSE, FALSE,
-                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-}
-
-static void fonts_destroy(LauncherWindow *win)
-{
-    HFONT *f[] = { &win->hFontName, &win->hFontNameBold, &win->hFontType,
-                   &win->hFontEnter, &win->hFontChip };
-    for (int i = 0; i < (int)(sizeof(f) / sizeof(f[0])); i++) {
-        if (*f[i]) DeleteObject(*f[i]);
-        *f[i] = NULL;
-    }
-}
-
-/* Everything that depends on the DPI besides plain layout: fonts and the icon cache
- * (icons are extracted at their drawn size). The caller resizes and repaints. */
+/* Icons are extracted at their drawn size, so a DPI change drops them. The caller
+ * resizes and repaints. */
 static void launcher_set_dpi(LauncherWindow *win, int dpi)
 {
     if (win->dpi == dpi) return;
     win->dpi = dpi;
-    fonts_destroy(win);
-    win->hFontName     = make_font(24, FW_NORMAL, dpi);
-    win->hFontNameBold = make_font(24, FW_SEMIBOLD, dpi);
-    win->hFontType     = make_font(12, FW_NORMAL, dpi);
-    win->hFontEnter    = make_font(10, FW_SEMIBOLD, dpi);
-    win->hFontChip     = make_font(14, FW_NORMAL, dpi);
     icon_cache_free(&win->icon_cache);
 }
 
@@ -1832,9 +1383,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
     case WM_PAINT: {
         if (!win) break;
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        paint_window(win, hdc);
-        EndPaint(hwnd, &ps);
+        BeginPaint(hwnd, &ps);
+        EndPaint(hwnd, &ps);   /* validate first: a lost device re-invalidates */
+        paint_window(win);
         return 0;
     }
 
@@ -2083,14 +1634,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                     ShowWindow(hwnd, SW_HIDE);
                     chips_hide(win);   /* row fades with the window, then drops */
                     win->fading_out = false;
-                } else {
-                    /* Drop WS_EX_LAYERED so ClearType subpixel AA works —
-                     * layered windows force grayscale/color-fringed text.
-                     * (Chips paint via per-pixel-alpha, so they stay layered.) */
-                    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    if (ex & WS_EX_LAYERED)
-                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
-                    InvalidateRect(hwnd, NULL, TRUE);
+                    gfx_trim();
                 }
             }
         }
@@ -2112,16 +1656,10 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
 {
     memset(win, 0, sizeof(LauncherWindow));
     icon_cache_init(&win->icon_cache);
+    win->icon_cache.on_destroy = gfx_icon_forget;
     win->hInstance    = hInstance;
     win->indexer      = indexer;
     win->cursor_visible = true;
-
-    /* GDI+ */
-    if (!gdip_token) {
-        GdiplusStartupInput input = { 1, NULL, FALSE, FALSE };
-        GdiplusStartup(&gdip_token, &input, NULL);
-    }
-    load_search_icon(hInstance);
 
     /* The launcher opens on the primary monitor; window_show re-checks its DPI. */
     HMONITOR primary = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
@@ -2150,17 +1688,19 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
     /*
      * WS_EX_TOOLWINDOW  — no taskbar button
      * WS_EX_TOPMOST     — always on top
-     * WS_EX_LAYERED is used only with SetLayeredWindowAttributes(LWA_ALPHA)
-     * for fade-in/out — LWA_ALPHA is DWM-composited and preserves acrylic.
+     * WS_EX_LAYERED     — only for SetLayeredWindowAttributes(LWA_ALPHA) fades, which
+     *                     DWM composites along with the acrylic
+     * WS_EX_NOREDIRECTIONBITMAP — all content comes from the gfx swap chain
      */
     win->hwnd = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP,
         WINDOW_CLASS, L"fren",
         WS_POPUP,
         0, 0, PX(WINDOW_WIDTH), PX(WINDOW_HEIGHT_BASE),
         NULL, NULL, hInstance, win);
 
     if (!win->hwnd) return false;
+    win->surface = gfx_surface_create(win->hwnd);
     indexer_set_notify(indexer, win->hwnd, WM_INDEX_SWAPPED);
 
     /* Default to Glass/Default so paint paths have valid descriptors before
@@ -2223,15 +1763,11 @@ void window_show(LauncherWindow *win)
     apply_window_shape(win);
 
     /* Fade-in: start transparent if currently hidden, else continue from
-     * the current alpha (reverses an in-progress fade-out). WS_EX_LAYERED
-     * is dropped at the end of fade-in — re-enable it here if so. */
+     * the current alpha (reverses an in-progress fade-out). */
     if (win->fade_timer) {
         KillTimer(win->hwnd, FADE_TIMER_ID);
         win->fade_timer = 0;
     }
-    LONG_PTR ex = GetWindowLongPtrW(win->hwnd, GWL_EXSTYLE);
-    if (!(ex & WS_EX_LAYERED))
-        SetWindowLongPtrW(win->hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
     if (!IsWindowVisible(win->hwnd)) {
         win->fade_alpha = 0;
         SetLayeredWindowAttributes(win->hwnd, 0, 0, LWA_ALPHA);
@@ -2276,15 +1812,6 @@ void window_hide(LauncherWindow *win)
 
     if (win->fading_out) return;
 
-    /* Re-enable WS_EX_LAYERED (dropped at end of fade-in for ClearType) so
-     * SetLayeredWindowAttributes works during the fade-out. */
-    LONG_PTR ex = GetWindowLongPtrW(win->hwnd, GWL_EXSTYLE);
-    if (!(ex & WS_EX_LAYERED)) {
-        SetWindowLongPtrW(win->hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
-        win->fade_alpha = 255;
-        SetLayeredWindowAttributes(win->hwnd, 0, 255, LWA_ALPHA);
-    }
-
     win->fading_out = true;
     win->fade_tween = (MotionTween){ (float)win->fade_alpha, 0.0f, GetTickCount(),
                                      motion_duration(MOTION_FADE_OUT_MS) };
@@ -2323,16 +1850,12 @@ void window_destroy(LauncherWindow *win)
     free(win->file_set);
     win->file_set = NULL;
 
-    fonts_destroy(win);
+    gfx_surface_destroy(win->surface);
+    win->surface = NULL;
 
     if (win->hwnd) {
         indexer_set_notify(win->indexer, NULL, 0);
         DestroyWindow(win->hwnd);
         win->hwnd = NULL;
-    }
-
-    if (gdip_token) {
-        GdiplusShutdown(gdip_token);
-        gdip_token = 0;
     }
 }

@@ -11,6 +11,7 @@
 #include "icon_util.h"
 #include "file_result.h"
 #include "dpi.h"
+#include "gfx.h"
 
 typedef struct AliasData AliasData;
 typedef struct BlockList BlockList;
@@ -38,6 +39,7 @@ typedef struct {
  * is an owned CopyIcon, DestroyIcon'd on hide/rebuild. */
 typedef struct {
     HWND     hwnd;
+    GfxSurface *surface;
     LauncherWindow *win;     /* back-pointer (GWLP_USERDATA points here) */
     int      slot;           /* 0..3 */
     wchar_t  name[260];
@@ -55,6 +57,7 @@ typedef struct {
 
 struct LauncherWindow {
     HWND       hwnd;
+    GfxSurface *surface;
     HINSTANCE  hInstance;
     int        dpi;           /* everything drawn or sized scales from 96 to this */
 
@@ -113,16 +116,10 @@ struct LauncherWindow {
     const AliasData *aliases;
     BlockList   *blocklist;
 
-    HFONT      hFontName;
-    HFONT      hFontNameBold;
-    HFONT      hFontType;
-    HFONT      hFontEnter;
-
     const ColorTheme *color;
     const ShapeTheme *shape;
 
     const FrenConfig *config;   /* for show_popular; set by main.c after create */
-    HFONT     hFontChip;        /* Segoe UI 14 logical px, chip names */
     FrenChip  chips[CHIP_MAX];
     int       chip_count;       /* chips currently shown (0 = none) */
     bool      chips_created;    /* the window pool exists */

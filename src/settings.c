@@ -507,15 +507,15 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_PAINT: {
         if (!st) break;
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        settings_paint(st, hdc);
-        EndPaint(hwnd, &ps);
+        BeginPaint(hwnd, &ps);
+        EndPaint(hwnd, &ps);   /* validate first: a lost device re-invalidates */
+        settings_paint(st);
         return 0;
     }
     case WM_DPICHANGED: {   /* dragged to another monitor, or its scaling changed */
         if (!st) break;
         const RECT *r = (const RECT *)lParam;
-        settings_layout_init(st, HIWORD(wParam));
+        settings_set_dpi(st, HIWORD(wParam));
         settings_clamp_scroll(st);
         SetWindowPos(hwnd, NULL, r->left, r->top, SET_PANEL_W, SET_PANEL_H,
                      SWP_NOZORDER | SWP_NOACTIVATE);
@@ -603,7 +603,11 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         settings_on_click(st, hwnd, lParam);
         return 0;
     case WM_DESTROY:
-        if (st) st->done = true;
+        if (st) {
+            gfx_surface_destroy(st->surface);   /* its composition target needs the hwnd */
+            st->surface = NULL;
+            st->done = true;
+        }
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -637,18 +641,19 @@ void settings_show(HWND parent, HINSTANCE hInstance,
     /* center on the monitor under the cursor, at that monitor's DPI */
     POINT cur; GetCursorPos(&cur);
     HMONITOR mon = MonitorFromPoint(cur, MONITOR_DEFAULTTONEAREST);
-    settings_layout_init(&st, (int)dpi_for_monitor(mon));
+    settings_set_dpi(&st, (int)dpi_for_monitor(mon));
     MONITORINFO mi = { sizeof(mi) };
     GetMonitorInfoW(mon, &mi);
     int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - SET_PANEL_W) / 2;
     int y = mi.rcWork.top  + (mi.rcWork.bottom - mi.rcWork.top - SET_PANEL_H) / 2;
 
     HWND hwnd = CreateWindowExW(
-        WS_EX_TOOLWINDOW, SETTINGS_CLASS, L"fren Settings",
+        WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, SETTINGS_CLASS, L"fren Settings",
         WS_POPUP, x, y, SET_PANEL_W, SET_PANEL_H,
         parent, NULL, hInstance, &st);
-    if (!hwnd) goto cleanup_fonts;
+    if (!hwnd) return;
     st.hwnd = hwnd;
+    st.surface = gfx_surface_create(hwnd);
     settings_anim_init(&st);   /* knobs start at their saved state, no animation */
     SetTimer(hwnd, SET_STATUS_TIMER, 1000, NULL);
 
@@ -678,7 +683,4 @@ void settings_show(HWND parent, HINSTANCE hInstance,
     config_save(cfg);
     if (aliases) aliases_save(aliases);
     if (blocklist) blocklist_save(blocklist);
-
-cleanup_fonts:
-    settings_layout_free(&st);
 }

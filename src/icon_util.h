@@ -36,6 +36,7 @@ typedef struct {
     short         table[ICON_CACHE_CAP * 2];  /* slot index or -1; open addressing */
     unsigned      tick;                       /* bumped on every get/put */
     int           count;                      /* occupied slots, <= ICON_CACHE_CAP */
+    void        (*on_destroy)(HICON);         /* optional: called before each DestroyIcon */
 } IconCache;
 
 /* Case-insensitive FNV-1a of a path (the cache key). */

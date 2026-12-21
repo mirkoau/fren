@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(fren C)
+project(fren C CXX)
 
 set(CMAKE_C_STANDARD 17)
 
@@ -8,6 +8,7 @@ add_executable(fren WIN32
     src/window.c
     src/motion.c
     src/dpi.c
+    src/gfx.cpp
     src/search.c
     src/indexer.c
     src/config.c
@@ -79,8 +80,14 @@ target_include_directories(fren PRIVATE src vendor ${CMAKE_BINARY_DIR}/gen)
 
 target_link_libraries(fren PRIVATE
     user32 gdi32 shell32 ole32 uuid
-    dwmapi comctl32 shlwapi gdiplus version msimg32 winmm advapi32 shcore
+    dwmapi comctl32 shlwapi gdiplus version winmm advapi32 shcore
+    d3d11 dxgi d2d1 dwrite dcomp windowscodecs
 )
+
+if(MSVC)
+    target_link_libraries(fren PRIVATE delayimp)
+    target_link_options(fren PRIVATE /DELAYLOAD:gdiplus.dll)   # Steam JPEG icons only
+endif()
 
 target_compile_definitions(fren PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN
@@ -211,7 +218,7 @@ get_target_property(FREN_UI_SOURCES fren SOURCES)
 list(REMOVE_ITEM FREN_UI_SOURCES src/main.c src/window.c)
 add_executable(ui_harness EXCLUDE_FROM_ALL tools/ui_harness.c ${FREN_UI_SOURCES})
 target_include_directories(ui_harness PRIVATE src vendor ${CMAKE_BINARY_DIR}/gen)
-target_link_libraries(ui_harness PRIVATE $<TARGET_PROPERTY:fren,LINK_LIBRARIES> windowscodecs)
+target_link_libraries(ui_harness PRIVATE $<TARGET_PROPERTY:fren,LINK_LIBRARIES>)
 target_compile_definitions(ui_harness PRIVATE FREN_TESTS $<TARGET_PROPERTY:fren,COMPILE_DEFINITIONS>)
 
 enable_testing()

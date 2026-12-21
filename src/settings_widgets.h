@@ -7,6 +7,7 @@
 #include "aliases.h"
 #include "blocklist.h"
 #include "dpi.h"
+#include "gfx.h"
 
 /* ---- Panel geometry ----------------------------------------------------
  * Written in logical px and scaled by the settings window's current DPI (one modal
@@ -19,9 +20,6 @@ extern int g_settings_dpi;
 #define SET_PANEL_H      SP(500)
 #define SET_PAD          SP(15)
 #define SET_DWM_RADIUS    8     /* DWMWCP_ROUND ~8px */
-
-#define SET_TITLE_PX     SP(24)
-#define SET_BODY_PX      SP(14)
 
 #define SET_CLOSE_SZ     SP(24)
 #define SET_CLOSE_R       SPF(4.0f)
@@ -95,7 +93,7 @@ extern int g_settings_dpi;
 /* ---- Acrylic tint (AABBGGRR for ACCENT_POLICY.GradientColor) ----------- */
 #define SET_ACRYLIC_TINT 0x66000000u   /* 40% black */
 
-/* ---- GDI+ fills: ARGB 0xAARRGGBB --------------------------------------- */
+/* ---- Fills: ARGB 0xAARRGGBB -------------------------------------------- */
 #define SET_ARGB_ACCENT      0xFFE3713Fu
 #define SET_ARGB_DIVIDER     0x1AFFFFFFu
 #define SET_ARGB_NAV_SEL     0x1AFFFFFFu
@@ -119,13 +117,13 @@ extern int g_settings_dpi;
 #define SET_ARGB_SCROLL_TRACK  0x1AD9D9D9u
 #define SET_ARGB_SCROLL_THUMB  0xFFFFFFFFu
 
-/* ---- GDI text: opaque COLORREF (white * alpha flattened over dark) ------ */
+/* ---- Text: COLORREF, drawn as ink over the acrylic (see gfx.h) ---------- */
 #define SET_TXT_WHITE  RGB(255,255,255)
 #define SET_TXT_80     RGB(204,204,204)
 #define SET_TXT_60     RGB(153,153,153)
 #define SET_TXT_40     RGB(102,102,102)
 #define SET_TXT_20     RGB(51,51,51)
-#define SET_TXT_PILL_SEL RGB(48,48,48)   /* dark text on accent pill */
+#define SET_ARGB_PILL_SEL_TXT 0xFF303030u   /* dark text on accent pill */
 
 /* ---- Item kinds (spec) ------------------------------------------------- */
 typedef enum {
@@ -179,6 +177,7 @@ enum { SET_PAGE_GENERAL, SET_PAGE_THEME, SET_PAGE_DIRS,
 
 typedef struct {
     HWND        hwnd;
+    GfxSurface *surface;
     HINSTANCE   hInstance;
     FrenConfig *cfg;
     AliasData  *aliases;
@@ -216,16 +215,13 @@ typedef struct {
     DWORD tog_t0[SET_TOG_COUNT];
     bool  tog_anim[SET_TOG_COUNT];
 
-    HFONT hFontTitle;              /* Segoe UI, SET_TITLE_PX */
-    HFONT hFontBody;               /* Segoe UI, SET_BODY_PX */
 } SettingsState;
 
 /* settings_render.c */
-/* Sets the DPI every SET_* length scales to and (re)creates the fonts, keeping each
- * page's scroll position. */
-void settings_layout_init(SettingsState *st, int dpi);
-void settings_layout_free(SettingsState *st);
-void settings_paint(SettingsState *st, HDC hdc_screen);
+/* Sets the DPI every SET_* length scales to, keeping each page's scroll position. */
+void settings_set_dpi(SettingsState *st, int dpi);
+void settings_paint(SettingsState *st);                 /* a whole frame into st->surface */
+void settings_draw(SettingsState *st, GfxSurface *g);   /* inside a gfx_begin/gfx_end */
 int  settings_build_items(SettingsState *st, SettingsItem *out, int max);
 int  settings_content_height(SettingsState *st);
 void settings_clamp_scroll(SettingsState *st);

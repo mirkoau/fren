@@ -18,6 +18,27 @@
 #endif
 #define ICON_BASE_PX 48   /* the drawn icon size at 96 DPI */
 
+/* steam_appinfo.c decodes Steam's JPEG icons with GDI+, its only user; started on the
+ * first Steam icon (any thread) and left running until exit. */
+typedef struct {
+    UINT32 GdiplusVersion;
+    void  *DebugEventCallback;
+    BOOL   SuppressBackgroundThread;
+    BOOL   SuppressExternalCodecs;
+} GdiplusStartupInput;
+int __stdcall GdiplusStartup(ULONG_PTR *, const GdiplusStartupInput *, void *);
+
+static INIT_ONCE g_gdip_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK gdiplus_start(INIT_ONCE *once, void *param, void **ctx)
+{
+    (void)once; (void)param; (void)ctx;
+    static ULONG_PTR token;
+    GdiplusStartupInput in = { 1, NULL, FALSE, FALSE };
+    GdiplusStartup(&token, &in, NULL);
+    return TRUE;
+}
+
 /* Draws the four-pane Windows logo as a 32bpp alpha-blended HICON. No DLL on
    this Windows version ships it as an extractable ICO resource (the taskbar
    Start button renders it from a font glyph, not a raster asset) — so rows
@@ -264,7 +285,10 @@ HICON icon_get_for_path(const wchar_t *path, int px)
     if (_wcsnicmp(path, L"shell:AppsFolder\\", 17) == 0) return appsfolder_icon(path, px);
 
     unsigned appid = steam_appinfo_appid_from_uri(path);
-    if (appid) return steam_appinfo_icon(appid);
+    if (appid) {
+        InitOnceExecuteOnce(&g_gdip_once, gdiplus_start, NULL, NULL);
+        return steam_appinfo_icon(appid);
+    }
 
     SHFILEINFOW sfi = {0};
     if (!SHGetFileInfoW(path, 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX))
@@ -344,13 +368,21 @@ bool icon_cache_lookup(IconCache *c, const wchar_t *path, HICON *out)
     return true;
 }
 
+static void destroy_cached(IconCache *c, int i)
+{
+    HICON icon = c->slots[i].icon;
+    c->slots[i].icon = NULL;
+    if (!icon) return;
+    if (c->on_destroy) c->on_destroy(icon);
+    DestroyIcon(icon);
+}
+
 void icon_cache_put(IconCache *c, const wchar_t *path, HICON icon)
 {
     unsigned h = icon_path_hash(path);
     int idx = find_slot(c, path, h);
     if (idx >= 0) {
-        if (c->slots[idx].icon && c->slots[idx].icon != icon)
-            DestroyIcon(c->slots[idx].icon);
+        if (c->slots[idx].icon != icon) destroy_cached(c, idx);
         c->slots[idx].icon = icon;
         c->slots[idx].last_used = ++c->tick;
         return;
@@ -364,7 +396,7 @@ void icon_cache_put(IconCache *c, const wchar_t *path, HICON icon)
         idx = 0;
         for (int i = 1; i < ICON_CACHE_CAP; i++)
             if (c->slots[i].last_used < c->slots[idx].last_used) idx = i;
-        if (c->slots[idx].icon) DestroyIcon(c->slots[idx].icon);
+        destroy_cached(c, idx);
     }
     wcsncpy(c->slots[idx].path, path, MAX_PATH - 1);
     c->slots[idx].path[MAX_PATH - 1] = L'\0';
@@ -398,8 +430,7 @@ HICON icon_cache_get(IconCache *c, const wchar_t *path, int px)
 void icon_cache_free(IconCache *c)
 {
     for (int i = 0; i < c->count; i++) {
-        if (c->slots[i].icon) DestroyIcon(c->slots[i].icon);
-        c->slots[i].icon = NULL;
+        destroy_cached(c, i);
     }
     c->count = 0;
     table_rebuild(c);
