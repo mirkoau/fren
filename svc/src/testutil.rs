@@ -35,6 +35,20 @@ pub fn xcheck() -> Option<std::process::Command> {
     exe.map(std::process::Command::new)
 }
 
+/// The checked-in vectors must be what the C code produces today, or a change to it would go
+/// unnoticed here.
+#[test]
+fn golden_files_are_current() {
+    let Some(mut cmd) = xcheck() else { return };
+    let dir = std::env::temp_dir().join(format!("fren_svc_golden_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(cmd.arg("gen").arg(&dir).status().unwrap().success());
+    let stale: Vec<_> =
+        ["fold.bin", "search.bin", "frames.bin"].into_iter().filter(|f| std::fs::read(dir.join(f)).unwrap() != golden(f)).collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(stale.is_empty(), "C code changed: svc_xcheck gen svc/tests/golden, then port the change. Stale: {stale:?}");
+}
+
 pub struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
     pub fn new(b: &'a [u8]) -> Self {

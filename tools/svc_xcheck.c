@@ -211,16 +211,17 @@ static size_t make_frame(uint8_t *b, size_t cap)
 {
     SvcRow rows[4]; SvcVolume v[5]; wchar_t s[300];
     int k;
-    switch (rnd(7)) {
+    uint32_t kind = rnd(7), x = rnd(0xFFFFFFFFu), letter = L'A' + rnd(26);   /* drawn in a fixed order */
+    switch (kind) {
     case 0:
         make_name(s);
-        return svc_encode_query(rnd(0xFFFFFFFFu), 1 + rnd(SVC_MAX_ROWS), s, b, cap);
+        return svc_encode_query(x, 1 + rnd(SVC_MAX_ROWS), s, b, cap);
     case 1: return svc_encode_status_req(b, cap);
-    case 2: return svc_encode_create_req((wchar_t)(L'A' + rnd(26)), b, cap);
+    case 2: return svc_encode_create_req((wchar_t)letter, b, cap);
     case 3:
         k = (int)rnd(5);
         for (int i = 0; i < k; i++) { make_name(rows[i].path); rows[i].flags = (uint16_t)rnd(16); }
-        return svc_encode_results(rnd(0xFFFFFFFFu), rows, k, b, cap);
+        return svc_encode_results(x, rows, k, b, cap);
     case 4:
         k = (int)rnd(6);
         for (int i = 0; i < k; i++) {
@@ -230,7 +231,7 @@ static size_t make_frame(uint8_t *b, size_t cap)
             v[i].files |= rnd(0xFFFFFFFFu);
         }
         return svc_encode_status(v, k, b, cap);
-    case 5: return svc_encode_create_resp((wchar_t)(L'A' + rnd(26)), rnd(5), b, cap);
+    case 5: return svc_encode_create_resp((wchar_t)letter, rnd(5), b, cap);
     default: return svc_encode_error(rnd(4), b, cap);
     }
 }
