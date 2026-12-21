@@ -2,8 +2,18 @@
 #include <shlwapi.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <wchar.h>
 
 #pragma comment(lib, "version.lib")
+
+/* `val` points into the exe's version resource: a malformed one needn't be
+ * NUL-terminated, so never read past the `vlen` chars it declares. */
+static void copy_value(wchar_t *dst, int cap, const wchar_t *val, UINT vlen)
+{
+    size_t n = wcsnlen(val, vlen < (UINT)cap ? vlen : (size_t)cap - 1);
+    wmemcpy(dst, val, n);
+    dst[n] = L'\0';
+}
 
 void extract_pe_metadata(const wchar_t *exe_path,
                          wchar_t *company, int company_len,
@@ -54,20 +64,18 @@ void extract_pe_metadata(const wchar_t *exe_path,
             _snwprintf(sub, 128, L"\\StringFileInfo\\%04x%04x\\CompanyName",
                        langs[i][0], langs[i][1]);
             if (VerQueryValueW(buf, sub, &val, &vlen) && vlen > 0)
-                wcsncpy(company, (wchar_t *)val, company_len - 1);
+                copy_value(company, company_len, (const wchar_t *)val, vlen);
         }
 
         if (desc[0] == L'\0') {
             _snwprintf(sub, 128, L"\\StringFileInfo\\%04x%04x\\FileDescription",
                        langs[i][0], langs[i][1]);
             if (VerQueryValueW(buf, sub, &val, &vlen) && vlen > 0)
-                wcsncpy(desc, (wchar_t *)val, desc_len - 1);
+                copy_value(desc, desc_len, (const wchar_t *)val, vlen);
         }
 
         if (company[0] != L'\0' && desc[0] != L'\0') break;
     }
 
-    company[company_len - 1] = L'\0';
-    desc[desc_len - 1] = L'\0';
     free(buf);
 }

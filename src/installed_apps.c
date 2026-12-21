@@ -127,8 +127,6 @@ static void append_entry(Segment *idx, const wchar_t *name,
         wcsncpy(e->description, name, 255);
     }
     e->description[255] = L'\0';
-
-    idx->count++;
 }
 
 typedef struct {

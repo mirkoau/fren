@@ -167,8 +167,15 @@ static bool ensure_started(void)
         InitializeCriticalSection(&E.cs);
         E.cs_init = true;
     }
+    if (E.thread) {
+        /* An earlier start is still pending, or exited without a window. */
+        if (WaitForSingleObject(E.thread, 0) != WAIT_OBJECT_0) return false;
+        CloseHandle(E.thread);
+        E.thread = NULL;
+    }
     if (!E.ready) E.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!E.reply) E.reply = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!E.ready || !E.reply) return false;
     ResetEvent(E.ready);
     E.quit = 0;
     E.thread = CreateThread(NULL, 0, reply_thread, NULL, 0, NULL);

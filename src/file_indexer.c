@@ -95,12 +95,14 @@ static void norm_root(const wchar_t *in, wchar_t *out)
     if (n == 2 && out[1] == L':') { out[2] = L'\\'; out[3] = L'\0'; }
 }
 
-static void join_path(const wchar_t *root, const wchar_t *rel, wchar_t *out, int cap)
+/* Returns false (with a truncated `out`) when the path doesn't fit. */
+static bool join_path(const wchar_t *root, const wchar_t *rel, wchar_t *out, int cap)
 {
     size_t rl = wcslen(root);
     const wchar_t *sep = (rl > 0 && root[rl - 1] == L'\\') ? L"" : L"\\";
-    _snwprintf(out, (size_t)cap, L"%ls%ls%ls", root, sep, rel);
+    int n = _snwprintf(out, (size_t)cap, L"%ls%ls%ls", root, sep, rel);
     out[cap - 1] = L'\0';
+    return n >= 0 && n < cap;
 }
 
 static bool is_excluded(const wchar_t *full)
@@ -307,7 +309,7 @@ static void run_dir_job(const DirJob *j)
     FileStore s;
     FileCrawlOpts o = { .cancel = &g.cancel, .exclude = g.ex_ptrs, .n_exclude = g.opts.exclude_count, .threads = 1 };
 
-    join_path(r->path, j->rel, full, MAX_PATH);
+    if (!join_path(r->path, j->rel, full, MAX_PATH)) return;   /* a cut path names another directory */
     fs_init(&s);
     if (fs_add(&s, FS_NONE, L"x", 1, FILE_REC_DIR) != FS_NONE &&
         file_crawl_subtree(&s, 0, full, &o)) {
@@ -335,10 +337,10 @@ static void flush_events(EvList *l)
         for (int i = 0; i < l->n; i++) {
             const Ev *e = &l->v[i];
             wchar_t full[MAX_PATH];
-            join_path(g.roots[e->root].path, e->rel, full, MAX_PATH);
+            bool fits = join_path(g.roots[e->root].path, e->rel, full, MAX_PATH);
             if (is_excluded(full)) { skip[i] = true; continue; }
             if (e->action == FILE_ACTION_ADDED || e->action == FILE_ACTION_RENAMED_NEW_NAME) {
-                DWORD a = GetFileAttributesW(full);
+                DWORD a = fits ? GetFileAttributesW(full) : INVALID_FILE_ATTRIBUTES;
                 if (a == INVALID_FILE_ATTRIBUTES) skip[i] = true;   /* already gone again */
                 else flags[i] = file_watch_flags_from_attrs(a);
             }
@@ -630,8 +632,8 @@ void file_indexer_start(const FileIndexerOpts *opts)
     g.done_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
     g.thread = CreateThread(NULL, 0, indexer_proc, NULL, 0, NULL);
     if (!g.thread) {
-        CloseHandle(g.stop_ev);
-        CloseHandle(g.done_ev);
+        if (g.stop_ev) CloseHandle(g.stop_ev);
+        if (g.done_ev) CloseHandle(g.done_ev);
     }
 }
 

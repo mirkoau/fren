@@ -18,6 +18,7 @@ int test_theme_run(void);
 int test_frequent_run(void);
 int test_index_cache_run(void);
 int test_steam_appinfo_run(void);
+int test_steam_vdf_run(void);
 int test_strconv_run(void);
 int test_icon_cache_run(void);
 int test_segments_run(void);
@@ -83,6 +84,7 @@ static void remove_private_data_dir(void)
 
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);   /* keep the output of a crashing test (e.g. an ASan abort) */
     int failures = 0;
     printf("=== fren Tests ===\n\n");
 
@@ -107,6 +109,7 @@ int main(void)
     failures += test_frequent_run();
     failures += test_index_cache_run();
     failures += test_steam_appinfo_run();
+    failures += test_steam_vdf_run();
     failures += test_strconv_run();
     failures += test_icon_cache_run();
     failures += test_segments_run();

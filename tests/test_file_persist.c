@@ -228,6 +228,24 @@ static int test_volume_serial_mismatch(void)
     return fails;
 }
 
+/* The padding after an odd-sized root list can end past the data: the cursor must not
+ * treat the negative remainder as a huge one. */
+static int test_padding_past_end(void)
+{
+    int fails = 0;
+    printf("  test_padding_past_end...\n");
+    uint32_t img[12] = { 0x464E5246u, 1, 1, 0x100000, 0, 1, L'C', 111, 0, 0, 0 };
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < sizeof(img) - 4; i++) { h ^= ((uint8_t *)img)[i]; h *= 16777619u; }
+    img[11] = h;
+    FileStore fs;
+    FileRootMeta lr[4];
+    int ln = -1;
+    ASSERT(!file_persist_load_buffer((const uint8_t *)img, sizeof(img), &fs, lr, 4, &ln, serial_both_ok) &&
+           fs.count == 0 && ln == 0, "records past the end -> empty");
+    return fails;
+}
+
 int test_file_persist_run(void)
 {
     int fails = 0;
@@ -236,6 +254,7 @@ int test_file_persist_run(void)
     fails += test_empty_store();
     fails += test_corruption();
     fails += test_volume_serial_mismatch();
+    fails += test_padding_past_end();
     printf("[file_persist] %d failures\n\n", fails);
     return fails;
 }

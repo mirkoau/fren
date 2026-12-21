@@ -169,7 +169,7 @@ void fs_trim(FileStore *fs)
         if (n) fs->names = n;
         wchar_t *f = (wchar_t *)realloc(fs->folded, (size_t)fs->names_len * sizeof(wchar_t));
         if (f) fs->folded = f;
-        if (n && f) fs->names_cap = fs->names_len;
+        if (n || f) fs->names_cap = fs->names_len;   /* never more than the smaller pool holds */
     }
 }
 

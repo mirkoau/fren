@@ -31,7 +31,7 @@ static int test_tree_and_paths(void)
     ASSERT(fs_full_path(&fs, f2, p, 260) > 0 && wcscmp(p, L"D:\\data\\a.bin") == 0, "root without backslash");
     ASSERT(fs_full_path(&fs, root, p, 260) == 3 && wcscmp(p, L"C:\\") == 0, "root path itself");
     ASSERT(fs.live == 5 && fs.count == 5, "live count");
-    ASSERT(sizeof(FileRec) == 16, "FileRec is 16 bytes");
+    _Static_assert(sizeof(FileRec) == 16, "FileRec is 16 bytes");
     ASSERT(fs.recs[doc].ext_hash != 0 && fs.recs[users].ext_hash == 0, "ext hash set for files only");
 
     ASSERT(fs_find_child(&fs, users, L"report.txt", 10) == doc, "find_child is case-insensitive");
@@ -52,7 +52,7 @@ static int test_long_path_rejected(void)
     fs_init(&fs);
     uint32_t r = add(&fs, FS_NONE, L"C:\\", FILE_REC_DIR);
     uint32_t f = add(&fs, r, L"abcdefghij", 0);
-    wchar_t p[13];
+    wchar_t p[14];
     ASSERT(fs_full_path(&fs, f, p, 13) == -1, "13-char path does not fit in cap 13");
     ASSERT(fs_full_path(&fs, f, p, 14) == 13, "fits in cap 14");
     fs_free(&fs);

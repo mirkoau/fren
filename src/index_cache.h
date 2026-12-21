@@ -23,6 +23,12 @@
 bool index_cache_load(Index *idx);
 bool index_cache_load_from(Index *idx, const wchar_t *bin_path);
 
+/* The pure halves of the above (no I/O): serialize returns a heap buffer (caller
+   frees) or NULL on OOM; load_buffer returns true iff the image is well-formed (it
+   may hold 0 entries), else leaves idx->count == 0. */
+unsigned char *index_cache_serialize(const Index *idx, size_t *len_out);
+bool index_cache_load_buffer(Index *idx, const unsigned char *data, size_t len);
+
 /* Legacy JSON snapshot loader (versions 1-2), used for the one-time migration. */
 bool index_cache_load_json_from(Index *idx, const wchar_t *json_path);
 

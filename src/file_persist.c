@@ -5,6 +5,7 @@
 
 #define MAGIC 0x464E5246u   /* "FRNF" little-endian */
 #define VERSION 1u
+#define MIN_FILE_BYTES 28            /* header, padding, checksum */
 #define MAX_FILE_BYTES (3ull << 30)
 
 typedef struct Writer {
@@ -178,7 +179,7 @@ typedef struct Cur {
 
 static const void *cur_take(Cur *c, size_t n)
 {
-    if (c->bad || n > c->end - c->pos) { c->bad = true; return NULL; }
+    if (c->bad || c->pos > c->end || n > c->end - c->pos) { c->bad = true; return NULL; }
     const void *r = c->p + c->pos;
     c->pos += n;
     return r;
@@ -207,7 +208,7 @@ static uint8_t *read_whole(const wchar_t *path, size_t *len_out)
     uint8_t *buf = NULL;
     if (_fseeki64(f, 0, SEEK_END) != 0) goto fail;
     __int64 sz = _ftelli64(f);
-    if (sz < 28 || (unsigned __int64)sz > MAX_FILE_BYTES) goto fail;
+    if (sz < MIN_FILE_BYTES || (unsigned __int64)sz > MAX_FILE_BYTES) goto fail;
     if (_fseeki64(f, 0, SEEK_SET) != 0) goto fail;
     buf = (uint8_t *)malloc((size_t)sz);
     if (!buf || fread(buf, 1, (size_t)sz, f) != (size_t)sz) { free(buf); buf = NULL; goto fail; }
@@ -219,12 +220,10 @@ fail:
     return buf;
 }
 
-bool file_persist_load(const wchar_t *path, FileStore *fs, FileRootMeta *roots, int max_roots,
-                       int *n_roots, FileSerialFn serial_fn)
+bool file_persist_load_buffer(const uint8_t *buf, size_t len, FileStore *fs, FileRootMeta *roots,
+                              int max_roots, int *n_roots, FileSerialFn serial_fn)
 {
     bool ok = false;
-    size_t len = 0;
-    uint8_t *buf = NULL;
     FileRec *rec_copy = NULL;
     uint8_t *drop = NULL;
     uint32_t *remap = NULL;
@@ -236,9 +235,7 @@ bool file_persist_load(const wchar_t *path, FileStore *fs, FileRootMeta *roots, 
     if (n_roots) *n_roots = 0;
     if (!serial_fn) serial_fn = file_persist_volume_serial;
 
-    buf = read_whole(path, &len);
-    if (!buf) return false;
-
+    if (len < MIN_FILE_BYTES) return false;
     uint32_t stored;
     memcpy(&stored, buf + len - 4, 4);
     if (fnv_update(2166136261u, buf, len - 4) != stored) goto cleanup;
@@ -328,6 +325,18 @@ cleanup:
     free(rec_copy);
     free(remap);
     free(drop);
+    return ok;
+}
+
+bool file_persist_load(const wchar_t *path, FileStore *fs, FileRootMeta *roots, int max_roots,
+                       int *n_roots, FileSerialFn serial_fn)
+{
+    size_t len = 0;
+    fs_init(fs);
+    if (n_roots) *n_roots = 0;
+    uint8_t *buf = read_whole(path, &len);
+    if (!buf) return false;
+    bool ok = file_persist_load_buffer(buf, len, fs, roots, max_roots, n_roots, serial_fn);
     free(buf);
     return ok;
 }
