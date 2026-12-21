@@ -2,6 +2,8 @@
 #include <string.h>
 #include <windows.h>
 #include "installed_apps.h"
+#include "segments.h"
+#include "dedup.h"
 
 #define ASSERT(cond, msg) do { \
     if (!(cond)) { \
@@ -133,6 +135,31 @@ static int test_is_junk_exe(void)
     return fails;
 }
 
+/* The scan used to bump count again after segment_push, so every app was followed by
+ * a phantom entry holding whatever the segment's buffer contained. */
+static int test_scan_has_no_phantom_entries(void)
+{
+    int fails = 0;
+    printf("  test_scan_has_no_phantom_entries...\n");
+
+    Segment seg;
+    segment_init(&seg);
+    IndexEntry *stale;
+    while (seg.count < 4096 && (stale = segment_push(&seg)) != NULL)
+        wcscpy_s(stale->name, 260, L"stale");
+    segment_clear(&seg);
+
+    DedupSet *dedup = dedup_create();
+    installed_apps_scan(&seg, dedup);   /* read-only registry walk */
+    int bad = 0;
+    for (int i = 0; i < seg.count; i++)
+        if (seg.entries[i].path[0] == L'\0' || wcscmp(seg.entries[i].name, L"stale") == 0) bad++;
+    ASSERT(bad == 0, "every counted entry was written by the scan");
+    dedup_destroy(dedup);
+    segment_free(&seg);
+    return fails;
+}
+
 int test_installed_apps_run(void)
 {
     int fails = 0;
@@ -140,6 +167,7 @@ int test_installed_apps_run(void)
     fails += test_should_include();
     fails += test_parse_display_icon();
     fails += test_is_junk_exe();
+    fails += test_scan_has_no_phantom_entries();
     printf("[installed_apps] %d failures\n\n", fails);
     return fails;
 }

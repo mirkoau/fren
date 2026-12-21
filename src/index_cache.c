@@ -49,10 +49,8 @@ static size_t wlen_clamped(const wchar_t *s, size_t cap)
     return n > cap ? cap : n;
 }
 
-bool index_cache_save_to(const Index *idx, const wchar_t *bin_path)
+unsigned char *index_cache_serialize(const Index *idx, size_t *len_out)
 {
-    if (!idx) return false;
-
     size_t total = HEADER_SIZE;
     for (int i = 0; i < idx->count; i++) {
         const IndexEntry *e = &idx->entries[i];
@@ -63,7 +61,7 @@ bool index_cache_save_to(const Index *idx, const wchar_t *bin_path)
     }
 
     unsigned char *buf = (unsigned char *)malloc(total);
-    if (!buf) return false;
+    if (!buf) return NULL;
 
     unsigned char *w = buf + HEADER_SIZE;
     for (int i = 0; i < idx->count; i++) {
@@ -88,6 +86,18 @@ bool index_cache_save_to(const Index *idx, const wchar_t *bin_path)
     memcpy(buf + 4, &version, 4);
     memcpy(buf + 8, &count, 4);
     memcpy(buf + 12, &hash, 8);
+    *len_out = total;
+    return buf;
+}
+
+bool index_cache_save_to(const Index *idx, const wchar_t *bin_path)
+{
+    if (!idx) return false;
+    size_t total = 0;
+    unsigned char *buf = index_cache_serialize(idx, &total);
+    if (!buf) return false;
+    uint64_t hash;
+    memcpy(&hash, buf + 12, 8);
 
     bool written = false;
     if (hash == g_last_hash && _wcsicmp(g_last_path, bin_path) == 0 && file_exists(bin_path)) {
@@ -127,30 +137,11 @@ static void take_string(const unsigned char **r, size_t n, wchar_t *dst)
     *r += n * 2;
 }
 
-bool index_cache_load_from(Index *idx, const wchar_t *bin_path)
+/* Records only; the header's hash has been checked by the caller. */
+static bool parse_records(Index *idx, const unsigned char *r, const unsigned char *end, uint32_t count)
 {
-    if (!idx) return false;
-    idx->count = 0;   /* reset up front so all fail-soft paths land at 0 */
-
-    size_t len = 0;
-    unsigned char *data = (unsigned char *)file_read_all(bin_path, &len);
-    if (!data) return false;
-
-    bool ok = false;
-    if (len < HEADER_SIZE || memcmp(data, INDEX_CACHE_MAGIC, 4) != 0) goto done;
-
-    uint32_t version, count;
-    uint64_t hash;
-    memcpy(&version, data + 4, 4);
-    memcpy(&count, data + 8, 4);
-    memcpy(&hash, data + 12, 8);
-    if (version != INDEX_CACHE_VERSION || count > MAX_INDEX_ENTRIES) goto done;
-    if (fnv1a64(data + HEADER_SIZE, len - HEADER_SIZE) != hash) goto done;
-
-    const unsigned char *r = data + HEADER_SIZE;
-    const unsigned char *end = data + len;
     for (uint32_t i = 0; i < count; i++) {
-        if ((size_t)(end - r) < RECORD_FIXED_SIZE) { idx->count = 0; goto done; }
+        if ((size_t)(end - r) < RECORD_FIXED_SIZE) return false;
         IndexEntry *e = &idx->entries[idx->count];
         memset(e, 0, sizeof(*e));
         e->type = r[0];
@@ -160,9 +151,9 @@ bool index_cache_load_from(Index *idx, const wchar_t *bin_path)
         r += RECORD_FIXED_SIZE;
 
         if (l[0] > NAME_MAX_CH || l[1] > PATH_MAX_CH || l[2] > COMP_MAX_CH ||
-            l[3] > DESC_MAX_CH || l[4] > PATH_MAX_CH || l[5] > ALT_MAX_CH) { idx->count = 0; goto done; }
+            l[3] > DESC_MAX_CH || l[4] > PATH_MAX_CH || l[5] > ALT_MAX_CH) return false;
         size_t need = 2 * ((size_t)l[0] + l[1] + l[2] + l[3] + l[4] + l[5]);
-        if ((size_t)(end - r) < need) { idx->count = 0; goto done; }
+        if ((size_t)(end - r) < need) return false;
 
         take_string(&r, l[0], e->name);
         take_string(&r, l[1], e->path);
@@ -173,17 +164,47 @@ bool index_cache_load_from(Index *idx, const wchar_t *bin_path)
 
         if (e->path[0]) idx->count++;   /* path is the launch unit; skip empty */
     }
-    if (r != end) { idx->count = 0; goto done; }   /* trailing garbage */
+    return r == end;   /* no trailing garbage */
+}
 
+bool index_cache_load_buffer(Index *idx, const unsigned char *data, size_t len)
+{
+    idx->count = 0;   /* all fail-soft paths land at 0 */
+    if (len < HEADER_SIZE || memcmp(data, INDEX_CACHE_MAGIC, 4) != 0) return false;
+
+    uint32_t version, count;
+    uint64_t hash;
+    memcpy(&version, data + 4, 4);
+    memcpy(&count, data + 8, 4);
+    memcpy(&hash, data + 12, 8);
+    if (version != INDEX_CACHE_VERSION || count > MAX_INDEX_ENTRIES) return false;
+    if (fnv1a64(data + HEADER_SIZE, len - HEADER_SIZE) != hash) return false;
+
+    if (!parse_records(idx, data + HEADER_SIZE, data + len, count)) {
+        idx->count = 0;
+        return false;
+    }
     index_finalize(idx);
-    g_last_hash = hash;
-    wcsncpy(g_last_path, bin_path, MAX_PATH - 1);
-    g_last_path[MAX_PATH - 1] = L'\0';
-    ok = idx->count > 0;
+    return true;
+}
 
-done:
+bool index_cache_load_from(Index *idx, const wchar_t *bin_path)
+{
+    if (!idx) return false;
+    idx->count = 0;
+
+    size_t len = 0;
+    unsigned char *data = (unsigned char *)file_read_all(bin_path, &len);
+    if (!data) return false;
+
+    bool ok = index_cache_load_buffer(idx, data, len);
+    if (ok) {
+        memcpy(&g_last_hash, data + 12, 8);
+        wcsncpy(g_last_path, bin_path, MAX_PATH - 1);
+        g_last_path[MAX_PATH - 1] = L'\0';
+    }
     free(data);
-    return ok;
+    return ok && idx->count > 0;
 }
 
 bool index_cache_load_json_from(Index *idx, const wchar_t *json_path)

@@ -3,6 +3,22 @@ project(fren C CXX)
 
 set(CMAKE_C_STANDARD 17)
 
+option(FREN_ASAN "Build fren_tests with AddressSanitizer (see tests/fuzz/README.md)" OFF)
+option(FREN_FUZZ "Build the libFuzzer targets in tests/fuzz (see its README.md)" OFF)
+if(MSVC AND (FREN_ASAN OR FREN_FUZZ))
+    string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")   # incompatible with ASan
+endif()
+
+# ASan for one target; the runtime DLL lives next to cl.exe, so put it beside the exe.
+function(fren_enable_asan target)
+    target_compile_options(${target} PRIVATE /fsanitize=address /Zi)
+    target_link_options(${target} PRIVATE /INCREMENTAL:NO /DEBUG)
+    get_filename_component(cl_dir "${CMAKE_C_COMPILER}" DIRECTORY)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${cl_dir}/clang_rt.asan_dynamic-x86_64.dll" $<TARGET_FILE_DIR:${target}> VERBATIM)
+endfunction()
+
 add_executable(fren WIN32
     src/main.c
     src/window.c
@@ -112,6 +128,7 @@ add_executable(fren_tests
     tests/test_frequent.c
     tests/test_index_cache.c
     tests/test_steam_appinfo.c
+    tests/test_steam_vdf.c
     tests/test_strconv.c
     tests/test_icon_cache.c
     tests/test_segments.c
@@ -220,6 +237,20 @@ add_executable(ui_harness EXCLUDE_FROM_ALL tools/ui_harness.c ${FREN_UI_SOURCES}
 target_include_directories(ui_harness PRIVATE src vendor ${CMAKE_BINARY_DIR}/gen)
 target_link_libraries(ui_harness PRIVATE $<TARGET_PROPERTY:fren,LINK_LIBRARIES>)
 target_compile_definitions(ui_harness PRIVATE FREN_TESTS $<TARGET_PROPERTY:fren,COMPILE_DEFINITIONS>)
+
+if(MSVC)
+    foreach(t fren fren_tests fren_svc ui_harness)
+        target_compile_options(${t} PRIVATE /W4)
+    endforeach()
+    set_source_files_properties(vendor/cJSON.c PROPERTIES COMPILE_OPTIONS /W3)
+    if(FREN_ASAN)
+        fren_enable_asan(fren_tests)
+    endif()
+endif()
+
+if(FREN_FUZZ)
+    add_subdirectory(tests/fuzz)
+endif()
 
 enable_testing()
 add_test(NAME unit_tests COMMAND fren_tests)

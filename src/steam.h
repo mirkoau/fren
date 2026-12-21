@@ -12,6 +12,21 @@ struct DedupSet;
  * Steam installation directory (no trailing backslash) on success. */
 bool steam_detect(wchar_t *out_install_path, size_t cap);
 
+typedef struct {
+    wchar_t path[MAX_PATH];
+} SteamLibrary;
+
+/* Pure: extracts the library folders (no trailing backslash, no duplicates) from the
+ * text of a libraryfolders.vdf. Returns the count written to libs (<= max_libs). */
+int steam_parse_library_folders(const char *buf, size_t size,
+                                SteamLibrary *libs, int max_libs);
+
+/* Pure: reads appid / name / installdir from the text of an appmanifest_*.acf.
+ * Returns true iff a non-zero appid and a name were found (installdir may be ""). */
+bool steam_parse_manifest(const char *buf, size_t size, unsigned *out_appid,
+                          wchar_t *out_name, size_t name_cap,
+                          wchar_t *out_installdir, size_t installdir_cap);
+
 /* Writes up to `cap` Steam library folder paths (no trailing backslash) to out
  * and returns how many. Games live in <path>\steamapps. */
 int steam_library_paths(const wchar_t *steam_install_path,

@@ -1,6 +1,7 @@
 #include "system_shortcuts.h"
 #include "icon_util.h"
 #include <shellapi.h>
+#include <stdio.h>
 #include <string.h>
 
 typedef enum { SC_URI, SC_SYSTEM_PATH } ShortcutKind;

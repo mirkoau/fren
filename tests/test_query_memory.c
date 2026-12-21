@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
 #include <windows.h>
 #include "file_util.h"
 #include "query_memory.h"
@@ -261,14 +262,18 @@ static int test_eviction_at_cap(void)
     query_memory_init(qm);
 
     /* Fill to cap with very old timestamps (cold entries). */
-    wchar_t q[64];
-    wchar_t p[64];
     ULONGLONG very_old = FAKE_NOW - 365ULL * 86400ULL * 2ULL; /* 2 years old */
-    for (int i = 0; i < MAX_QUERY_MEMORY_ENTRIES; i++) {
-        swprintf(q, 64, L"q%05d", i);
-        swprintf(p, 64, L"C:\\fake\\p%05d.exe", i);
-        query_memory_record_at(qm, q, p, very_old);
+    /* In memory: record_at rewrites the whole file each time, which made this
+     * test take most of the suite's run time (minutes under ASan). */
+    for (int i = 0; i < MAX_QUERY_MEMORY_ENTRIES - 1; i++) {
+        QueryMemoryEntry *e = &qm->entries[i];
+        swprintf(e->query, MAX_PIN_QUERY_LEN, L"q%05d", i);
+        swprintf(e->path, MAX_PATH, L"C:\\fake\\p%05d.exe", i);
+        e->timestamps[0] = very_old;
+        e->count = 1;
     }
+    qm->count = MAX_QUERY_MEMORY_ENTRIES - 1;
+    query_memory_record_at(qm, L"qlast", L"C:\\fake\\last.exe", very_old);
     ASSERT(qm->count == MAX_QUERY_MEMORY_ENTRIES, "filled to cap");
 
     /* Add one more with a fresh timestamp — the coldest should be evicted. */
