@@ -119,6 +119,22 @@ static int test_changes(void)
     return fails;
 }
 
+/* With the real 30 s between looks at the folders: nothing may wait for the next one. */
+static int test_prompt(void)
+{
+    int fails = 0;
+    printf("  test_prompt...\n");
+    content_indexer_set_timing(30, 200, 30000);
+    tree_write(L"p\\one.txt", "first");
+    start(L"p", NULL);
+    SOON(idle() && has(L"p\\one.txt", "first"), "the last file is stored at once");
+    tree_write(L"p\\two.txt", "second");
+    SOON(idle() && has(L"p\\two.txt", "second"), "and so is a later one");
+    content_indexer_stop();
+    content_indexer_set_timing(30, 200, 100);
+    return fails;
+}
+
 static int test_restart(void)
 {
     int fails = 0;
@@ -245,6 +261,7 @@ int test_content_indexer_run(void)
     int fails = 0;
     printf("[content_indexer]\n");
     content_indexer_set_timing(30, 200, 100);
+    fails += test_prompt();
     fails += test_changes();
     fails += test_restart();
     fails += test_locked();

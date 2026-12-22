@@ -520,6 +520,7 @@ static void look_at_due(ULONGLONG now)
 
 static DWORD wait_ms(ULONGLONG now)
 {
+    if (g.status.state != CI_IDLE && g.status.state != CI_PAUSED) return 0;   /* the last file isn't committed yet */
     if (!queue_empty() && !extract_client_paused(g.client)) return 0;
     ULONGLONG at = g.poll_at;
     for (int i = 0; i < g.n_pending; i++) if (g.pending[i].due < at) at = g.pending[i].due;
