@@ -78,6 +78,8 @@ add_executable(fren WIN32
     src/doc_text.c
     src/content_view.c
     src/content_db.c
+    src/code_tint.c
+    src/preview_layout.c
     src/doc_glyphs.c
     src/content_search.c
     src/content_match.c
@@ -192,6 +194,8 @@ add_executable(fren_tests
     tests/test_motion.c
     tests/test_dpi.c
     tests/test_content_db.c
+    tests/test_code_tint.c
+    tests/test_preview_layout.c
     tests/test_doc_glyphs.c
     tests/test_content_search.c
     tests/test_content_match.c
@@ -203,6 +207,8 @@ add_executable(fren_tests
     tests/test_extract.c
     src/doc_text.c
     src/content_db.c
+    src/code_tint.c
+    src/preview_layout.c
     src/doc_glyphs.c
     src/content_search.c
     src/content_match.c

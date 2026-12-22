@@ -90,7 +90,7 @@ static void draw_snippet(const Fade *f, GfxSurface *g, const ContentRow *r, int 
                  current ? tone_argb(f, argb_from(color, 0xFF)) : tone(f, color));
         if (hit && !current)
             gfx_line(g, (float)x, (float)(y + ascent) + PXF(3), (float)t.right, (float)(y + ascent) + PXF(3),
-                     tone_argb(f, argb_from(color, 0xFF)), PXF(1.5f));
+                     tone_argb(f, c->match_fill), PXF(1.5f));
         x += w + (current ? pad : 0);
         at = end;
         h += hit;
