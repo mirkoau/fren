@@ -675,6 +675,13 @@ static DWORD fade_argb(DWORD c, float t)
     return lerp_argb(c & 0x00FFFFFFu, c, t);
 }
 
+/* Between two greys. */
+static COLORREF lerp_txt(COLORREF a, COLORREF b, float t)
+{
+    int v = (int)(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * t + 0.5f);
+    return RGB(v, v, v);
+}
+
 /* Ease-in-out cubic: accelerate from rest, settle into the new state. */
 static float ease_io_cubic(float t)
 {
@@ -684,15 +691,11 @@ static float ease_io_cubic(float t)
 }
 
 /* t is the eased slide position: 0 = off (knob left), 1 = on (knob right). */
-static void draw_toggle(GfxSurface *g, const RECT *r, float t, bool disabled, float hover)
+static void draw_toggle(GfxSurface *g, const RECT *r, float t, float enabled, float hover)
 {
-    DWORD track, knob;
-    if (disabled) {
-        track = 0x14000000u; knob = 0x66DFDFDFu; t = 0.0f;
-    } else {
-        track = lerp_argb(SET_ARGB_TOG_OFF_TRACK, SET_ARGB_TOG_ON_TRACK, t);
-        knob  = lerp_argb(SET_ARGB_TOG_OFF_KNOB,  SET_ARGB_TOG_ON_KNOB,  t);
-    }
+    bool disabled = enabled <= 0.0f;
+    DWORD track = lerp_argb(0x14000000u, lerp_argb(SET_ARGB_TOG_OFF_TRACK, SET_ARGB_TOG_ON_TRACK, t), enabled);
+    DWORD knob  = lerp_argb(0x66DFDFDFu, lerp_argb(SET_ARGB_TOG_OFF_KNOB,  SET_ARGB_TOG_ON_KNOB,  t), enabled);
     fill_rr(g, r, SET_TOGGLE_R, track);
     /* Hover over the track only (before the knob). Off toggles preview the
      * accent with a slight orange tint; on toggles keep the unified dark
@@ -908,17 +911,17 @@ static void paint_content_text(SettingsState *st, GfxSurface *g)
 {
     static const wchar_t *titles[CONTENT_ROWS] = { L"Search inside files", L"Show text matches in normal results" };
     static const wchar_t *descs[CONTENT_ROWS] = {
-        L"Type ? and some words to find documents, notes, code and PDFs by what is written in them.",
-        L"Also list documents that contain your words below apps and files, without typing ?."
+        L"Type ? and some words to find documents, code and PDFs by their text.",
+        L"Also list them below apps and files, without typing ?."
     };
     int right = SET_ROW_RIGHT - SET_TOGGLE_W - SP(12);
     for (int i = 0; i < CONTENT_ROWS; i++) {
         int y = files_row_top(i);
-        bool dim = i == 1 && !st->cfg->content_search;
+        float on = i == 1 ? st->tog_pos[SET_TOG_CONTENT] : 1.0f;   /* fades with the toggle it depends on */
         RECT t = { SET_CONTENT_X, y, right, y + GEN_TITLE_H };
-        text(g, FONT_BODY, titles[i], t, 0, dim ? SET_TXT_40 : SET_TXT_WHITE);
+        text(g, FONT_BODY, titles[i], t, 0, lerp_txt(SET_TXT_40, SET_TXT_WHITE, on));
         RECT d = { SET_CONTENT_X, y + GEN_TITLE_H, right, y + GEN_TITLE_H + 2 * GEN_DESC_LH };
-        text(g, FONT_BODY, descs[i], d, GFX_WRAP, dim ? SET_TXT_40 : SET_TXT_60);
+        text(g, FONT_BODY, descs[i], d, GFX_WRAP, lerp_txt(SET_TXT_40, SET_TXT_60, on));
     }
     wchar_t status[256];
     content_status_line(st, status, ARRAYSIZE(status));
@@ -971,18 +974,18 @@ static void draw_list_row(GfxSurface *g, const RECT *r, const wchar_t *label,
 }
 
 /* Shared surface of the action buttons and Revert. */
-static void draw_button_bg(GfxSurface *g, const RECT *r, float hover, bool disabled)
+static void draw_button_bg(GfxSurface *g, const RECT *r, float hover, float enabled)
 {
-    fill_rr(g, r, SET_BTN_R, disabled ? 0x14000000u
-                             : lerp_argb(SET_ARGB_REVERT_BG, SET_ARGB_HOVER_DARK, hover));
+    fill_rr(g, r, SET_BTN_R, lerp_argb(0x14000000u, lerp_argb(SET_ARGB_REVERT_BG, SET_ARGB_HOVER_DARK, hover), enabled));
     border_rr(g, r, SET_BTN_R, SET_ARGB_REVERT_BORDER);
 }
 
 static void draw_button(GfxSurface *g, const RECT *r, const wchar_t *label, int icon,
-                        float hover, bool disabled)
+                        float hover, float enabled)
 {
+    bool disabled = enabled <= 0.0f;
     /* icon: 0 none, 1 plus, 2 minus */
-    draw_button_bg(g, r, hover, disabled);
+    draw_button_bg(g, r, hover, enabled);
     int text_x = r->left + SET_BTN_PX;
     if (icon) {
         float cx = (float)(text_x + SET_BTN_ICON / 2) + 0.5f;   /* a pixel's centre */
@@ -994,7 +997,7 @@ static void draw_button(GfxSurface *g, const RECT *r, const wchar_t *label, int 
         text_x += SET_BTN_ICON + SET_BTN_ICON_GAP;
     }
     RECT t = { text_x, r->top, r->right, r->bottom };
-    text(g, FONT_BODY, label, t, GFX_VCENTER, disabled ? SET_TXT_40 : SET_TXT_80);
+    text(g, FONT_BODY, label, t, GFX_VCENTER, lerp_txt(SET_TXT_40, SET_TXT_80, enabled));
 }
 
 static void draw_scroll(GfxSurface *g, int page, const RECT *thumb)
@@ -1069,7 +1072,8 @@ void settings_draw(SettingsState *st, GfxSurface *g)
         case SI_NAV:    draw_nav(g, st, it); break;
         case SI_REVERT: draw_revert(g, st, &it->rect); break;
         case SI_TOGGLE:
-            draw_toggle(g, &it->rect, st->tog_pos[it->index], it->disabled,
+            draw_toggle(g, &it->rect, st->tog_pos[it->index],
+                        it->index == SET_TOG_MIXED ? st->tog_pos[SET_TOG_CONTENT] : 1.0f,
                         hover_amount(st, SI_TOGGLE, it->index));
             break;
         case SI_PILL:
@@ -1102,7 +1106,9 @@ void settings_draw(SettingsState *st, GfxSurface *g)
             default: lbl = L""; icon = 0; break;
             }
             draw_button(g, &it->rect, lbl, icon,
-                        hover_amount(st, SI_BUTTON, it->index), it->disabled);
+                        hover_amount(st, SI_BUTTON, it->index),
+                        it->index == SET_BTN_INDEX_REBUILD && !st->actions.rebuild_index ? st->tog_pos[SET_TOG_CONTENT]
+                                                                                         : it->disabled ? 0.0f : 1.0f);
             break;
         }
         case SI_TEXT_SLOT: {
@@ -1169,6 +1175,6 @@ static void draw_nav(GfxSurface *g, SettingsState *st, const SettingsItem *it)
 
 static void draw_revert(GfxSurface *g, SettingsState *st, const RECT *r)
 {
-    draw_button_bg(g, r, hover_amount(st, SI_REVERT, 0), false);
+    draw_button_bg(g, r, hover_amount(st, SI_REVERT, 0), 1.0f);
     text(g, FONT_BODY, L"Revert to Default", *r, GFX_CENTER | GFX_VCENTER, SET_TXT_80);
 }

@@ -170,7 +170,7 @@ static void set_state(const wchar_t *query, int row, bool files)
         wcscpy(fs->rows[0].path, L"C:\\Windows\\System32\\a folder\\another rather long folder name\\yet another one\\visual.txt");
         fs->rows[0].score = 500;
         g_win.file_set = fs;
-        merge_file_results(&g_win);
+        merge_result_tiers(&g_win);
     }
     if (g_win.result_count > 0) set_dropdown_visible(&g_win, true);
     g_win.icon_anim_start_tick = 0;
@@ -240,6 +240,18 @@ static void content_state(const wchar_t *query, int row, int first, int count)
         if (DOCS[first + i].count == 17) r->match = 2;
     }
     g_win.selected = row;
+    g_win.tag_tween = (MotionTween){ 1.0f, 1.0f, 0, 0 };
+}
+
+/* Apps and a file by name, then text matches (design frame 04). */
+static void mixed_state(void)
+{
+    set_state(L"visual", 0, true);
+    ContentResultSet *set = (ContentResultSet *)calloc(1, sizeof(*set));
+    if (!set) return;
+    set->gen = g_win.content_gen;
+    for (; set->count < 2; set->count++) fake_doc(&DOCS[set->count], &set->docs[set->count]);
+    on_content_results(&g_win, set);
 }
 
 static void status_state(const wchar_t *query, ContentLine line)
@@ -248,6 +260,8 @@ static void status_state(const wchar_t *query, ContentLine line)
     g_win.content_status = line;
     g_win.content_done = 1240;
     g_win.content_total = 5000;
+    g_win.line_tween = (MotionTween){0};
+    g_win.progress_tween = (MotionTween){ 0.248f, 0.248f, 0, 0 };
 }
 
 static void name_shot(wchar_t *out, int dpi, const wchar_t *what, int c, int s);
@@ -376,6 +390,7 @@ static void shots(int dpi)
             status_state(L"?i", CONTENT_LINE_SHORT);          shot_launcher(dpi, L"status_short", c, s);
             status_state(L"?invoice", CONTENT_LINE_INDEXING); shot_launcher(dpi, L"status_indexing", c, s);
             status_state(L"?zzqx", CONTENT_LINE_NONE);        shot_launcher(dpi, L"status_none", c, s);
+            mixed_state(); shot_launcher(dpi, L"mixed", c, s);
             for (int i = 0; i < (int)ARRAYSIZE(PREVIEWS); i++) shot_preview(dpi, i, c, s);
             g_cfg.content_search = false;
             set_state(L"", 0, false);

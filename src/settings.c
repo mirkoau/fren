@@ -511,6 +511,7 @@ static void settings_on_click(SettingsState *st, HWND hwnd, LPARAM lParam)
         if (settings_dispatch_page(st, it)) {
             if (it->kind == SI_TOGGLE) {
                 settings_anim_kick(st, it->index);
+                if (it->index == SET_TOG_CONTENT) settings_anim_kick(st, SET_TOG_MIXED);
                 SetTimer(hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
             }
             InvalidateRect(hwnd, NULL, TRUE);

@@ -82,7 +82,7 @@ struct LauncherWindow {
     wchar_t    calc_text[64];   /* formatted math result for the calc row + clipboard */
 
     /* File tier: update_results snapshots the app rows here; when the file worker's
-     * FileResultSet for file_gen arrives, merge_file_results rebuilds results[] from
+     * FileResultSet for file_gen arrives, merge_result_tiers rebuilds results[] from
      * these plus the file rows (result_merge.h). */
     SearchResult  app_results[MAX_RESULTS];
     ResultTarget  app_targets[MAX_RESULTS];
@@ -102,6 +102,10 @@ struct LauncherWindow {
     int           browse_doc;
     MotionTween   browse_tween;      /* 0 (content_prev) .. 1 */
     int           wheel_accum;
+    ContentLine   line_prev;         /* what the status line said before */
+    MotionTween   line_tween;        /* 0 (line_prev) .. 1 */
+    MotionTween   progress_tween;    /* the indexing line, 0..1 */
+    MotionTween   tag_tween;         /* "In documents", 0..1 */
 
     bool       dropdown_visible;
     UINT_PTR   dropdown_timer;

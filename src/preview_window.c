@@ -7,6 +7,7 @@
 
 #define TIMER_ID 1
 #define TICK_MS  8
+#define SLIDE    8          /* appears this much closer to the launcher */
 
 typedef struct { PvLayout l; PvKind kind; } Page;
 
@@ -15,11 +16,12 @@ static struct {
     HWND hwnd;
     GfxSurface *surface;
     Page *page, *prev;       /* prev is what fades out */
-    int  w, h;
-    bool shown;
+    RECT rect;               /* where it rests */
+    int  w, h, slide;        /* slide: signed, towards the launcher */
+    bool shown, leaving;
     BYTE alpha, limit;       /* limit: the launcher's own alpha */
     MotionTween swap;        /* prev -> page */
-    MotionTween appear;      /* 0..255 */
+    MotionTween appear;      /* 0..1 */
 } s;
 
 static const wchar_t CLASS[] = L"FrenPreview";
@@ -165,9 +167,14 @@ static void paint(void)
     }
 }
 
-static void apply_alpha(void)
+static void apply_appear(void)
 {
-    BYTE own = (BYTE)motion_value(&s.appear, GetTickCount()), a = own < s.limit ? own : s.limit;
+    float t = motion_value(&s.appear, GetTickCount());
+    BYTE own = (BYTE)(t * 255.0f + 0.5f), a = own < s.limit ? own : s.limit;
+    if (!s.leaving) {
+        int x = s.rect.left + (int)((1.0f - t) * (float)s.slide);
+        SetWindowPos(s.hwnd, NULL, x, s.rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     if (a == s.alpha) return;
     s.alpha = a;
     SetLayeredWindowAttributes(s.hwnd, 0, a, LWA_ALPHA);
@@ -191,10 +198,16 @@ static LRESULT CALLBACK preview_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     }
     case WM_TIMER: {
         DWORD now = GetTickCount();
-        bool swapping = !motion_done(&s.swap, now);
-        if (!swapping && motion_done(&s.appear, now)) KillTimer(hwnd, TIMER_ID);
-        apply_alpha();
-        InvalidateRect(hwnd, NULL, FALSE);
+        static bool was_swapping;
+        bool more = !motion_done(&s.swap, now), swapping = more || was_swapping;   /* the last frame too */
+        was_swapping = more;
+        if (!more && motion_done(&s.appear, now)) KillTimer(hwnd, TIMER_ID);
+        apply_appear();
+        if (s.leaving && motion_done(&s.appear, now)) {
+            preview_window_hide(true);
+            return 0;
+        }
+        if (swapping) InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     }
     case WM_MOUSEWHEEL:
@@ -251,7 +264,7 @@ void preview_window_show(LauncherWindow *win, const ContentDoc *doc, int height)
     GetWindowRect(win->hwnd, &bar);
     if (!GetMonitorInfoW(MonitorFromWindow(win->hwnd, MONITOR_DEFAULTTONEAREST), &mi) ||
         !layout_overlay_rect(&bar, height, &mi.rcWork, win->dpi, &r) || !ready(win) || !create(win)) {
-        preview_window_hide();
+        preview_window_hide(false);
         return;
     }
     Page *next = s.prev;
@@ -269,23 +282,36 @@ void preview_window_show(LauncherWindow *win, const ContentDoc *doc, int height)
     s.w = w;
     s.h = h;
     s.limit = win->fade_timer ? (BYTE)win->fade_alpha : 255;
-    SetWindowPos(s.hwnd, NULL, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    s.rect = r;
+    s.slide = r.left > bar.left ? -PX(SLIDE) : PX(SLIDE);
+    SetWindowPos(s.hwnd, NULL, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (s.shown && s.leaving) motion_to(&s.appear, 1.0f, now, motion_duration(MOTION_OPEN_MS));
+    s.leaving = false;
     if (!s.shown) {
-        s.appear = (MotionTween){ 0.0f, 255.0f, now, motion_duration(MOTION_FADE_IN_MS) };
+        s.appear = (MotionTween){ 0.0f, 1.0f, now, motion_duration(MOTION_OPEN_MS) };
         s.alpha = 1;                 /* anything else than what apply_alpha will find */
         s.shown = true;
         paint();                     /* the first frame is there before the window is */
-        apply_alpha();
+        apply_appear();
         ShowWindow(s.hwnd, SW_SHOWNOACTIVATE);
     }
+    apply_appear();
     SetCoalescableTimer(s.hwnd, TIMER_ID, TICK_MS, NULL, TIMERV_NO_COALESCING);
     InvalidateRect(s.hwnd, NULL, FALSE);
 }
 
-void preview_window_hide(void)
+void preview_window_hide(bool at_once)
 {
     if (!s.shown) return;
-    s.shown = false;
+    DWORD ms = motion_duration(MOTION_CLOSE_MS);
+    if (!at_once && ms && s.limit > 0) {
+        if (s.leaving) return;
+        s.leaving = true;
+        motion_to(&s.appear, 0.0f, GetTickCount(), ms);
+        SetCoalescableTimer(s.hwnd, TIMER_ID, TICK_MS, NULL, TIMERV_NO_COALESCING);
+        return;
+    }
+    s.shown = s.leaving = false;
     KillTimer(s.hwnd, TIMER_ID);
     ShowWindow(s.hwnd, SW_HIDE);
 }
@@ -293,12 +319,12 @@ void preview_window_hide(void)
 void preview_window_set_alpha(BYTE alpha)
 {
     s.limit = alpha;
-    if (s.shown) apply_alpha();
+    if (s.shown) apply_appear();
 }
 
 void preview_window_destroy(void)
 {
-    preview_window_hide();
+    preview_window_hide(true);
     gfx_surface_destroy(s.surface);
     if (s.hwnd) DestroyWindow(s.hwnd);
     free(s.page);

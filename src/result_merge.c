@@ -54,6 +54,25 @@ int merge_results(const SearchResult *apps, const MergeAppInfo *app_info, int n_
     return n;
 }
 
+int merge_content(MergedRow *rows, int n, const bool *keep, const wchar_t *const *paths,
+                  const wchar_t *const *content_paths, int n_content, int max_rows)
+{
+    const int listed = n;
+    if (max_rows > MAX_RESULTS) max_rows = MAX_RESULTS;
+    for (int c = 0; c < n_content; c++) {
+        bool dup = false;
+        for (int i = 0; i < listed && !dup; i++) dup = path_eq(content_paths[c], paths[i]);
+        if (dup) continue;
+        if (n < max_rows) {
+            rows[n++] = (MergedRow){ MERGED_CONTENT, c };
+            continue;
+        }
+        if (n == listed && n > 0 && !keep[n - 1]) rows[n - 1] = (MergedRow){ MERGED_CONTENT, c };
+        break;
+    }
+    return n;
+}
+
 int merge_selection_after(bool touched, int found_index, int old_selected, int n_rows)
 {
     if (n_rows <= 0) return 0;

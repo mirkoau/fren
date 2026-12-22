@@ -5,7 +5,7 @@
 #include "search.h"
 #include "file_result.h"
 
-typedef enum { MERGED_APP = 0, MERGED_FILE = 1 } MergedKind;
+typedef enum { MERGED_APP = 0, MERGED_FILE = 1, MERGED_CONTENT = 2 } MergedKind;
 
 /* One output row: `src` indexes the apps[] or files[] array passed to merge_results. */
 typedef struct MergedRow {
@@ -31,6 +31,13 @@ typedef struct MergeAppInfo {
 int merge_results(const SearchResult *apps, const MergeAppInfo *app_info, int n_apps,
                   const FileResult *files, int n_files,
                   int max_rows, MergedRow *out);
+
+/* Adds text matches (best first) to the n rows of merge_results: they fill the rows left
+ * over; if there are none, the best one takes the last row unless keep[] says otherwise.
+ * paths[i] is what row i opens (NULL for none); a file already listed isn't repeated.
+ * Returns the new row count. */
+int merge_content(MergedRow *rows, int n, const bool *keep, const wchar_t *const *paths,
+                  const wchar_t *const *content_paths, int n_content, int max_rows);
 
 /* Rule 5: where the highlight goes after a merge. `found_index` is the new position of
  * the previously highlighted item (-1 if it is gone). Until the user moves the

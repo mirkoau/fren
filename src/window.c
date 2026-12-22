@@ -310,11 +310,43 @@ static int result_limit(const LauncherWindow *win)
 #define CONTENT_POLL_MS     500
 #define BROWSE_TIMER_ID     9
 #define CONTENT_MIN_ALNUM   2
+#define CONTENT_MIXED_ALNUM 3     /* without the '?' */
+
+static void start_content_motion(LauncherWindow *win)
+{
+    SetCoalescableTimer(win->hwnd, BROWSE_TIMER_ID, MOTION_TICK, NULL, TIMERV_NO_COALESCING);
+}
+
+static bool content_motion_done(const LauncherWindow *win, DWORD now)
+{
+    return motion_done(&win->browse_tween, now) && motion_done(&win->line_tween, now) &&
+           motion_done(&win->progress_tween, now) && motion_done(&win->tag_tween, now);
+}
+
+/* A different message replaces the old one: that leaves, then the new one arrives. */
+static void set_content_line(LauncherWindow *win, ContentLine line)
+{
+    if (line == win->content_status) return;
+    bool visible = win->dropdown_visible && win->result_count == 0;
+    win->line_prev = win->content_status;
+    win->content_status = line;
+    win->line_tween = (MotionTween){ 0.0f, 1.0f, GetTickCount(),
+        visible && win->line_prev != CONTENT_LINE_BLANK ? motion_duration(MOTION_TEXT_SWAP_MS) : 0 };
+    win->progress_tween = (MotionTween){0};
+    start_content_motion(win);
+}
+
+static void show_content_tag(LauncherWindow *win, bool show)
+{
+    motion_to(&win->tag_tween, show ? 1.0f : 0.0f, GetTickCount(),
+              motion_duration(show ? MOTION_FADE_IN_MS : MOTION_FADE_OUT_MS));
+    start_content_motion(win);
+}
 
 static void content_clear(LauncherWindow *win)
 {
     KillTimer(win->hwnd, CONTENT_TIMER_ID);
-    KillTimer(win->hwnd, BROWSE_TIMER_ID);
+    win->browse_tween = (MotionTween){0};
     content_result_free(win->content);
     win->content = NULL;
     win->content_gen++;
@@ -344,6 +376,7 @@ static void update_content(LauncherWindow *win, const wchar_t *rest)
     if (!win->content_mode) {
         win->content_mode = true;
         win->content_status = CONTENT_LINE_BLANK;
+        show_content_tag(win, true);
         win->result_count = win->app_count = 0;
         win->selected = 0;
         drop_file_rows(win);
@@ -352,7 +385,7 @@ static void update_content(LauncherWindow *win, const wchar_t *rest)
     KillTimer(win->hwnd, CONTENT_TIMER_ID);
     if (!on || !content_query_parse(rest, CONTENT_MIN_ALNUM, &q)) {
         content_clear(win);
-        win->content_status = on ? CONTENT_LINE_SHORT : CONTENT_LINE_OFF;
+        set_content_line(win, on ? CONTENT_LINE_SHORT : CONTENT_LINE_OFF);
         win->result_count = 0;
         win->selected = 0;
     } else {
@@ -368,17 +401,39 @@ static void content_show_empty(LauncherWindow *win)
     ContentStatus st;
     content_indexer_status(&st);
     bool busy = (st.state == CI_SCANNING || st.state == CI_INDEXING) && (st.first_run || st.total - st.done > 20);
-    win->content_status = busy ? CONTENT_LINE_INDEXING : CONTENT_LINE_NONE;
+    set_content_line(win, busy ? CONTENT_LINE_INDEXING : CONTENT_LINE_NONE);
     win->content_done = st.done;
     win->content_total = st.total;
+    if (busy && st.total > 0) {
+        motion_to(&win->progress_tween, (float)st.done / (float)st.total, GetTickCount(), motion_duration(MOTION_PROGRESS_MS));
+        start_content_motion(win);
+    }
     if (busy) SetTimer(win->hwnd, CONTENT_TIMER_ID, CONTENT_POLL_MS, NULL);
 }
+
+static void set_content_target(ResultTarget *t, const ContentDoc *d, int doc)
+{
+    wcscpy_s(t->path, MAX_PATH, d->path);
+    wcscpy_s(t->name, 260, d->name);
+    t->icon_src[0] = L'\0';
+    t->type = INDEX_TYPE_FILE;
+    t->doc = doc;
+}
+
+static void merge_result_tiers(LauncherWindow *win);
 
 /* Takes the set. */
 static void on_content_results(LauncherWindow *win, ContentResultSet *set)
 {
-    if (!win->content_mode || set->gen != win->content_gen) {
+    if (set->gen != win->content_gen) {
         content_result_free(set);
+        return;
+    }
+    if (!win->content_mode) {
+        content_result_free(win->content);
+        win->content = set;
+        for (int i = 0; i < set->count; i++) content_view_build_row(win, i);
+        if (set->count > 0) merge_result_tiers(win);
         return;
     }
     wchar_t old_path[MAX_PATH] = L"";
@@ -393,11 +448,7 @@ static void on_content_results(LauncherWindow *win, ContentResultSet *set)
     for (int i = 0; i < win->result_count; i++) {
         ResultTarget *t = &win->result_targets[i];
         win->results[i] = (SearchResult){ .index = CONTENT_SENTINEL };
-        wcscpy_s(t->path, MAX_PATH, set->docs[i].path);
-        wcscpy_s(t->name, 260, set->docs[i].name);
-        t->icon_src[0] = L'\0';
-        t->type = INDEX_TYPE_FILE;
-        t->doc = i;
+        set_content_target(t, &set->docs[i], i);
         content_view_build_row(win, i);
         if (old_path[0] && !_wcsicmp(old_path, t->path)) win->selected = i;
     }
@@ -418,7 +469,7 @@ static void sync_preview(LauncherWindow *win)
 {
     ContentDoc *d = win->dropdown_visible && !win->fading_out && IsWindowVisible(win->hwnd) ? selected_doc(win) : NULL;
     if (d) preview_window_show(win, d, dropdown_height(win));
-    else preview_window_hide();
+    else if (!win->fading_out) preview_window_hide(false);   /* else it fades with the launcher */
 }
 
 static void browse_matches(LauncherWindow *win, int steps)
@@ -431,7 +482,7 @@ static void browse_matches(LauncherWindow *win, int steps)
     d->current = content_browse(d->current, d->match_count, steps);
     content_view_build_row(win, doc);
     win->browse_tween = (MotionTween){ 0.0f, 1.0f, GetTickCount(), motion_duration(MOTION_BROWSE_MS) };
-    SetCoalescableTimer(win->hwnd, BROWSE_TIMER_ID, MOTION_TICK, NULL, TIMERV_NO_COALESCING);
+    start_content_motion(win);
     sound_play(SOUND_TICK);
     InvalidateRect(win->hwnd, NULL, FALSE);
     sync_preview(win);
@@ -452,6 +503,7 @@ static void update_results(LauncherWindow *win)
         update_content(win, rest);
         return;
     }
+    if (win->content_mode) show_content_tag(win, false);
     win->content_mode = false;
     content_clear(win);
 
@@ -573,14 +625,25 @@ static void update_results(LauncherWindow *win)
     win->selection_touched = false;
     if (win->query_len >= FILE_SEARCH_MIN_QUERY && win->config && win->config->index_files)
         file_search_submit(win->query, win->file_gen);
+    static ContentQuery q;
+    if (win->config && win->config->content_search && win->config->content_mixed &&
+        content_query_parse(win->query, CONTENT_MIXED_ALNUM, &q))
+        content_search_submit(win->query, win->content_gen, limit, CONTENT_MIXED_ALNUM);
 
     settle_icon(win);
     settle_dropdown(win);
 }
 
-/* Merges the file worker's rows into the snapshotted app rows (rules in
+/* The merged row opens this, or NULL. */
+static const wchar_t *merged_path(const LauncherWindow *win, const MergedRow *r)
+{
+    if (r->kind == MERGED_FILE) return win->file_set->rows[r->src].path;
+    return win->app_results[r->src].index >= 0 ? win->app_targets[r->src].path : NULL;
+}
+
+/* Merges the file worker's rows and text matches into the snapshotted app rows (rules in
  * result_merge.h) and rebuilds results[]/result_targets[] from them. */
-static void merge_file_results(LauncherWindow *win)
+static void merge_result_tiers(LauncherWindow *win)
 {
     MergeAppInfo info[MAX_RESULTS];
     MergedRow rows[MAX_RESULTS];
@@ -600,10 +663,24 @@ static void merge_file_results(LauncherWindow *win)
     wchar_t old_path[MAX_PATH] = L"";
     if (win->selected >= 0 && win->selected < win->result_count) {
         old_idx = win->results[win->selected].index;
-        if (old_idx >= 0 || old_idx == FILE_SENTINEL)
+        if (old_idx >= 0 || old_idx == FILE_SENTINEL || old_idx == CONTENT_SENTINEL)
             wcsncpy_s(old_path, MAX_PATH, win->result_targets[win->selected].path, _TRUNCATE);
     }
     int old_selected = win->selected;
+
+    if (win->content && win->content->count > 0) {
+        const wchar_t *paths[MAX_RESULTS], *docs[MAX_RESULTS];
+        bool keep[MAX_RESULTS];
+        int n_docs = win->content->count < MAX_RESULTS ? win->content->count : MAX_RESULTS;
+        for (int i = 0; i < n_docs; i++) docs[i] = win->content->docs[i].path;
+        for (int i = 0; i < n; i++) {
+            const SearchResult *a = rows[i].kind == MERGED_APP ? &win->app_results[rows[i].src] : NULL;
+            paths[i] = merged_path(win, &rows[i]);
+            keep[i] = i == 0 || (a && (a->pinned || a->index == CALC_SENTINEL)) ||
+                      (win->selection_touched && (paths[i] ? !_wcsicmp(paths[i], old_path) : a && a->index == old_idx));
+        }
+        n = merge_content(rows, n, keep, paths, docs, n_docs, result_limit(win));
+    }
 
     int found = -1;
     for (int i = 0; i < n; i++) {
@@ -612,6 +689,9 @@ static void merge_file_results(LauncherWindow *win)
         if (rows[i].kind == MERGED_APP) {
             *r = win->app_results[rows[i].src];
             *t = win->app_targets[rows[i].src];
+        } else if (rows[i].kind == MERGED_CONTENT) {
+            *r = (SearchResult){ .index = CONTENT_SENTINEL };
+            set_content_target(t, &win->content->docs[rows[i].src], rows[i].src);
         } else {
             const FileResult *f = &fs->rows[rows[i].src];
             r->index = FILE_SENTINEL;
@@ -625,7 +705,7 @@ static void merge_file_results(LauncherWindow *win)
                 icon_loader_request(t->path, PX(ICON_SIZE));
         }
         bool same = (r->index == old_idx) &&
-                    (r->index >= 0 || r->index == FILE_SENTINEL
+                    (r->index >= 0 || r->index == FILE_SENTINEL || r->index == CONTENT_SENTINEL
                          ? _wcsicmp(t->path, old_path) == 0 : true);
         if (same && found < 0 && win->result_count > 0) found = i;
     }
@@ -779,6 +859,7 @@ static void block_selected(LauncherWindow *win)
 #define PILL_WIDTH_PAD      10    /* horizontal padding around Enter text */
 #define PILL_HEIGHT         21
 #define PILL_RIGHT_MARGIN   15
+#define GROUP_DIVIDER_R    580    /* above the first text match below other rows */
 #define SELECTION_INSET      7    /* left and right inset of the selection pill */
 
 /* --- Frequent-results chips --------------------------------------------- */
@@ -930,7 +1011,6 @@ static void draw_query(LauncherWindow *win, GfxSurface *g, int w)
             int mark = (int)(rest - win->query);
             gfx_text(g, FONT_NAME, win->query, mark, r, GFX_VCENTER, ink(win, win->color->placeholder));
             q.left += gfx_text_width(FONT_NAME, win->query, mark);
-            content_view_draw_tag(win, g, r.left + query_px);
         }
         gfx_text(g, FONT_NAME, rest, (int)wcslen(rest), q, GFX_VCENTER,
                  ink(win, win->color->query));
@@ -941,6 +1021,9 @@ static void draw_query(LauncherWindow *win, GfxSurface *g, int w)
                      ink(win, win->color->ghost));
         }
     }
+
+    if (motion_value(&win->tag_tween, GetTickCount()) > 0.0f)
+        content_view_draw_tag(win, g, r.left + gfx_text_width(FONT_NAME, win->query, win->query_len));
 
     if (win->cursor_visible)
         gfx_fill_rect(g, r.left + query_px, (PX(WINDOW_HEIGHT_BASE) - PX(CURSOR_HEIGHT)) / 2,
@@ -1103,8 +1186,12 @@ static void draw_launcher(LauncherWindow *win, GfxSurface *g)
                        PXF(win->shape->selection_radius), win->color->selection_fill);
 
         const Index *idx = indexer_lock_read(win->indexer);
-        for (int i = 0; i < win->result_count; i++)
+        for (int i = 0; i < win->result_count; i++) {
             draw_result_row(win, g, w, idx, i);
+            if (i > 0 && win->results[i].index == CONTENT_SENTINEL && win->results[i - 1].index != CONTENT_SENTINEL)
+                gfx_fill_rect(g, PX(TEXT_LEFT_MARGIN), layout_row_top(i, win->dpi), PX(GROUP_DIVIDER_R - TEXT_LEFT_MARGIN),
+                              dpi_hairline(win->dpi), win->color->group_divider);
+        }
         indexer_unlock_read(win->indexer);
     }
 
@@ -1574,7 +1661,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         }
         free(win->file_set);
         win->file_set = set;
-        merge_file_results(win);
+        merge_result_tiers(win);
         return 0;
     }
 
@@ -1803,7 +1890,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             InvalidateRect(hwnd, NULL, FALSE);
             UpdateWindow(hwnd);
         } else if (wParam == BROWSE_TIMER_ID) {
-            if (motion_done(&win->browse_tween, GetTickCount()))
+            if (content_motion_done(win, GetTickCount()))
                 KillTimer(hwnd, BROWSE_TIMER_ID);
             InvalidateRect(hwnd, NULL, FALSE);
             UpdateWindow(hwnd);
@@ -1831,7 +1918,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                 win->fade_timer = 0;
                 if (win->fading_out) {
                     ShowWindow(hwnd, SW_HIDE);
-                    preview_window_hide();
+                    preview_window_hide(true);
                     content_clear(win);   /* up to 4 MB per document */
                     win->content_mode = false;
                     win->result_count = 0;
@@ -1934,10 +2021,12 @@ void window_show(LauncherWindow *win)
     win->result_count     = 0;
     win->selected         = 0;
     win->app_count        = 0;
-    preview_window_hide();
+    preview_window_hide(true);
     drop_file_rows(win);          /* an in-flight reply carries the old file_gen: dropped */
     content_clear(win);
     win->content_mode     = false;
+    win->line_tween = win->progress_tween = win->tag_tween = (MotionTween){0};
+    KillTimer(win->hwnd, BROWSE_TIMER_ID);
     win->cursor_visible   = true;
     win->preview[0]       = L'\0';
     win->preview_len      = 0;
