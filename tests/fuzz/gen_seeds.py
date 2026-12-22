@@ -105,3 +105,27 @@ seed("markup", "html", b"\x05<!DOCTYPE html><h1 a='b&amp;c'>T</h1><script>x</scr
 seed("markup", "xml", b"\x00<?xml version='1.0'?><w:p w:a=\"1\"><![CDATA[x]]><w:br/>&lt;</w:p><!-- c -->")
 seed("markup", "csv", b"\x02a;b\n\"x \"\"y\"\"\";2\n")
 seed("markup", "utf16", b"\x00\xff\xfe" + w("text"))
+
+# --- office: selector (bits 0-1 format, bit 7 raw ZIP), then the parts separated by 0xFF,
+# taken from the synthetic test fixtures
+import importlib.util
+import io
+import zipfile
+fx = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "gen_docs.py")
+spec = importlib.util.spec_from_file_location("gen_docs", fx)
+docs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(docs)
+OFFICE = [("docx", "FX_DOCX", ["word/document.xml", "word/styles.xml", "word/footnotes.xml"]),
+          ("xlsx", "FX_XLSX", ["xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/sharedStrings.xml",
+                               "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"]),
+          ("pptx", "FX_PPTX", ["ppt/presentation.xml", "ppt/_rels/presentation.xml.rels", "ppt/slides/slide1.xml",
+                               "ppt/slides/_rels/slide2.xml.rels", "ppt/notesSlides/notesSlide1.xml"]),
+          ("epub", "FX_EPUB", ["META-INF/container.xml", "OEBPS/c.opf", "OEBPS/two.xhtml"])]
+for i, (name, fixture, parts) in enumerate(OFFICE):
+    raw = docs.DATA[fixture]
+    z = zipfile.ZipFile(io.BytesIO(raw))
+    body = b"\xff".join(z.read(p) for p in parts)
+    if name == "epub":
+        body = body.replace(b"OEBPS/c.opf", b"c.opf").replace(b"two.xhtml", b"a.xhtml")
+    seed("office", name, bytes([i]) + body)
+    seed("office", name + "_zip", bytes([0x80 | i]) + raw)

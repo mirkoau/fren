@@ -1,5 +1,6 @@
 #include "extract.h"
 #include <string.h>
+#include "zip_read.h"
 
 /* Space-separated, lowercase. */
 static const struct { DocFormat f; const wchar_t *exts; } FORMATS[] = {
@@ -72,6 +73,26 @@ static bool has_visible_text(const DocText *t)
     return false;
 }
 
+/* Office and EPUB files. A part over the size limits is left out: what was read before it
+ * still counts, as truncated. */
+static ExtractStatus extract_zipped(DocFormat f, const uint8_t *data, size_t len, DocText *out)
+{
+    static const uint8_t OLE[] = { 0xD0, 0xCF, 0x11, 0xE0 };   /* how Office stores an encrypted file */
+    if (f != DOC_EPUB && len >= sizeof OLE && !memcmp(data, OLE, sizeof OLE)) return EX_PROTECTED;
+    ZipReader *z = zip_open(data, len);
+    if (!z) return EX_FAILED;
+    ExtractStatus st = f == DOC_WORD  ? extract_docx(z, out)
+                     : f == DOC_EXCEL ? extract_xlsx(z, out)
+                     : f == DOC_PPT   ? extract_pptx(z, out)
+                                      : extract_epub(z, out);
+    if (st == EX_OK && zip_over_budget(z)) {
+        if (!has_visible_text(out)) st = EX_FAILED;
+        else out->truncated = true;
+    }
+    zip_close(z);
+    return st;
+}
+
 ExtractStatus extract_document(DocFormat f, const uint8_t *data, size_t len, DocText *out)
 {
     ExtractStatus st;
@@ -81,6 +102,9 @@ ExtractStatus extract_document(DocFormat f, const uint8_t *data, size_t len, Doc
         break;
     case DOC_HTML:
         st = extract_html(data, len, out);
+        break;
+    case DOC_WORD: case DOC_EXCEL: case DOC_PPT: case DOC_EPUB:
+        st = extract_zipped(f, data, len, out);
         break;
     default:
         st = EX_FAILED;

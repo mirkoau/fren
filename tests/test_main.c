@@ -37,6 +37,7 @@ int test_svc_policy_run(void);
 int test_motion_run(void);
 int test_dpi_run(void);
 int test_content_db_run(void);
+int test_extract_office_run(void);
 int test_extract_run(void);
 
 /* The suites exercise the real save+load code, which writes to file_data_path().
@@ -131,6 +132,7 @@ int main(void)
     failures += test_motion_run();
     failures += test_dpi_run();
     failures += test_content_db_run();
+    failures += test_extract_office_run();
     failures += test_extract_run();
 
     remove_private_data_dir();

@@ -24,6 +24,11 @@ ExtractStatus extract_document(DocFormat f, const uint8_t *data, size_t len, Doc
 /* One per file format, called by extract_document. */
 ExtractStatus extract_plain(DocFormat f, const uint8_t *data, size_t len, DocText *out);
 ExtractStatus extract_html(const uint8_t *data, size_t len, DocText *out);
+struct ZipReader;
+ExtractStatus extract_docx(struct ZipReader *z, DocText *out);
+ExtractStatus extract_xlsx(struct ZipReader *z, DocText *out);
+ExtractStatus extract_pptx(struct ZipReader *z, DocText *out);
+ExtractStatus extract_epub(struct ZipReader *z, DocText *out);
 
 /* Bytes of unknown encoding -> UTF-8: byte-order mark, then strict UTF-8, then the system
  * code page. Heap (caller frees), or NULL for binary data. */

@@ -77,6 +77,12 @@ add_executable(fren WIN32
     src/svc_policy.c
     src/doc_text.c
     src/content_db.c
+    src/zip_read.c
+    src/ooxml.c
+    src/extract_docx.c
+    src/extract_xlsx.c
+    src/extract_pptx.c
+    src/extract_epub.c
     src/extract.c
     src/extract_text.c
     src/markup.c
@@ -175,9 +181,16 @@ add_executable(fren_tests
     tests/test_motion.c
     tests/test_dpi.c
     tests/test_content_db.c
+    tests/test_extract_office.c
     tests/test_extract.c
     src/doc_text.c
     src/content_db.c
+    src/zip_read.c
+    src/ooxml.c
+    src/extract_docx.c
+    src/extract_xlsx.c
+    src/extract_pptx.c
+    src/extract_epub.c
     src/extract.c
     src/extract_text.c
     src/markup.c
