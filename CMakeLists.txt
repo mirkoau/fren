@@ -77,6 +77,7 @@ add_executable(fren WIN32
     src/svc_policy.c
     src/doc_text.c
     src/content_db.c
+    src/content_search.c
     src/content_match.c
     src/content_query.c
     src/content_indexer.c
@@ -189,6 +190,7 @@ add_executable(fren_tests
     tests/test_motion.c
     tests/test_dpi.c
     tests/test_content_db.c
+    tests/test_content_search.c
     tests/test_content_match.c
     tests/test_content_query.c
     tests/test_content_indexer.c
@@ -198,6 +200,7 @@ add_executable(fren_tests
     tests/test_extract.c
     src/doc_text.c
     src/content_db.c
+    src/content_search.c
     src/content_match.c
     src/content_query.c
     src/content_indexer.c

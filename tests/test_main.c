@@ -39,6 +39,7 @@ int test_svc_policy_run(void);
 int test_motion_run(void);
 int test_dpi_run(void);
 int test_content_db_run(void);
+int test_content_search_run(void);
 int test_content_match_run(void);
 int test_content_query_run(void);
 int test_content_indexer_run(void);
@@ -143,6 +144,7 @@ int main(void)
     failures += test_motion_run();
     failures += test_dpi_run();
     failures += test_content_db_run();
+    failures += test_content_search_run();
     failures += test_content_match_run();
     failures += test_content_query_run();
     failures += test_content_indexer_run();
