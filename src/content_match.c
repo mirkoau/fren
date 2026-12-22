@@ -155,7 +155,7 @@ void content_counter_text(const ContentRow *r, wchar_t *out, size_t cch)
     else swprintf_s(out, cch, L"%d / %d%ls", r->match + 1, r->match_count, r->match_capped ? L"+" : L"");
 }
 
-static void number_text(int n, wchar_t out[16])
+void content_number_text(int n, wchar_t out[16])
 {
     wchar_t d[16];
     int len = swprintf_s(d, 16, L"%d", n), o = 0;
@@ -169,8 +169,8 @@ static void number_text(int n, wchar_t out[16])
 void content_progress_text(int done, int total, wchar_t *out, size_t cch)
 {
     wchar_t a[16], b[16];
-    number_text(done, a);
-    number_text(total, b);
+    content_number_text(done, a);
+    content_number_text(total, b);
     if (total > 0) swprintf_s(out, cch, L"\x00B7 indexing %ls of %ls", a, b);
     else wcscpy_s(out, cch, L"\x00B7 looking for documents");
 }
@@ -178,9 +178,9 @@ void content_progress_text(int done, int total, wchar_t *out, size_t cch)
 void content_stats_text(int indexed, int skipped, int64_t bytes, wchar_t *out, size_t cch)
 {
     wchar_t a[16], b[16], c[16], skip[40] = L"", size[32] = L"under 1 MB";
-    number_text(indexed, a);
-    number_text(skipped, b);
-    number_text((int)(bytes >> 20), c);
+    content_number_text(indexed, a);
+    content_number_text(skipped, b);
+    content_number_text((int)(bytes >> 20), c);
     if (skipped > 0) swprintf_s(skip, 40, L"%ls skipped, ", b);
     if (bytes >> 20) swprintf_s(size, 32, L"%ls MB", c);
     swprintf_s(out, cch, L"%ls file%ls indexed, %lsindex %ls", a, indexed == 1 ? L"" : L"s", skip, size);

@@ -412,8 +412,8 @@ static void shots(int dpi)
             chips_hide(&g_win);
         }
 
-    static const wchar_t *pages[SET_PAGE_COUNT] = { L"general", L"theme", L"dirs", L"files",
-        L"roots", L"excluded", L"text", L"text_folders", L"aliases", L"blacklist" };
+    static const wchar_t *pages[SET_PAGE_COUNT] = { L"general", L"appearance", L"apps", L"files", L"documents",
+        L"aliases", L"hidden", L"dirs", L"roots", L"excluded", L"document_folders" };
     SettingsState st;
     settings_state(&st, dpi);
     for (int p = 0; p < SET_PAGE_COUNT; p++) {
@@ -421,10 +421,35 @@ static void shots(int dpi)
         st.list_sel = p == SET_PAGE_DIRS || p == SET_PAGE_ALIASES ? 1 : -1;
         shot_settings(&st, dpi, pages[p]);
     }
-    st.page = SET_PAGE_GENERAL;
-    st.scroll[SET_PAGE_GENERAL] = 1 << 20;
+    g_cfg.index_files = g_cfg.use_everything = g_cfg.content_search = true;
+    settings_anim_init(&st);
+    st.page = SET_PAGE_FILES; shot_settings(&st, dpi, L"files_on");
+    st.scroll[SET_PAGE_FILES] = 1 << 20;
     settings_clamp_scroll(&st);
-    shot_settings(&st, dpi, L"general_scrolled");
+    shot_settings(&st, dpi, L"files_scrolled");
+    st.page = SET_PAGE_DOCS;  shot_settings(&st, dpi, L"documents_on");
+    g_cfg.index_files = g_cfg.use_everything = g_cfg.content_search = false;
+    settings_anim_init(&st);
+    st.page = SET_PAGE_GENERAL;   /* the toggles at five moments of turning on */
+    for (int i = 0, ms = 0; i < 5; i++, ms += i < 3 ? 25 : 60) {
+        wchar_t what[24];
+        int id = SET_TOG_STARTUP;
+        g_cfg.open_on_startup = true;
+        st.tog_from[id] = st.tog_tail_from[id] = 0.0f;
+        st.tog_to[id] = 1.0f;
+        st.tog_t0[id] = GetTickCount() - ms;
+        st.tog_anim[id] = true;
+        settings_anim_tick(&st);
+        _snwprintf_s(what, 24, _TRUNCATE, L"toggle_%dms", ms);
+        shot_settings(&st, dpi, what);
+    }
+    g_cfg.open_on_startup = false;
+    settings_anim_init(&st);
+    st.page = SET_PAGE_DIRS;
+    st.page_dir = 1;
+    st.page_in = (MotionTween){ 0.5f, 0.5f, 0, 0 };
+    shot_settings(&st, dpi, L"dirs_sliding");
+    settings_anim_init(&st);
     st.page = SET_PAGE_ALIASES;
     st.editing = true; st.edit_index = -1; st.edit_slot = 1; st.caret_on = true;
     wcscpy(st.edit_key, L"vs"); wcscpy(st.edit_target, L"Visual St");
@@ -755,12 +780,87 @@ static void live(void)
     DestroyWindow(g_backdrop);
 }
 
+/* ---- clicks: drives the real settings window and checks what it did ------ */
+
+static int g_click_fails;
+#define EXPECT(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); g_click_fails++; } } while (0)
+
+/* Presses item (kind, index); at_x is 0..1 across it. The button stays down. */
+static bool press(SettingsState *st, SettingsItemKind kind, int index, float at_x)
+{
+    SettingsItem items[SET_MAX_ITEMS];
+    int n = settings_build_items(st, items, SET_MAX_ITEMS);
+    for (int i = 0; i < n; i++) {
+        const RECT *r = &items[i].rect;
+        if (items[i].kind != kind || items[i].index != index) continue;
+        SendMessageW(st->hwnd, WM_LBUTTONDOWN, 0, MAKELPARAM(r->left + (int)((r->right - r->left - 1) * at_x),
+                                                             (r->top + r->bottom) / 2));
+        return true;
+    }
+    printf("no item %d/%d on page %d\n", kind, index, st->page);
+    g_click_fails++;
+    return false;
+}
+
+static void CALLBACK click_tick(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
+{
+    static int step;
+    (void)hwnd; (void)msg; (void)time;
+    HWND w = own_window(L"FrenSettings"), box = own_window(L"#32770");
+    if (box) { PostMessageW(box, WM_COMMAND, IDYES, 0); return; }
+    if (!w) return;
+    SettingsState *st = (SettingsState *)GetWindowLongPtrW(w, GWLP_USERDATA);
+    switch (step++) {
+    case 0:
+        g_cfg.open_on_startup = false;
+        press(st, SI_TOGGLE, SET_TOG_STARTUP, 0.05f);   /* on the text, not the switch */
+        EXPECT(g_cfg.open_on_startup);
+        press(st, SI_NAV, SET_PAGE_LOOK, 0.5f);
+        press(st, SI_SLIDER, 0, 0.0f);
+        EXPECT(g_cfg.max_results == SHOWN_RESULTS_MIN);
+        SendMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM(SET_PANEL_W, 0));   /* drag past the end */
+        EXPECT(g_cfg.max_results == SHOWN_RESULTS_MAX);
+        SendMessageW(w, WM_LBUTTONUP, 0, 0);
+        SendMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM(0, 0));
+        EXPECT(g_cfg.max_results == SHOWN_RESULTS_MAX);
+        press(st, SI_PILL, SET_PILL_ENCODE(SET_PG_COLOR, 2), 0.5f);
+        EXPECT(g_cfg.color_theme == COLOR_THEME_CREAM);
+        press(st, SI_NAV, SET_PAGE_FILES, 0.5f);        /* file search is off in the harness */
+        g_cfg.file_include_hidden = false;
+        press(st, SI_TOGGLE, SET_TOG_HIDDEN, 0.5f);
+        EXPECT(!g_cfg.file_include_hidden);
+        press(st, SI_TOGGLE, SET_TOG_FILES, 0.5f);
+        press(st, SI_TOGGLE, SET_TOG_HIDDEN, 0.5f);
+        EXPECT(g_cfg.index_files && g_cfg.file_include_hidden);
+        press(st, SI_BUTTON, SET_BTN_OPEN_PAGE + SET_PAGE_FILE_ROOTS, 0.5f);
+        EXPECT(st->page == SET_PAGE_FILE_ROOTS);
+        press(st, SI_LIST_ROW, 0, 0.5f);
+        press(st, SI_BUTTON, SET_BTN_REMOVE_FOLDER, 0.5f);
+        EXPECT(g_cfg.file_root_count == 1);
+        press(st, SI_BACK, 0, 0.5f);
+        EXPECT(st->page == SET_PAGE_FILES);
+        press(st, SI_NAV, SET_PAGE_APPS, 0.5f);
+        press(st, SI_BUTTON, SET_BTN_OPEN_PAGE + SET_PAGE_DIRS, 0.5f);
+        SendMessageW(w, WM_KEYDOWN, VK_ESCAPE, 0);
+        EXPECT(IsWindow(w) && st->page == SET_PAGE_APPS);
+        press(st, SI_REVERT, 0, 0.5f);                  /* returns once the box is answered */
+        EXPECT(!g_cfg.open_on_startup && g_cfg.max_results == SHOWN_RESULTS_DEFAULT && !g_cfg.indexed_dir_count);
+        break;
+    case 5:   /* the toggles have come to rest */
+        EXPECT(st->tog_pos[SET_TOG_STARTUP] == 0.0f && st->tog_tail[SET_TOG_STARTUP] == 0.0f);
+        EXPECT(st->tog_pos[SET_TOG_HIDDEN] == 0.0f && st->tog_pos[SET_TOG_SOUND] == 1.0f);
+        KillTimer(NULL, id);
+        SendMessageW(w, WM_KEYDOWN, VK_ESCAPE, 0);
+        break;
+    }
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     const wchar_t *args = wcsstr(GetCommandLineW(), L"--extract-worker ");
     if (args) return extract_worker_main(args);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (argc < 2) { printf("usage: ui_harness shots <outdir> [dpi...] | bench [dpi] | widths | textbench <folder> | live <outdir>\n"); return 2; }
+    if (argc < 2) { printf("usage: ui_harness shots <outdir> [dpi...] | bench [dpi] | widths | clicks | textbench <folder> | live <outdir>\n"); return 2; }
     if (argc > 2) wcscpy_s(g_out, MAX_PATH, argv[2]);
     if (argc > 1 && GetEnvironmentVariableW(L"FREN_WARP", NULL, 0)) gfx_test_force_warp(true);
     if (!setup()) { printf("setup failed\n"); return 1; }
@@ -779,6 +879,10 @@ int wmain(int argc, wchar_t **argv)
         text_bench(argv[2]);
     } else if (!wcscmp(argv[1], L"live") && argc > 2) {
         live();
+    } else if (!wcscmp(argv[1], L"clicks")) {
+        SetTimer(NULL, 0, 200, click_tick);
+        settings_show(g_win.hwnd, GetModuleHandleW(NULL), &g_cfg, &g_al, &g_bl);
+        printf("clicks: %d failures\n", g_click_fails);
     }
     gfx_surface_destroy(g_off);
     window_destroy(&g_win);

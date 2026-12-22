@@ -46,18 +46,56 @@ static int settings_hit_test(int mx, int my,
     /* topmost wins: scan from the end (content appended last). */
     for (int i = n - 1; i >= 0; i--) {
         const RECT *r = &items[i].rect;
+        if (items[i].clipped && (my < SET_CONTENT_Y || my >= SET_CONTENT_BOTTOM)) continue;
         if (mx >= r->left && mx < r->right && my >= r->top && my < r->bottom)
             return i;
     }
     return -1;
 }
 
+/* Eases every control to its new value. */
+static void settings_animate(SettingsState *st)
+{
+    settings_anim_sync(st);
+    SetTimer(st->hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
+}
+
+static void settings_go(SettingsState *st, int page)
+{
+    if (st->page == page) return;
+    bool opened = settings_parent_page(page) == st->page, back = settings_parent_page(st->page) == page;
+    st->page = page;
+    st->list_sel = -1;
+    st->editing = false;
+    settings_clamp_scroll(st);
+    if (opened || back) {   /* sidebar pages switch at once */
+        st->page_dir = opened ? 1 : -1;
+        st->page_in = (MotionTween){ 0.0f, 1.0f, GetTickCount(), motion_duration(MOTION_PAGE_MS) };
+        st->has_hover = false;   /* the button under the mouse is gone */
+        settings_animate(st);
+    } else {
+        st->page_in = (MotionTween){ 1.0f, 1.0f, 0, 0 };
+    }
+    InvalidateRect(st->hwnd, NULL, TRUE);
+}
+
+static void settings_slide(SettingsState *st, const RECT *slider, int mx)
+{
+    int v = settings_slider_value(slider, mx);
+    if (v != st->cfg->max_results) {
+        st->cfg->max_results = v;
+        settings_animate(st);
+    }
+    InvalidateRect(st->hwnd, NULL, FALSE);
+}
+
 static void settings_do_revert(SettingsState *st)
 {
     int r = MessageBoxW(st->hwnd,
-        L"Reset all fren settings to defaults? This clears your aliases, "
-        L"blocked entries, and indexed folders.",
-        L"Revert to Default", MB_YESNO | MB_ICONWARNING);
+        L"Reset all settings?\n\n"
+        L"Every setting goes back to its default. Your folder lists and aliases are reset, "
+        L"and hidden results show up again. Your files aren't touched.",
+        L"Reset all settings", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
     if (r != IDYES) return;
     config_defaults(st->cfg);
     if (st->aliases) aliases_restore_defaults(st->aliases);
@@ -65,12 +103,11 @@ static void settings_do_revert(SettingsState *st)
     st->list_sel = -1;
     st->editing = false;
     settings_caret_stop(st);
+    settings_clamp_scroll(st);
+    settings_animate(st);
     InvalidateRect(st->hwnd, NULL, TRUE);
 }
 
-/* Click dispatch for chrome items; page items handled in later tasks via
- * settings_dispatch_page (declared here, defined as a stub until Task 4). */
-static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it);
 static bool settings_dispatch_button(SettingsState *st, int id);
 static void settings_alias_paste(SettingsState *st);
 static void settings_ensure_visible(SettingsState *st);
@@ -113,13 +150,11 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
         if (grp == SET_PG_FREQ)  { st->cfg->index_frequency = FREQ_PILL_ORDER[o];  return true; }
         if (grp == SET_PG_COLOR) { st->cfg->color_theme     = COLOR_PILL_ORDER[o]; return true; }
         if (grp == SET_PG_SHAPE) { st->cfg->shape_theme     = SHAPE_PILL_ORDER[o]; return true; }
-        if (grp == SET_PG_RESULTS) { st->cfg->max_results = SHOWN_RESULTS_MIN + o; return true; }
     }
     return false;
 }
 
-/* The path-list pages (indexed dirs, file locations, excluded folders, text folders)
- * differ only in their backing array. */
+/* The folder pages differ only in their backing array. */
 typedef struct {
     wchar_t (*paths)[MAX_PATH];
     int *count;
@@ -191,16 +226,16 @@ static bool settings_remove_directory(SettingsState *st)
     return true;
 }
 
-static int settings_rows_per_page(void)
+static int settings_rows_per_page(int page)
 {
-    return (SET_LIST_DIV_Y - SET_LIST_TOP) / SET_LISTROW_H;
+    return (SET_LIST_DIV_Y - settings_list_top(page)) / SET_LISTROW_H;
 }
 
 static void settings_ensure_visible(SettingsState *st)
 {
     if (st->list_sel < 0) return;
     PathList pl;
-    if (!path_list_for_page(st, st->page, &pl) && st->page != SET_PAGE_BLACKLIST &&
+    if (!path_list_for_page(st, st->page, &pl) && st->page != SET_PAGE_HIDDEN &&
         st->page != SET_PAGE_ALIASES) return;
     int pos = st->list_sel;
     if (st->page == SET_PAGE_ALIASES && st->aliases) {
@@ -210,7 +245,7 @@ static void settings_ensure_visible(SettingsState *st)
     }
     int H = SET_LISTROW_H;
     int first = st->scroll[st->page] / H;
-    int rows  = settings_rows_per_page();
+    int rows  = settings_rows_per_page(st->page);
     if (pos < first)              st->scroll[st->page] = pos * H;
     else if (pos >= first + rows) st->scroll[st->page] = (pos - rows + 1) * H;
     settings_clamp_scroll(st);
@@ -276,7 +311,7 @@ static bool settings_alias_commit(SettingsState *st)
     return true;
 }
 
-#define SET_ALIAS_KEY_INPUT_MAX 4   /* "Shortcut (max. 4 characters)" */
+#define SET_ALIAS_KEY_INPUT_MAX 4   /* "Alias (max. 4)" */
 
 /* Append one typed/pasted char to the active edit slot. Control chars are
  * dropped (editing keys arrive via WM_KEYDOWN); keys are lowercased. */
@@ -315,8 +350,8 @@ static void settings_alias_paste(SettingsState *st)
 static void settings_move_selection(SettingsState *st, int dir)
 {
     PathList pl;
-    if (path_list_for_page(st, st->page, &pl) || st->page == SET_PAGE_BLACKLIST) {
-        int c = (st->page == SET_PAGE_BLACKLIST)
+    if (path_list_for_page(st, st->page, &pl) || st->page == SET_PAGE_HIDDEN) {
+        int c = (st->page == SET_PAGE_HIDDEN)
                 ? (st->blocklist ? st->blocklist->count : 0)
                 : *pl.count;
         if (c == 0) return;
@@ -336,47 +371,40 @@ static void settings_move_selection(SettingsState *st, int dir)
 
 static bool settings_dispatch_button(SettingsState *st, int id)
 {
+    if (id >= SET_BTN_OPEN_PAGE) { settings_go(st, id - SET_BTN_OPEN_PAGE); return false; }
     switch (id) {
-    case SET_BTN_ADD_DIR:
-    case SET_BTN_ADD_ROOT:
-    case SET_BTN_ADD_CROOT:
-    case SET_BTN_ADD_EXCL:       return settings_add_directory(st);
-    case SET_BTN_REMOVE_DIR:
-    case SET_BTN_REMOVE_ROOT:
-    case SET_BTN_REMOVE_CROOT:
-    case SET_BTN_REMOVE_EXCL:    return settings_remove_directory(st);
+    case SET_BTN_ADD_FOLDER:    return settings_add_directory(st);
+    case SET_BTN_REMOVE_FOLDER: return settings_remove_directory(st);
     case SET_BTN_INDEX_REBUILD:
         st->actions.rebuild_index = true;
         return true;
     case SET_BTN_INDEX_DELETE:
         if (MessageBoxW(st->hwnd,
-                L"Delete the text search index?\n\n"
-                L"This also turns text search off. Your documents aren't touched.",
-                L"Delete index", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return false;
+                L"Delete the search index?\n\n"
+                L"This also turns off searching inside documents. Your files aren't touched.",
+                L"Delete search index", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return false;
         st->actions.delete_index = true;
         st->actions.rebuild_index = false;
         if (st->cfg->content_search) {
             st->cfg->content_search = false;
-            settings_anim_kick(st, SET_TOG_CONTENT);
-            settings_anim_kick(st, SET_TOG_MIXED);
-            SetTimer(st->hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
+            settings_animate(st);
         }
         return true;
     case SET_BTN_SVC_INSTALL:
         /* Machine-state change: always an explicit confirm, then UAC on top. */
         if (MessageBoxW(st->hwnd,
-                L"Install the fren indexing service?\n\n"
-                L"It runs in the background as the LocalSystem account and starts with Windows. "
-                L"It lists file names from your NTFS drives and only returns files you can already "
-                L"access; it never reads file contents.\n\n"
+                L"Install the Windows service for faster file search?\n\n"
+                L"It starts with Windows and runs in the background with full system rights (LocalSystem). "
+                L"It lists the file names on your NTFS drives and only shows you files you can already "
+                L"open. It never reads what is in them.\n\n"
                 L"Windows will ask for administrator permission.",
-                L"fren indexing service", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
+                L"Faster file search", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
             svc_install_request_elevated(true, false, NULL);
         return false;
     case SET_BTN_SVC_UNINSTALL:
         if (MessageBoxW(st->hwnd,
-                L"Remove the fren indexing service?\n\nWindows will ask for administrator permission.",
-                L"fren indexing service", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
+                L"Remove the Windows service for faster file search?\n\nWindows will ask for administrator permission.",
+                L"Faster file search", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
             svc_install_request_elevated(false, false, NULL);
         return false;
     case SET_BTN_SVC_JOURNAL: {
@@ -388,13 +416,13 @@ static bool settings_dispatch_button(SettingsState *st, int id)
         if (!letter) return false;
         wchar_t msg[640];
         _snwprintf(msg, 639,
-            L"Drive %c: has no NTFS change journal, so the service cannot index it yet.\n\n"
-            L"Creating one CHANGES THE DRIVE: Windows will reserve up to 32 MB on %c: for a log "
-            L"of file changes. It is harmless and Windows creates one on most drives by default, "
-            L"but fren will not do it unless you say so. The service only accepts this from an elevated administrator, so fren itself must be running as administrator.\n\n"
-            L"Create the change journal on %c: now?", letter, letter, letter);
+            L"Set up drive %c: for faster file search?\n\n"
+            L"This CHANGES THE DRIVE: Windows will reserve up to 32 MB on %c: for a log of file changes "
+            L"(the NTFS change journal). It is harmless, and most drives already have one.\n\n"
+            L"This only works while fren is running as administrator.",
+            letter, letter);
         msg[639] = L'\0';
-        if (MessageBoxW(st->hwnd, msg, L"Create USN journal", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
+        if (MessageBoxW(st->hwnd, msg, L"Set up drive", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
             svc_client_create_journal_async(letter);
         return false;
     }
@@ -485,13 +513,12 @@ static void settings_on_click(SettingsState *st, HWND hwnd, LPARAM lParam)
     const SettingsItem *it = &items[hit];
     switch (it->kind) {
     case SI_CLOSE: DestroyWindow(hwnd); return;
-    case SI_NAV:
-        if (st->page != it->index) {
-            st->page = it->index;
-            st->list_sel = -1;
-            st->editing = false;
-            InvalidateRect(hwnd, NULL, TRUE);
-        }
+    case SI_NAV:  settings_go(st, it->index); return;
+    case SI_BACK: settings_go(st, settings_parent_page(st->page)); return;
+    case SI_SLIDER:
+        st->slider_drag = true;
+        SetCapture(hwnd);
+        settings_slide(st, &it->rect, (int)(short)LOWORD(lParam));
         return;
     case SI_REVERT: settings_do_revert(st); return;
     case SI_LIST_ROW:
@@ -509,11 +536,7 @@ static void settings_on_click(SettingsState *st, HWND hwnd, LPARAM lParam)
         return;
     default:
         if (settings_dispatch_page(st, it)) {
-            if (it->kind == SI_TOGGLE) {
-                settings_anim_kick(st, it->index);
-                if (it->index == SET_TOG_CONTENT) settings_anim_kick(st, SET_TOG_MIXED);
-                SetTimer(hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
-            }
+            settings_animate(st);
             InvalidateRect(hwnd, NULL, TRUE);
         }
         return;
@@ -553,7 +576,12 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_KEYDOWN:
         if (!st) break;
         if (st->editing) { settings_edit_keydown(st, hwnd, wParam); return 0; }
-        if (wParam == VK_ESCAPE) { DestroyWindow(hwnd); return 0; }
+        if (wParam == VK_ESCAPE) {
+            int parent = settings_parent_page(st->page);
+            if (parent >= 0) settings_go(st, parent);
+            else DestroyWindow(hwnd);
+            return 0;
+        }
         if (wParam == VK_DOWN) { settings_move_selection(st, 1);  return 0; }
         if (wParam == VK_UP)   { settings_move_selection(st, -1); return 0; }
         break;
@@ -568,7 +596,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             st->caret_on = !st->caret_on;
             InvalidateRect(hwnd, NULL, FALSE);
         } else if (st && wParam == SET_STATUS_TIMER) {
-            if (st->page == SET_PAGE_FILES || st->page == SET_PAGE_CONTENT) InvalidateRect(hwnd, NULL, FALSE);
+            if (st->page == SET_PAGE_FILES || st->page == SET_PAGE_DOCS) InvalidateRect(hwnd, NULL, FALSE);
         } else if (st && wParam == SET_ANIM_TIMER) {
             if (!settings_anim_tick(st)) KillTimer(hwnd, SET_ANIM_TIMER);
             InvalidateRect(hwnd, NULL, FALSE);
@@ -594,6 +622,12 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
         SettingsItem items[SET_MAX_ITEMS];
         int hit = settings_hit_at(st, lParam, items);
+        if (st->slider_drag) {
+            int n = settings_build_items(st, items, SET_MAX_ITEMS);
+            for (int i = 0; i < n; i++)
+                if (items[i].kind == SI_SLIDER) settings_slide(st, &items[i].rect, (int)(short)LOWORD(lParam));
+            return 0;
+        }
         SettingsItemKind hk = SI_NAV; int hi = -1; bool has = false;
         if (hit >= 0 && !items[hit].disabled) {
             hk = items[hit].kind; hi = items[hit].index; has = true;
@@ -619,12 +653,16 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     case WM_LBUTTONUP:
-        if (st && st->dragging) { st->dragging = false; ReleaseCapture(); }
+        if (st && (st->dragging || st->slider_drag)) {
+            st->dragging = st->slider_drag = false;
+            ReleaseCapture();
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
         return 0;
     case WM_CAPTURECHANGED:
         /* Capture stolen mid thumb-drag: clear the flag so the next mouse-move
          * doesn't keep scrolling without capture. */
-        if (st) st->dragging = false;
+        if (st) st->dragging = st->slider_drag = false;
         return 0;
     case WM_LBUTTONDOWN:
         if (!st) break;

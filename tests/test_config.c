@@ -78,6 +78,10 @@ static int test_save_load_roundtrip(void)
     ASSERT(loaded.block_on_fullscreen == false,          "roundtrip block_on_fullscreen");
     ASSERT(loaded.index_frequency == FREQ_EVERY_HOUR,   "roundtrip frequency");
     ASSERT(loaded.indexed_dir_count == 1,               "roundtrip dir count");
+
+    cfg.index_frequency = FREQ_EVERY_15_MIN;   /* from an old config */
+    ASSERT(config_save(&cfg) && config_load(&loaded),   "save an old interval");
+    ASSERT(loaded.index_frequency == FREQ_EVERY_HOUR,   "an interval under an hour loads as every hour");
     ASSERT(wcscmp(loaded.indexed_directories[0], L"C:\\TestDir") == 0, "roundtrip dir path");
 
     return fails;

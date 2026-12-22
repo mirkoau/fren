@@ -22,6 +22,14 @@ static float cubic_bezier(float x1, float y1, float x2, float y2, float t)
 float motion_ease_out(float t)    { return cubic_bezier(0.22f, 1.0f, 0.36f, 1.0f, t); }
 float motion_ease_in_out(float t) { return cubic_bezier(0.42f, 0.0f, 0.58f, 1.0f, t); }
 
+float motion_toggle(float t)
+{
+    const float over = 1.0f / 14.66f;   /* 1px past a 14.66px travel */
+    if (t < 0.55f) return (1.0f + over) * cubic_bezier(0.34f, 1.35f, 0.64f, 1.0f, t / 0.55f);
+    if (t < 0.8f)  return 1.0f + over * (1.0f - cubic_bezier(0.34f, 1.35f, 0.64f, 1.0f, (t - 0.55f) / 0.25f));
+    return 1.0f;
+}
+
 float motion_progress(DWORD start, DWORD dur, DWORD now)
 {
     DWORD elapsed = now - start;   /* unsigned: survives the tick wrapping */

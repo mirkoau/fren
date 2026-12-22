@@ -184,7 +184,7 @@ static void draw_status(const Fade *f, GfxSurface *g, ContentLine line, int dy)
     wchar_t progress[64];
     switch (line) {
     case CONTENT_LINE_OFF: {
-        x = draw_status_text(f, g, x, dy, L"Text search is off", c->status_text);
+        x = draw_status_text(f, g, x, dy, L"Document search is off", c->status_text);
         int w = gfx_text_width(FONT_ENTER, L"Enter", 5) + 2 * PX(5), h = PX(16);
         int y = (PX(WINDOW_HEIGHT_BASE) + dpi_hairline(win->dpi) + layout_status_height(win->dpi) - h) / 2 + dy;
         RECT key = { x, y, x + w, y + h };

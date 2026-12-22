@@ -36,9 +36,10 @@ extern int g_settings_dpi;
 #define SET_CONTENT_X   SP(232)
 #define SET_CONTENT_Y    SP(78)
 #define SET_CONTENT_RIGHT (SET_PANEL_W - SET_PAD)   /* 825 */
-#define SET_CONTENT_BOTTOM (SET_PANEL_H - SET_PAD)  /* 485 (General, no action bar) */
+#define SET_CONTENT_BOTTOM (SET_PANEL_H - SET_PAD)  /* 485 (row pages, no action bar) */
 #define SET_LIST_DIV_Y  (SET_PANEL_H - SP(64))          /* 436: divider above action bar */
 #define SET_LIST_TOP    SP(108)   /* first list row y (below the page description) */
+#define SET_SUB_LIST_TOP SP(161)  /* same on a folder page: Back button, two-line description */
 
 #define SET_ROW_GAP      SP(20)
 #define SET_CTRL_GAP     SP(25)
@@ -49,7 +50,6 @@ extern int g_settings_dpi;
 #define SET_TOGGLE_KNOB  SP(20)
 #define SET_TOGGLE_KNOB_R SPF(2.0f)
 #define SET_TOGGLE_INSET  SP(3)
-#define SET_TOG_ANIM_MS  150   /* knob slide duration on state change */
 #define SET_TOG_ANIM_TICK  8   /* anim timer interval (ms); motion is time-based */
 
 #define SET_PILL_PX      SP(10)
@@ -85,10 +85,14 @@ extern int g_settings_dpi;
  * SET_CONTENT_RIGHT. */
 #define SET_ROW_RIGHT   (SET_SCROLL_X - SP(20))          /* 800 */
 
-/* Action-bar button x positions (spec: left-242 / left-364 / left-478). */
+/* Action-bar buttons run left to right from here. */
 #define SET_BAR_X0      SP(242)
-#define SET_BAR_X1      SP(364)
-#define SET_BAR_X2      SP(478)
+#define SET_BTN_GAP     SP(12)
+
+#define SET_SLIDER_W       SP(160)
+#define SET_SLIDER_TRACK   SPF(4.0f)
+#define SET_SLIDER_KNOB    SP(18)
+#define SET_SLIDER_VALUE_W SP(32)   /* the number to the right of the track */
 #define SET_BAR_Y       (SET_PANEL_H - SET_PAD - SET_BTN_H)
 
 /* ---- Acrylic tint (AABBGGRR for ACCENT_POLICY.GradientColor) ----------- */
@@ -110,6 +114,7 @@ extern int g_settings_dpi;
 #define SET_ARGB_TOG_ON_TRACK  0xFFE3713Fu
 #define SET_ARGB_TOG_ON_KNOB   0xCC303030u
 #define SET_ARGB_TOG_OFF_HOVER 0x40E3713Fu   /* slight accent tint when hovering an off toggle */
+#define SET_ARGB_SLIDER_TRACK  0x40FFFFFFu
 #define SET_ARGB_PILL_SEL_BG   0xFFE3713Fu
 #define SET_ARGB_PILL_BORDER   0x33FFFFFFu
 #define SET_ARGB_PILL_UNSEL_BG 0x33000000u
@@ -128,14 +133,15 @@ extern int g_settings_dpi;
 /* ---- Item kinds (spec) ------------------------------------------------- */
 typedef enum {
     SI_NAV, SI_TOGGLE, SI_PILL, SI_LIST_ROW, SI_BUTTON,
-    SI_TEXT_SLOT, SI_SCROLL_THUMB, SI_CLOSE, SI_REVERT
+    SI_TEXT_SLOT, SI_SCROLL_THUMB, SI_CLOSE, SI_REVERT, SI_SLIDER, SI_BACK
 } SettingsItemKind;
 
 typedef struct {
     SettingsItemKind kind;
-    RECT rect;       /* client coords, post-scroll */
+    RECT rect;       /* client coords, post-scroll; a toggle's is its whole row */
     int  index;      /* see encoding constants below */
-    bool disabled;   /* e.g. Show Popular Shortcuts */
+    bool disabled;
+    bool clipped;    /* scrolls with a row page: only drawn and clickable inside its viewport */
 } SettingsItem;
 
 /* Pill index encoding: group*100 + option (keeps SettingsItem.index a plain int
@@ -143,7 +149,6 @@ typedef struct {
 #define SET_PG_FREQ   0
 #define SET_PG_COLOR  1
 #define SET_PG_SHAPE  2
-#define SET_PG_RESULTS 3   /* option o = SHOWN_RESULTS_MIN + o rows */
 #define SET_PILL_GROUP(i)  ((i) / 100)
 #define SET_PILL_OPTION(i) ((i) % 100)
 #define SET_PILL_ENCODE(g,o) ((g) * 100 + (o))
@@ -152,7 +157,7 @@ typedef struct {
  * settings_render.c; both the render side (pill_selected) and the dispatch
  * side (settings_dispatch_page) reference these so the encode/decode pair
  * can never drift out of sync. Order is the on-screen pill order. */
-extern const IndexFrequency FREQ_PILL_ORDER[5];
+extern const IndexFrequency FREQ_PILL_ORDER[3];
 extern const ColorThemeId   COLOR_PILL_ORDER[3];
 extern const ShapeThemeId   SHAPE_PILL_ORDER[2];
 
@@ -164,18 +169,19 @@ enum { SET_TOG_STARTUP, SET_TOG_FULLSCREEN, SET_TOG_POPULAR,
 #define SET_TOG_COUNT (SET_TOG_MIXED + 1)
 
 /* Button ids (SI_BUTTON.index). */
-enum { SET_BTN_ADD_DIR, SET_BTN_REMOVE_DIR,
+enum { SET_BTN_ADD_FOLDER, SET_BTN_REMOVE_FOLDER,   /* on the open folder page */
        SET_BTN_ALIAS_ADD, SET_BTN_ALIAS_REMOVE, SET_BTN_ALIAS_EDIT,
        SET_BTN_BLOCK_REMOVE, SET_BTN_CANCEL,
-       SET_BTN_ADD_ROOT, SET_BTN_REMOVE_ROOT, SET_BTN_ADD_EXCL, SET_BTN_REMOVE_EXCL,
        SET_BTN_SVC_INSTALL, SET_BTN_SVC_UNINSTALL, SET_BTN_SVC_JOURNAL,
-       SET_BTN_ADD_CROOT, SET_BTN_REMOVE_CROOT, SET_BTN_INDEX_REBUILD, SET_BTN_INDEX_DELETE };
+       SET_BTN_INDEX_REBUILD, SET_BTN_INDEX_DELETE,
+       SET_BTN_OPEN_PAGE };   /* + page: opens a folder page; keep last */
 
-/* Pages (SI_NAV.index, SettingsState.page). */
-enum { SET_PAGE_GENERAL, SET_PAGE_THEME, SET_PAGE_DIRS,
-       SET_PAGE_FILES, SET_PAGE_FILE_ROOTS, SET_PAGE_FILE_EXCL,
-       SET_PAGE_CONTENT, SET_PAGE_CONTENT_ROOTS,
-       SET_PAGE_ALIASES, SET_PAGE_BLACKLIST, SET_PAGE_COUNT };
+/* Pages (SI_NAV.index, SettingsState.page). The sidebar lists the first SET_NAV_COUNT;
+ * the folder pages after them open from a row of their parent page. */
+enum { SET_PAGE_GENERAL, SET_PAGE_LOOK, SET_PAGE_APPS, SET_PAGE_FILES, SET_PAGE_DOCS,
+       SET_PAGE_ALIASES, SET_PAGE_HIDDEN, SET_NAV_COUNT,
+       SET_PAGE_DIRS = SET_NAV_COUNT, SET_PAGE_FILE_ROOTS, SET_PAGE_FILE_EXCL,
+       SET_PAGE_CONTENT_ROOTS, SET_PAGE_COUNT };
 
 #include "motion.h"
 
@@ -212,13 +218,19 @@ typedef struct {
     bool done;                     /* close requested */
     SettingsActions actions;       /* for main.c to carry out after closing */
 
-    /* Toggle knob animation (per toggle id). tog_pos is the eased 0..1 slide
-     * position the renderer draws; an animation eases it from tog_from toward
-     * the current bool state over SET_TOG_ANIM_MS starting at tog_t0. */
+    /* Toggle knob animation (per toggle id): tog_pos is the knob's front edge on its way
+     * from tog_from to tog_to, 0 = off and 1 = on, a little past either end at times. */
     float tog_pos[SET_TOG_COUNT];
-    float tog_from[SET_TOG_COUNT];
+    float tog_tail[SET_TOG_COUNT];   /* the knob's back edge, a moment behind */
+    float tog_from[SET_TOG_COUNT], tog_tail_from[SET_TOG_COUNT];
+    float tog_to[SET_TOG_COUNT];
     DWORD tog_t0[SET_TOG_COUNT];
     bool  tog_anim[SET_TOG_COUNT];
+
+    MotionTween slider;            /* "Results shown" knob, in rows */
+    bool slider_drag;
+    MotionTween page_in;           /* 0..1 as a folder page (or its parent) slides in */
+    int  page_dir;                 /* +1 opened, -1 went back */
 
 } SettingsState;
 
@@ -232,11 +244,18 @@ int  settings_content_height(SettingsState *st);
 void settings_clamp_scroll(SettingsState *st);
 void settings_scroll_drag(SettingsState *st, int cursor_y);
 
-/* Toggle knob animation. _init seeds positions to the current bool state with
- * no animation; _kick starts an ease toward a toggle's (already-flipped) state;
- * _tick advances all active animations and returns true while any is running. */
+/* The page a folder page belongs to, or -1 for a sidebar page. */
+int  settings_parent_page(int page);
+bool settings_is_list_page(int page);
+int  settings_list_top(int page);
+/* The number of rows a slider click or drag at mouse x stands for. */
+int  settings_slider_value(const RECT *slider, int mx);
+
+/* Control animation. _init puts every control at its config value; _sync eases each one
+ * whose value changed (including settings that depend on another); _tick advances them and
+ * returns true while any is running. */
 void settings_anim_init(SettingsState *st);
-void settings_anim_kick(SettingsState *st, int id);
+void settings_anim_sync(SettingsState *st);
 bool settings_anim_tick(SettingsState *st);
 /* Moves hover to (has, kind, index), cross-fading from the previous item. */
 void settings_hover_set(SettingsState *st, bool has, SettingsItemKind kind, int index);

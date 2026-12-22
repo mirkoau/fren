@@ -23,7 +23,7 @@
 #define SHOWN_RESULTS_DEFAULT 3
 
 typedef enum {
-    FREQ_EVERY_5_MIN = 0,   /* retained for back-compat; not offered in Settings UI */
+    FREQ_EVERY_5_MIN = 0,   /* those under an hour only exist in old configs: loaded as every hour */
     FREQ_EVERY_15_MIN,
     FREQ_EVERY_30_MIN,
     FREQ_EVERY_HOUR,

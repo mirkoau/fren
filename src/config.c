@@ -219,6 +219,8 @@ bool config_load(FrenConfig *cfg)
     item = cJSON_GetObjectItem(root, "index_frequency");
     if (cJSON_IsString(item))
         cfg->index_frequency = config_frequency_from_key(item->valuestring);
+    if (cfg->index_frequency < FREQ_EVERY_HOUR)   /* shorter ones are no longer offered */
+        cfg->index_frequency = FREQ_EVERY_HOUR;
 
     item = cJSON_GetObjectItem(root, "color_theme");
     if (cJSON_IsString(item))
