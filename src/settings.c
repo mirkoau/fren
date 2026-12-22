@@ -109,6 +109,7 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
         if (grp == SET_PG_FREQ)  { st->cfg->index_frequency = FREQ_PILL_ORDER[o];  return true; }
         if (grp == SET_PG_COLOR) { st->cfg->color_theme     = COLOR_PILL_ORDER[o]; return true; }
         if (grp == SET_PG_SHAPE) { st->cfg->shape_theme     = SHAPE_PILL_ORDER[o]; return true; }
+        if (grp == SET_PG_RESULTS) { st->cfg->max_results = SHOWN_RESULTS_MIN + o; return true; }
     }
     return false;
 }

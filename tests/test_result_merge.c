@@ -41,9 +41,9 @@ static int test_top_group_and_ordering(void)
         file(L"C:\\a\\noext", 950),
     };
     MergedRow out[MAX_RESULTS];
-    int n = merge_results(apps, NULL, 4, files, 3, out);
+    int n = merge_results(apps, NULL, 4, files, 3, 6, out);
 
-    ASSERT(n == 6, "capped at MAX_RESULTS");
+    ASSERT(n == 6, "capped at max_rows");
     ASSERT(out[0].kind == MERGED_APP && out[0].src == 0, "calc row stays first");
     ASSERT(out[1].kind == MERGED_APP && out[1].src == 1, "pin next");
     ASSERT(out[2].kind == MERGED_APP && out[2].src == 2, "word-boundary app next");
@@ -64,16 +64,20 @@ static int test_remaining_order_and_cap(void)
     files[0] = file(L"C:\\f0", 400); files[1] = file(L"C:\\f1", 399); files[2] = file(L"C:\\f2", 398);
     files[3] = file(L"C:\\f3", 397); files[4] = file(L"C:\\f4", 396); files[5] = file(L"C:\\f5", 395);
     MergedRow out[MAX_RESULTS];
-    int n = merge_results(apps, NULL, 2, files, 6, out);
+    int n = merge_results(apps, NULL, 2, files, 6, 6, out);
 
-    ASSERT(n == MAX_RESULTS, "fills exactly MAX_RESULTS");
+    ASSERT(n == 6, "fills exactly max_rows");
     ASSERT(out[0].kind == MERGED_APP && out[1].kind == MERGED_APP, "weak apps before weak files");
     ASSERT(out[2].kind == MERGED_FILE && out[2].src == 0 && out[5].src == 3, "files follow in order, truncated");
 
-    n = merge_results(NULL, NULL, 0, files, 6, out);
-    ASSERT(n == MAX_RESULTS && out[0].kind == MERGED_FILE, "files alone fill the list");
-    n = merge_results(apps, NULL, 2, NULL, 0, out);
+    n = merge_results(NULL, NULL, 0, files, 6, 6, out);
+    ASSERT(n == 6 && out[0].kind == MERGED_FILE, "files alone fill the list");
+    n = merge_results(apps, NULL, 2, NULL, 0, 6, out);
     ASSERT(n == 2, "apps alone unchanged");
+    n = merge_results(apps, NULL, 2, files, 6, 3, out);
+    ASSERT(n == 3 && out[2].kind == MERGED_FILE && out[2].src == 0, "a smaller max_rows keeps the best rows");
+    n = merge_results(apps, NULL, 2, files, 6, 99, out);
+    ASSERT(n == 8, "max_rows above the capacity is safe");
     return fails;
 }
 
@@ -93,7 +97,7 @@ static int test_dedup(void)
         file(L"C:\\other\\file.txt", 700),
     };
     MergedRow out[MAX_RESULTS];
-    int n = merge_results(apps, info, 2, files, 3, out);
+    int n = merge_results(apps, info, 2, files, 3, MAX_RESULTS, out);
     ASSERT(n == 3, "two duplicate files dropped");
     ASSERT(out[2].kind == MERGED_FILE && out[2].src == 2, "unrelated file kept");
 
@@ -101,7 +105,7 @@ static int test_dedup(void)
     SearchResult one[1] = { app(1, 900, false) };
     MergeAppInfo blank[1] = { { L"", L"" } };
     FileResult f2[1] = { file(L"", 100) };
-    n = merge_results(one, blank, 1, f2, 1, out);
+    n = merge_results(one, blank, 1, f2, 1, MAX_RESULTS, out);
     ASSERT(n == 2, "empty strings never count as duplicates");
     return fails;
 }

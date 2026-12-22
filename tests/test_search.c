@@ -122,21 +122,21 @@ static int test_query_results_ordering(void)
     return fails;
 }
 
-static int test_max_six_results(void)
+static int test_max_results_cap(void)
 {
     int fails = 0;
-    printf("  test_max_six_results...\n");
+    printf("  test_max_results_cap...\n");
 
-    IndexEntry entries[10];
+    IndexEntry entries[MAX_RESULTS + 5];
     memset(entries, 0, sizeof(entries));
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < MAX_RESULTS + 5; i++) {
         _snwprintf(entries[i].name, 260, L"App%d", i);
         entries[i].type = INDEX_TYPE_APP;
     }
 
     SearchResult results[MAX_RESULTS];
-    int count = search_query_ek(L"App", entries, 10, NULL, NULL, NULL, NULL, results);
-    ASSERT(count == MAX_RESULTS, "should cap at 6 results");
+    int count = search_query_ek(L"App", entries, MAX_RESULTS + 5, NULL, NULL, NULL, NULL, results);
+    ASSERT(count == MAX_RESULTS, "should cap at MAX_RESULTS");
 
     return fails;
 }
@@ -1401,7 +1401,7 @@ int test_search_run(void)
     fails += test_subsequence();
     fails += test_no_match();
     fails += test_query_results_ordering();
-    fails += test_max_six_results();
+    fails += test_max_results_cap();
     fails += test_exact_full_match();
     fails += test_typo_tolerance();
     fails += test_metadata_search();

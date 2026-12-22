@@ -22,14 +22,15 @@ typedef struct MergeAppInfo {
 
 #define FILE_EXACT_SCORE 950   /* file scores at/above this (exact name) outrank loose apps */
 
-/* Interleaves the app tier and the file tier into at most MAX_RESULTS rows:
+/* Interleaves the app tier and the file tier into at most max_rows (<= MAX_RESULTS) rows:
  *  1. pins, the calc row and apps with base_score >= SCORE_WORD_BOUNDARY first (input order);
  *  2. then file results scoring >= FILE_EXACT_SCORE;
  *  3. then the remaining apps, then the remaining files;
  *  4. a file whose path equals an app's path or icon_src (case-insensitive) is dropped.
  * `apps` are in rank order; `files` are best first. Returns the row count. */
 int merge_results(const SearchResult *apps, const MergeAppInfo *app_info, int n_apps,
-                  const FileResult *files, int n_files, MergedRow *out);
+                  const FileResult *files, int n_files,
+                  int max_rows, MergedRow *out);
 
 /* Rule 5: where the highlight goes after a merge. `found_index` is the new position of
  * the previously highlighted item (-1 if it is gone). Until the user moves the

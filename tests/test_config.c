@@ -166,6 +166,26 @@ static int test_sound_effects(void)
     return fails;
 }
 
+static int test_max_results(void)
+{
+    int fails = 0;
+    printf("  test_max_results...\n");
+
+    static const struct { int saved, loaded; } cases[] = {
+        { 3, 3 }, { 7, 7 }, { 10, 10 }, { 2, 3 }, { -5, 3 }, { 11, 10 }, { 100000, 10 },
+    };
+    FrenConfig cfg, loaded;
+    config_defaults(&cfg);
+    ASSERT(cfg.max_results == 3, "default is 3 results");
+    for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++) {
+        cfg.max_results = cases[i].saved;
+        ASSERT(config_save(&cfg), "save should succeed");
+        ASSERT(config_load(&loaded), "load should succeed");
+        ASSERT(loaded.max_results == cases[i].loaded, "round-trips, clamped to 3..10");
+    }
+    return fails;
+}
+
 static int test_indexed_dirs_skip_invalid(void)
 {
     int fails = 0;
@@ -236,6 +256,7 @@ static int test_file_search_missing_keys_default(void)
     ASSERT(config_load(&loaded), "load should succeed");
     ASSERT(loaded.index_files, "wrong-typed bool keeps default");
     ASSERT(loaded.use_everything && !loaded.file_include_hidden, "missing keys keep defaults");
+    ASSERT(loaded.max_results == SHOWN_RESULTS_DEFAULT, "missing max_results -> default");
     ASSERT(loaded.file_root_count == 1 && wcscmp(loaded.file_roots[0], L"F:/x") == 0,
            "invalid root entries dropped");
     ASSERT(loaded.file_exclude_count == 0, "missing excludes -> empty");
@@ -255,6 +276,7 @@ int test_config_run(void)
     fails += test_theme_missing_keys_default();
     fails += test_show_popular();
     fails += test_sound_effects();
+    fails += test_max_results();
     fails += test_indexed_dirs_skip_invalid();
     fails += test_file_search_defaults_and_roundtrip();
     fails += test_file_search_missing_keys_default();

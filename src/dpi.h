@@ -66,6 +66,20 @@ static inline POINT layout_launcher_pos(const RECT *mon, int dpi)
     return p;
 }
 
+/* Most rows (<= want, at least 1) whose window fits in avail_h device px. */
+static inline int layout_fit_rows(int want, int avail_h, int dpi)
+{
+    while (want > 1 && layout_window_height(want, dpi) > avail_h) want--;
+    return want;
+}
+
+/* Raises y just enough that a window of `height` ends inside the work area. */
+static inline int layout_lift_y(int y, int height, const RECT *work)
+{
+    if (y + height > work->bottom) y = work->bottom - height;
+    return y < work->top ? work->top : y;
+}
+
 UINT dpi_for_monitor(HMONITOR mon);
 
 #endif /* FREN_DPI_H */

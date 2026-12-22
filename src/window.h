@@ -66,6 +66,7 @@ struct LauncherWindow {
     SearchResult results[MAX_RESULTS];
     ResultTarget result_targets[MAX_RESULTS];   /* parallel to results[] */
     int        result_count;
+    int        fit_rows;      /* rows that fit on the current monitor (0 = not placed yet) */
     int        selected;
 
     wchar_t    preview[MAX_QUERY_LEN];

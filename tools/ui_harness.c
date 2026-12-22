@@ -54,6 +54,7 @@ static bool setup(void)
     g_cfg.index_files = false;
     g_cfg.use_everything = false;
     g_cfg.sound_effects = false;
+    g_cfg.max_results = MAX_RESULTS;   /* every row type visible in the shots */
     usage_init(&g_usage);
     query_memory_init(&g_qm);
     blocklist_init(&g_bl);

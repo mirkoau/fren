@@ -20,32 +20,34 @@ static bool duplicates_app(const FileResult *f, const MergeAppInfo *info, int n_
 }
 
 int merge_results(const SearchResult *apps, const MergeAppInfo *app_info, int n_apps,
-                  const FileResult *files, int n_files, MergedRow *out)
+                  const FileResult *files, int n_files,
+                  int max_rows, MergedRow *out)
 {
     bool app_used[MAX_RESULTS] = { false };
     bool file_ok[FILE_RESULT_MAX] = { false };
     bool file_used[FILE_RESULT_MAX] = { false };
     int n = 0;
 
+    if (max_rows > MAX_RESULTS) max_rows = MAX_RESULTS;
     if (n_apps > MAX_RESULTS) n_apps = MAX_RESULTS;
     if (n_files > FILE_RESULT_MAX) n_files = FILE_RESULT_MAX;
     for (int i = 0; i < n_files; i++) file_ok[i] = !duplicates_app(&files[i], app_info, n_apps);
 
-    for (int i = 0; i < n_apps && n < MAX_RESULTS; i++) {
+    for (int i = 0; i < n_apps && n < max_rows; i++) {
         if (!is_top_app(&apps[i])) continue;
         out[n++] = (MergedRow){ MERGED_APP, i };
         app_used[i] = true;
     }
-    for (int i = 0; i < n_files && n < MAX_RESULTS; i++) {
+    for (int i = 0; i < n_files && n < max_rows; i++) {
         if (!file_ok[i] || files[i].score < FILE_EXACT_SCORE) continue;
         out[n++] = (MergedRow){ MERGED_FILE, i };
         file_used[i] = true;
     }
-    for (int i = 0; i < n_apps && n < MAX_RESULTS; i++) {
+    for (int i = 0; i < n_apps && n < max_rows; i++) {
         if (app_used[i]) continue;
         out[n++] = (MergedRow){ MERGED_APP, i };
     }
-    for (int i = 0; i < n_files && n < MAX_RESULTS; i++) {
+    for (int i = 0; i < n_files && n < max_rows; i++) {
         if (!file_ok[i] || file_used[i]) continue;
         out[n++] = (MergedRow){ MERGED_FILE, i };
     }

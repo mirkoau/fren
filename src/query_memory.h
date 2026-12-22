@@ -7,7 +7,7 @@
 
 #define MAX_QUERY_MEMORY_ENTRIES 4096
 #define MAX_PIN_QUERY_LEN        256   /* matches MAX_QUERY_LEN in window.h */
-#define MAX_QUERY_PINS           6     /* matches MAX_RESULTS in search.h */
+#define MAX_QUERY_PINS           6     /* at most MAX_RESULTS in search.h */
 
 /* Strength reported for an explicit pin: above the 2.0 ceiling of any learned
  * (frecency) pin, so a deliberate pin always outranks a habit. */

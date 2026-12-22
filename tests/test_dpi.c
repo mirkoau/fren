@@ -34,6 +34,15 @@ static void test_launcher(void)
         }
     }
     RECT hd = { 0, 0, 1920, 1080 }, left = { -2560, 0, 0, 1440 };
+    /* the row limit and position keep the full dropdown on screen */
+    RECT work = { 0, 0, 1920, 1032 };
+    CHECK(layout_fit_rows(10, 1032, 96) == 10);
+    CHECK(layout_fit_rows(10, layout_window_height(7, 168), 168) == 7);
+    CHECK(layout_fit_rows(3, 10, 96) == 1);
+    CHECK(layout_lift_y(388, layout_window_height(3, 96), &work) == 388);
+    CHECK(layout_lift_y(388, layout_window_height(10, 96), &work) == 1032 - 708);
+    CHECK(layout_lift_y(388, 2000, &work) == 0);
+
     POINT p = layout_launcher_pos(&hd, 96);
     CHECK(p.x == 660 && p.y == 388);
     p = layout_launcher_pos(&hd, 120);

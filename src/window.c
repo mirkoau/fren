@@ -303,8 +303,19 @@ static void settle_dropdown(LauncherWindow *win)
     }
 }
 
+_Static_assert(SHOWN_RESULTS_MAX <= MAX_RESULTS, "row arrays must hold every shown row");
+
+/* Rows shown at once: the user's setting, less if the monitor is too short for it. */
+static int result_limit(const LauncherWindow *win)
+{
+    int want = win->config ? win->config->max_results : SHOWN_RESULTS_DEFAULT;
+    return win->fit_rows > 0 && win->fit_rows < want ? win->fit_rows : want;
+}
+
 static void update_results(LauncherWindow *win)
 {
+    const int limit = result_limit(win);
+
     /* Clear preview */
     win->has_preview      = false;
     win->preview[0]       = L'\0';
@@ -324,6 +335,7 @@ static void update_results(LauncherWindow *win)
                                          win->aliases,
                                          win->blocklist,
                                          win->results);
+        if (win->result_count > limit) win->result_count = limit;   /* rows are in rank order */
 
         bool needs_icon[MAX_RESULTS];
         for (int i = 0; i < win->result_count; i++) {
@@ -363,12 +375,19 @@ static void update_results(LauncherWindow *win)
 
         /* Inject built-in "fren Settings" result */
         int settings_score = search_score(win->query, L"fren Settings");
-        if (settings_score > 0 && win->result_count < MAX_RESULTS) {
-            win->results[win->result_count].index = -1; /* sentinel */
-            win->results[win->result_count].score = settings_score;
-            win->results[win->result_count].base_score = settings_score;
-            win->results[win->result_count].pinned = false;
-            win->result_count++;
+        if (settings_score > 0) {
+            /* A full list gives up its last row to a stronger Settings match, so a
+             * short list can't make Settings unreachable by search. */
+            if (win->result_count == limit && settings_score >= SCORE_WORD_BOUNDARY &&
+                !win->results[limit - 1].pinned &&
+                win->results[limit - 1].base_score < settings_score)
+                win->result_count--;
+            if (win->result_count < limit) {
+                SearchResult *r = &win->results[win->result_count++];
+                r->index = SETTINGS_SENTINEL;
+                r->score = r->base_score = settings_score;
+                r->pinned = false;
+            }
         }
 
         /* If no preview yet, check "fren Settings" as preview source. Same tier
@@ -395,8 +414,8 @@ static void update_results(LauncherWindow *win)
 
             /* Shift existing rows down by one; drop only the lowest row if full. */
             int keep = win->result_count;
-            if (keep > MAX_RESULTS - 1)
-                keep = MAX_RESULTS - 1;
+            if (keep > limit - 1)
+                keep = limit - 1;
             for (int i = keep; i > 0; i--) {
                 win->results[i] = win->results[i - 1];
                 win->result_targets[i] = win->result_targets[i - 1];
@@ -450,7 +469,8 @@ static void merge_file_results(LauncherWindow *win)
         info[i].icon_src = real ? win->app_targets[i].icon_src : NULL;
     }
     int n = merge_results(win->app_results, info, win->app_count,
-                          fs ? fs->rows : NULL, fs ? fs->count : 0, rows);
+                          fs ? fs->rows : NULL, fs ? fs->count : 0,
+                          result_limit(win), rows);
 
     /* Identity of the highlighted row: a sentinel index, or a path. */
     int old_idx = 0;
@@ -1331,6 +1351,9 @@ static void launcher_place(LauncherWindow *win, HMONITOR mon, int height)
     MONITORINFO mi = { sizeof(mi) };
     GetMonitorInfoW(mon, &mi);
     POINT p = layout_launcher_pos(&mi.rcMonitor, win->dpi);
+    /* Leave room for the full dropdown up front, so the bar never moves while typing. */
+    win->fit_rows = layout_fit_rows(MAX_RESULTS, mi.rcWork.bottom - mi.rcWork.top, win->dpi);
+    p.y = layout_lift_y(p.y, layout_window_height(result_limit(win), win->dpi), &mi.rcWork);
     SetWindowPos(win->hwnd, NULL, p.x, p.y, PX(WINDOW_WIDTH), height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 }

@@ -10,6 +10,11 @@
 #define MAX_FILE_EXCLUDES 32
 #define FREQ_COUNT 6
 
+/* Rows the launcher shows at once (max_results). */
+#define SHOWN_RESULTS_MIN     3
+#define SHOWN_RESULTS_MAX     10
+#define SHOWN_RESULTS_DEFAULT 3
+
 typedef enum {
     FREQ_EVERY_5_MIN = 0,   /* retained for back-compat; not offered in Settings UI */
     FREQ_EVERY_15_MIN,
@@ -27,6 +32,7 @@ typedef struct {
     bool index_program_files;
     bool index_system_shortcuts;
     bool show_popular;
+    int max_results;            /* SHOWN_RESULTS_MIN..SHOWN_RESULTS_MAX */
     bool sound_effects;
     IndexFrequency index_frequency;
     wchar_t indexed_directories[MAX_INDEXED_DIRS][MAX_PATH];

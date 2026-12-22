@@ -143,6 +143,7 @@ typedef struct {
 #define SET_PG_FREQ   0
 #define SET_PG_COLOR  1
 #define SET_PG_SHAPE  2
+#define SET_PG_RESULTS 3   /* option o = SHOWN_RESULTS_MIN + o rows */
 #define SET_PILL_GROUP(i)  ((i) / 100)
 #define SET_PILL_OPTION(i) ((i) % 100)
 #define SET_PILL_ENCODE(g,o) ((g) * 100 + (o))

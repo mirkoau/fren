@@ -30,6 +30,7 @@ void config_defaults(FrenConfig *cfg)
     cfg->index_program_files = true;
     cfg->index_system_shortcuts = true;
     cfg->show_popular = true;
+    cfg->max_results = SHOWN_RESULTS_DEFAULT;
     cfg->sound_effects = true;
     cfg->index_frequency = FREQ_EVERY_4_HOURS;   /* safety net; the watcher does the real work */
     cfg->indexed_dir_count = 0;
@@ -115,6 +116,7 @@ bool config_save(const FrenConfig *cfg)
     cJSON_AddBoolToObject(root, "index_program_files", cfg->index_program_files);
     cJSON_AddBoolToObject(root, "index_system_shortcuts", cfg->index_system_shortcuts);
     cJSON_AddBoolToObject(root, "show_popular", cfg->show_popular);
+    cJSON_AddNumberToObject(root, "max_results", cfg->max_results);
     cJSON_AddBoolToObject(root, "sound_effects", cfg->sound_effects);
     cJSON_AddStringToObject(root, "index_frequency",
                             config_frequency_key(cfg->index_frequency));
@@ -170,6 +172,13 @@ bool config_load(FrenConfig *cfg)
 
     item = cJSON_GetObjectItem(root, "show_popular");
     if (cJSON_IsBool(item)) cfg->show_popular = cJSON_IsTrue(item);
+
+    item = cJSON_GetObjectItem(root, "max_results");
+    if (cJSON_IsNumber(item)) {
+        int v = item->valueint;
+        cfg->max_results = v < SHOWN_RESULTS_MIN ? SHOWN_RESULTS_MIN
+                         : v > SHOWN_RESULTS_MAX ? SHOWN_RESULTS_MAX : v;
+    }
 
     item = cJSON_GetObjectItem(root, "sound_effects");
     if (cJSON_IsBool(item)) cfg->sound_effects = cJSON_IsTrue(item);

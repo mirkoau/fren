@@ -60,6 +60,8 @@ static int body_w(const wchar_t *s) { return gfx_text_width(FONT_BODY, s, (int)w
 #define GEN_ROW_GAP      SP(16)               /* vertical gap between General rows */
 #define GEN_TITLE_H      SP(20)
 #define GEN_DESC_LH      SP(18)               /* description line height */
+#define GEN_ROWS          9
+#define GEN_RESULTS_ROW   4               /* the "Results shown" row */
 #define GEN_FREQ_ROW      1               /* the "Index frequency" row */
 #define GEN_FREQ_PILL_GAP SP(6)               /* gap from description to pill line */
 /* The frequency row is taller than a normal row: its 5 option pills are too
@@ -73,7 +75,7 @@ static int body_w(const wchar_t *s) { return gfx_text_width(FONT_BODY, s, (int)w
  * the normal GEN_ROW_GAP instead of crowding the wrapped text. Keep in sync
  * with GEN_DESCS (the freq row's entry is informational; GEN_FREQ_ROW_H
  * already budgets its two lines). */
-static const unsigned char GEN_DESC_LINES[8] = { 1, 2, 1, 1, 1, 2, 1, 2 };
+static const unsigned char GEN_DESC_LINES[GEN_ROWS] = { 1, 2, 1, 1, 1, 1, 2, 1, 2 };
 
 static int gen_row_h(int i)
 {
@@ -91,16 +93,17 @@ static int gen_row_top(int i, int sc)
     return y;
 }
 
-static const wchar_t *GEN_TITLES[8] = {
+static const wchar_t *GEN_TITLES[GEN_ROWS] = {
     L"Open on start-up", L"Index frequency", L"Block on fullscreen",
-    L"Show Popular Shortcuts", L"Index Steam", L"Index Program Files",
+    L"Show Popular Shortcuts", L"Results shown", L"Index Steam", L"Index Program Files",
     L"Sound effects", L"Index Windows shortcuts"
 };
-static const wchar_t *GEN_DESCS[8] = {
+static const wchar_t *GEN_DESCS[GEN_ROWS] = {
     L"Opens when you login to Windows. This should have very low impact to start-up time.",
     L"Change search indexation frequency. Once on start-up should cover most use-cases for most users.",
     L"App cannot be opened while a fullscreen application is detected to be open.",
     L"Show most popular and frequently used apps and files under search bar.",
+    L"Most results listed at the same time.",
     L"Custom Steam indexation to search for Steam games.",
     L"Custom Program Files indexation to search for stray or poorly installed applications. Can include potentially unwanted applications to search.",
     L"Play subtle blips on open, selection, and launch.",
@@ -117,6 +120,17 @@ const IndexFrequency FREQ_PILL_ORDER[5] = {
     FREQ_ON_STARTUP, FREQ_EVERY_4_HOURS, FREQ_EVERY_HOUR,
     FREQ_EVERY_30_MIN, FREQ_EVERY_15_MIN
 };
+
+#define RESULTS_PILLS (SHOWN_RESULTS_MAX - SHOWN_RESULTS_MIN + 1)
+static const wchar_t *RESULTS_PILL_LABELS[RESULTS_PILLS] = {
+    L"3", L"4", L"5", L"6", L"7", L"8", L"9", L"10"
+};
+static int results_pills_w(void)
+{
+    int w = (RESULTS_PILLS - 1) * SET_PILL_GAP;
+    for (int i = 0; i < RESULTS_PILLS; i++) w += body_w(RESULTS_PILL_LABELS[i]) + SET_PILL_PX * 2;
+    return w;
+}
 
 static const wchar_t *COLOR_PILL_LABELS[3] = {
     L"Default Glass", L"Charcoal Dark", L"Cream Light"
@@ -250,10 +264,22 @@ static void build_general(SettingsState *st, SettingsItem *o, int *n, int max)
 
     GEN_TOGGLE(2, SET_TOG_FULLSCREEN, false);
     GEN_TOGGLE(3, SET_TOG_POPULAR, false);
-    GEN_TOGGLE(4, SET_TOG_STEAM, false);
-    GEN_TOGGLE(5, SET_TOG_PF, false);
-    GEN_TOGGLE(6, SET_TOG_SOUND, false);
-    GEN_TOGGLE(7, SET_TOG_SYSSHORTCUTS, false);
+    {   /* results row: short pills, right-aligned like the toggles */
+        int py = gen_row_top(GEN_RESULTS_ROW, sc) + (GEN_ROW_H - pill_h) / 2;
+        int px = SET_ROW_RIGHT - results_pills_w();
+        if (py >= SET_CONTENT_Y && py + pill_h <= SET_CONTENT_BOTTOM) {
+            for (int i = 0; i < RESULTS_PILLS; i++) {
+                int w = body_w(RESULTS_PILL_LABELS[i]) + SET_PILL_PX * 2;
+                push_item(o, n, max, SI_PILL, SET_PILL_ENCODE(SET_PG_RESULTS, i), false,
+                          px, py, px + w, py + pill_h);
+                px += w + SET_PILL_GAP;
+            }
+        }
+    }
+    GEN_TOGGLE(5, SET_TOG_STEAM, false);
+    GEN_TOGGLE(6, SET_TOG_PF, false);
+    GEN_TOGGLE(7, SET_TOG_SOUND, false);
+    GEN_TOGGLE(8, SET_TOG_SYSSHORTCUTS, false);
     #undef GEN_TOGGLE
 
     /* scroll thumb, same construction as the list pages but riding the
@@ -521,7 +547,7 @@ int settings_content_height(SettingsState *st)
     switch (st->page) {
     case SET_PAGE_GENERAL:
         /* full row stack; the trailing row gap doubles as bottom padding */
-        return gen_row_top(8, 0) - SET_CONTENT_Y;
+        return gen_row_top(GEN_ROWS, 0) - SET_CONTENT_Y;
     case SET_PAGE_DIRS:
     case SET_PAGE_FILE_ROOTS:
     case SET_PAGE_FILE_EXCL: return path_list_count(st, st->page) * SET_LISTROW_H;
@@ -710,13 +736,14 @@ bool settings_anim_tick(SettingsState *st)
                   || !motion_done(&st->hover_out, now);
 }
 
-/* pill_label / pill_selected: FREQ + COLOR + SHAPE groups. */
+/* pill_label / pill_selected: one case per pill group. */
 static const wchar_t *pill_label(int idx)
 {
     int g = SET_PILL_GROUP(idx), o = SET_PILL_OPTION(idx);
     if (g == SET_PG_FREQ)  return FREQ_PILL_LABELS[o];
     if (g == SET_PG_COLOR) return COLOR_PILL_LABELS[o];
     if (g == SET_PG_SHAPE) return SHAPE_PILL_LABELS[o];
+    if (g == SET_PG_RESULTS) return RESULTS_PILL_LABELS[o];
     return L"";
 }
 static bool pill_selected(SettingsState *st, int idx)
@@ -725,6 +752,7 @@ static bool pill_selected(SettingsState *st, int idx)
     if (g == SET_PG_FREQ)  return st->cfg->index_frequency == FREQ_PILL_ORDER[o];
     if (g == SET_PG_COLOR) return st->cfg->color_theme == COLOR_PILL_ORDER[o];
     if (g == SET_PG_SHAPE) return st->cfg->shape_theme == SHAPE_PILL_ORDER[o];
+    if (g == SET_PG_RESULTS) return st->cfg->max_results == SHOWN_RESULTS_MIN + o;
     return false;
 }
 
@@ -815,15 +843,15 @@ static void paint_general_text(SettingsState *st, GfxSurface *g)
      * never paint over the header divider or the bottom padding. */
     gfx_push_clip(g, (RECT){ SET_CONTENT_X, SET_CONTENT_Y,
                              SET_CONTENT_RIGHT, SET_CONTENT_BOTTOM });
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < GEN_ROWS; i++) {
         int ry = gen_row_top(i, sc);
         bool dim = false;      /* all General rows are live */
         bool freq = (i == GEN_FREQ_ROW);
         /* Descriptions wrap and stop short of the right-edge control: full
          * width on the frequency row (pills sit below it), else clear the
          * toggle so long text never runs under it. */
-        int desc_r = freq ? SET_ROW_RIGHT
-                          : (SET_ROW_RIGHT - SET_TOGGLE_W - SP(12));
+        int ctrl_w = i == GEN_RESULTS_ROW ? results_pills_w() : SET_TOGGLE_W;
+        int desc_r = freq ? SET_ROW_RIGHT : SET_ROW_RIGHT - ctrl_w - SP(12);
         RECT t = { SET_CONTENT_X, ry, desc_r, ry + GEN_TITLE_H };
         text(g, FONT_BODY, GEN_TITLES[i], t, 0, dim ? SET_TXT_40 : SET_TXT_WHITE);
         RECT d = { SET_CONTENT_X, ry + GEN_TITLE_H, desc_r,
