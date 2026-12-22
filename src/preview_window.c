@@ -213,7 +213,7 @@ static LRESULT CALLBACK preview_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_MOUSEWHEEL:
         return SendMessageW(s.win->hwnd, msg, wParam, lParam);
     case WM_LBUTTONUP:
-        PostMessageW(s.win->hwnd, WM_KEYDOWN, VK_RETURN, 0);
+        if (!s.leaving) PostMessageW(s.win->hwnd, WM_KEYDOWN, VK_RETURN, 0);   /* else another row is selected by now */
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -289,7 +289,7 @@ void preview_window_show(LauncherWindow *win, const ContentDoc *doc, int height)
     s.leaving = false;
     if (!s.shown) {
         s.appear = (MotionTween){ 0.0f, 1.0f, now, motion_duration(MOTION_OPEN_MS) };
-        s.alpha = 1;                 /* anything else than what apply_alpha will find */
+        s.alpha = 1;                 /* anything else than what apply_appear will find */
         s.shown = true;
         paint();                     /* the first frame is there before the window is */
         apply_appear();
