@@ -6,6 +6,7 @@
  *   ui_harness shots <outdir> [dpi ...]   PNG of every state x theme x shape
  *   ui_harness bench [dpi]                time per paint and private memory
  *   ui_harness widths                     GDI vs gfx text extents and metrics
+ *   ui_harness textbench <folder>         index the folder, then time typing and browsing
  *   ui_harness live <outdir>              the real windows on screen for a few seconds, over
  *                                         a private backdrop, grabbing only that area
  *
@@ -15,6 +16,7 @@
 #define COBJMACROS
 #include "../src/window.c"
 #include "../src/file_util.h"
+#include "../src/extract_worker.h"
 #include "../src/settings.h"
 #include "../src/settings_widgets.h"
 #include <wincodec.h>
@@ -474,6 +476,114 @@ static void bench(int dpi)
     DestroyWindow(st.hwnd);
 }
 
+/* ---- text search over a folder of documents ------------------------------ */
+
+static int cmp_double(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+static void print_times(const char *what, double *t, int n)
+{
+    if (!n) return;
+    qsort(t, (size_t)n, sizeof *t, cmp_double);
+    printf("%-24s n %4d  median %7.3f  p95 %7.3f  max %7.3f ms\n", what, n, t[n / 2], t[n * 95 / 100], t[n - 1]);
+}
+
+static double wait_answer(void)
+{
+    MSG m;
+    double t = 0;
+    for (double end = now_ms() + 5000; now_ms() < end;) {
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+            bool ours = m.message == WM_FREN_CONTENT_RESULTS && m.wParam == g_win.content_gen;
+            t = now_ms();
+            DispatchMessageW(&m);
+            if (ours) return now_ms() - t;
+        }
+    }
+    printf("no answer for a query\n");
+    return 0;
+}
+
+static void text_bench(const wchar_t *folder)
+{
+    static const wchar_t *WORDS[] = { L"?invoice", L"?supplier invoice", L"?contract", L"?quagga", L"?invoice contract",
+                                      L"?banana", L"?\"supplier contract\"", L"?the zu", L"?ba", L"?supplier -invoice" };
+    enum { MAX_N = 2000 };
+    static double answer[MAX_N], ui[MAX_N], browse[MAX_N], plain[2][MAX_N];
+    int n = 0, nb = 0;
+    ContentStatus st;
+    g_cfg.content_search = true;
+    g_cfg.content_mixed = false;
+    g_cfg.max_results = MAX_RESULTS;
+    g_cfg.content_root_count = 1;
+    wcscpy_s(g_cfg.content_roots[0], MAX_PATH, folder);
+    double t = now_ms();
+    content_indexer_start(&g_cfg);
+    do {
+        Sleep(20);
+        content_indexer_status(&st);
+    } while (st.state != CI_IDLE && now_ms() - t < 600000);
+    printf("indexed %d (skipped %d) in %.1f s, index %.1f MB\n", st.stats.indexed, st.stats.skipped,
+           (now_ms() - t) / 1000, st.stats.bytes / 1048576.0);
+    content_search_start(g_win.hwnd, WM_FREN_CONTENT_RESULTS, &g_usage);
+    gfx_prewarm();            /* as fren does at start */
+    paint_window(&g_win);
+
+    for (int round = 0; round < 5; round++)
+        for (int w = 0; w < (int)ARRAYSIZE(WORDS); w++)
+            for (int len = 1; WORDS[w][len - 1]; len++) {
+                wcsncpy_s(g_win.query, MAX_QUERY_LEN, WORDS[w], (size_t)len);
+                g_win.query_len = len;
+                uint32_t gen = g_win.content_gen;
+                double a = now_ms();
+                update_results(&g_win);
+                double b = now_ms();
+                if (g_win.content_status == CONTENT_LINE_SHORT && !g_win.content && g_win.result_count == 0 &&
+                    g_win.content_gen != gen && len < 4) continue;
+                double handled = wait_answer();
+                answer[n] = now_ms() - a;
+                ui[n++] = b - a + handled;
+                g_win.dropdown_visible = true;
+                ContentDoc *d = selected_doc(&g_win);
+                if (WORDS[w][len] || !d) continue;
+                int pw = dpi_px(OVERLAY_WIDTH, g_win.dpi), ph = dpi_px(398, g_win.dpi);
+                for (int i = 0; i < 20; i++) {
+                    double c = now_ms();
+                    browse_matches(&g_win, 1);
+                    paint_window(&g_win);
+                    if (gfx_begin(g_off, pw, ph, window_bg(&g_win))) {
+                        preview_window_draw(&g_win, d, g_off, pw, ph);
+                        gfx_end(g_off);
+                    }
+                    browse[nb++] = now_ms() - c;
+                }
+            }
+    print_times("keystroke to results", answer, n);
+    print_times("UI thread, ? mode", ui, n);
+    print_times("next match, both windows", browse, nb);
+
+    for (int mixed = 0; mixed < 2; mixed++) {
+        g_cfg.content_mixed = mixed == 1;
+        for (int i = 0; i < 500; i++) {
+            wcscpy_s(g_win.query, MAX_QUERY_LEN, i & 1 ? L"visual" : L"visua");
+            g_win.query_len = (int)wcslen(g_win.query);
+            double a = now_ms();
+            update_results(&g_win);
+            plain[mixed][i] = now_ms() - a;
+            if (mixed) plain[mixed][i] += wait_answer();
+        }
+    }
+    print_times("UI thread, normal", plain[0], 500);
+    print_times("UI thread, mixed", plain[1], 500);
+    content_search_stop();
+    content_indexer_stop();
+    content_indexer_delete_index();
+}
+
 /* ---- text widths against GDI ------------------------------------------- */
 
 static void widths(void)
@@ -647,8 +757,10 @@ static void live(void)
 
 int wmain(int argc, wchar_t **argv)
 {
+    const wchar_t *args = wcsstr(GetCommandLineW(), L"--extract-worker ");
+    if (args) return extract_worker_main(args);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (argc < 2) { printf("usage: ui_harness shots <outdir> [dpi...] | bench [dpi] | widths | live <outdir>\n"); return 2; }
+    if (argc < 2) { printf("usage: ui_harness shots <outdir> [dpi...] | bench [dpi] | widths | textbench <folder> | live <outdir>\n"); return 2; }
     if (argc > 2) wcscpy_s(g_out, MAX_PATH, argv[2]);
     if (argc > 1 && GetEnvironmentVariableW(L"FREN_WARP", NULL, 0)) gfx_test_force_warp(true);
     if (!setup()) { printf("setup failed\n"); return 1; }
@@ -663,6 +775,8 @@ int wmain(int argc, wchar_t **argv)
         print_mem("after bench");
     } else if (!wcscmp(argv[1], L"widths")) {
         widths();
+    } else if (!wcscmp(argv[1], L"textbench") && argc > 2) {
+        text_bench(argv[2]);
     } else if (!wcscmp(argv[1], L"live") && argc > 2) {
         live();
     }

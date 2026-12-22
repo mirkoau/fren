@@ -45,3 +45,4 @@ desktop.ini
 
 # Rust service crate, when cargo is run by hand
 svc/target/
+__pycache__/
