@@ -30,12 +30,15 @@ typedef struct FileWatch {
     HANDLE     event;
     OVERLAPPED ov;
     bool       pending;
+    DWORD      filter;
     DWORD      buf[FILE_WATCH_BUF_BYTES / sizeof(DWORD)];   /* DWORD-aligned */
 } FileWatch;
 
 typedef void (*FileWatchCb)(void *ctx, DWORD action, const wchar_t *relpath);
 
-bool file_watch_open(FileWatch *w, const wchar_t *root);
+/* `filter`: FILE_NOTIFY_CHANGE_* bits. */
+bool file_watch_open(FileWatch *w, const wchar_t *root, DWORD filter);
+#define FILE_WATCH_NAMES (FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME)
 /* Waits up to timeout_ms for changes, delivering each through cb. Returns the number
  * of events (0 on timeout), FILE_WATCH_OVERFLOW when notifications were lost (caller
  * must re-crawl the root) or FILE_WATCH_ERROR. */

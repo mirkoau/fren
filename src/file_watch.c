@@ -95,9 +95,10 @@ bool fs_apply_event(FileStore *fs, uint32_t root_rec, DWORD action, const wchar_
     return false;
 }
 
-bool file_watch_open(FileWatch *w, const wchar_t *root)
+bool file_watch_open(FileWatch *w, const wchar_t *root, DWORD filter)
 {
     memset(w, 0, sizeof(*w));
+    w->filter = filter;
     w->dir = CreateFileW(root, FILE_LIST_DIRECTORY,
                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                          OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
@@ -113,9 +114,8 @@ int file_watch_wait(FileWatch *w, DWORD timeout_ms, FileWatchCb cb, void *ctx)
     if (!w->dir) return FILE_WATCH_ERROR;
     if (!w->pending) {
         ResetEvent(w->event);
-        if (!ReadDirectoryChangesW(w->dir, w->buf, FILE_WATCH_BUF_BYTES, TRUE,
-                                   FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
-                                   NULL, &w->ov, NULL))
+        if (!ReadDirectoryChangesW(w->dir, w->buf, FILE_WATCH_BUF_BYTES, TRUE, w->filter, NULL,
+                                   &w->ov, NULL))
             return FILE_WATCH_ERROR;
         w->pending = true;
     }

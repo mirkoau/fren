@@ -8,19 +8,21 @@
 #define SCHEMA_VERSION 1
 #define BUSY_MS 2000
 
-enum { Q_LOOKUP, Q_INSERT, Q_UPDATE, Q_FTS_INSERT, Q_FTS_DELETE, Q_DELETE, Q_TEXT,
+enum { Q_LOOKUP, Q_INSERT, Q_UPDATE, Q_FTS_INSERT, Q_FTS_DELETE, Q_DELETE, Q_TEXT_PUT, Q_TEXT_DELETE, Q_TEXT,
        Q_UNDER_FTS, Q_UNDER, Q_COUNT };
 
 static const char *const QUERIES[Q_COUNT] = {
     [Q_LOOKUP]     = "SELECT id,size,mtime,extractor,status FROM docs WHERE path_key=?1",
-    [Q_INSERT]     = "INSERT INTO docs(path,path_key,size,mtime,extractor,status,text_len,text,marks)"
-                     " VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-    [Q_UPDATE]     = "UPDATE docs SET path=?1,size=?3,mtime=?4,extractor=?5,status=?6,text_len=?7,"
-                     "text=?8,marks=?9 WHERE path_key=?2",
+    [Q_INSERT]     = "INSERT INTO docs(path,path_key,size,mtime,extractor,status,text_len)"
+                     " VALUES(?1,?2,?3,?4,?5,?6,?7)",
+    [Q_UPDATE]     = "UPDATE docs SET path=?1,size=?3,mtime=?4,extractor=?5,status=?6,text_len=?7"
+                     " WHERE path_key=?2",
     [Q_FTS_INSERT] = "INSERT INTO fts(rowid,body) VALUES(?1,?2)",
     [Q_FTS_DELETE] = "DELETE FROM fts WHERE rowid=?1",
     [Q_DELETE]     = "DELETE FROM docs WHERE id=?1",
-    [Q_TEXT]       = "SELECT text_len,text,marks FROM docs WHERE id=?1",
+    [Q_TEXT_PUT]   = "INSERT OR REPLACE INTO texts(id,text,marks) VALUES(?1,?2,?3)",
+    [Q_TEXT_DELETE] = "DELETE FROM texts WHERE id=?1",
+    [Q_TEXT]       = "SELECT text_len,text,marks FROM docs JOIN texts USING(id) WHERE id=?1",
     [Q_UNDER_FTS]  = "DELETE FROM fts WHERE rowid IN"
                      " (SELECT id FROM docs WHERE path_key>=?1 AND path_key<?2)",
     [Q_UNDER]      = "DELETE FROM docs WHERE path_key>=?1 AND path_key<?2",
@@ -93,7 +95,10 @@ static const char SCHEMA[] =
     "CREATE TABLE docs("
     " id INTEGER PRIMARY KEY, path TEXT NOT NULL, path_key TEXT NOT NULL UNIQUE,"
     " size INTEGER NOT NULL, mtime INTEGER NOT NULL, extractor INTEGER NOT NULL,"
-    " status INTEGER NOT NULL, text_len INTEGER NOT NULL, text BLOB, marks BLOB);"
+    " status INTEGER NOT NULL, text_len INTEGER NOT NULL);"
+    /* Apart from docs, so listing and counting documents doesn't read all their text. */
+    "CREATE TABLE texts(id INTEGER PRIMARY KEY, text BLOB NOT NULL, marks BLOB);"
+    "CREATE TRIGGER docs_gone AFTER DELETE ON docs BEGIN DELETE FROM texts WHERE id=old.id; END;"
     "CREATE VIRTUAL TABLE fts USING fts5(body, content='', contentless_delete=1,"
     " tokenize='unicode61 remove_diacritics 2');"
     "PRAGMA user_version=1;"
@@ -176,14 +181,9 @@ bool content_db_lookup(ContentDb *db, const wchar_t *path, ContentMeta *out)
     return rc == SQLITE_ROW;
 }
 
-static bool delete_id(ContentDb *db, int64_t id, bool row_too)
+static bool run_id(ContentDb *db, int q, int64_t id)
 {
-    sqlite3_stmt *st = stmt(db, Q_FTS_DELETE);
-    if (!st) return false;
-    sqlite3_bind_int64(st, 1, id);
-    if (!run(db, st)) return false;
-    if (!row_too) return true;
-    st = stmt(db, Q_DELETE);
+    sqlite3_stmt *st = stmt(db, q);
     if (!st) return false;
     sqlite3_bind_int64(st, 1, id);
     return run(db, st);
@@ -211,7 +211,7 @@ bool content_db_put(ContentDb *db, const wchar_t *path, const ContentMeta *m, co
     if (ok) {
         ContentMeta old;
         bool exists = content_db_lookup(db, path, &old);
-        if (exists) ok = delete_id(db, old.id, false);
+        if (exists) ok = run_id(db, Q_FTS_DELETE, old.id) && run_id(db, Q_TEXT_DELETE, old.id);
         sqlite3_stmt *st = ok ? stmt(db, exists ? Q_UPDATE : Q_INSERT) : NULL;
         ok = st != NULL;
         if (ok) {
@@ -222,14 +222,20 @@ bool content_db_put(ContentDb *db, const wchar_t *path, const ContentMeta *m, co
             sqlite3_bind_int(st, 5, m->extractor);
             sqlite3_bind_int(st, 6, m->status);
             sqlite3_bind_int64(st, 7, has_text ? (int64_t)t->len : 0);
-            if (has_text) sqlite3_bind_blob(st, 8, z, (int)zlen, SQLITE_STATIC);
-            if (has_text && t->mark_count)
-                sqlite3_bind_blob(st, 9, t->marks, t->mark_count * (int)sizeof(DocMark), SQLITE_STATIC);
             ok = run(db, st);
         }
         if (ok && has_text) {
             int64_t id = exists ? old.id : sqlite3_last_insert_rowid(db->db);
-            st = stmt(db, Q_FTS_INSERT);
+            st = stmt(db, Q_TEXT_PUT);
+            ok = st != NULL;
+            if (ok) {
+                sqlite3_bind_int64(st, 1, id);
+                sqlite3_bind_blob(st, 2, z, (int)zlen, SQLITE_STATIC);
+                if (t->mark_count)
+                    sqlite3_bind_blob(st, 3, t->marks, t->mark_count * (int)sizeof(DocMark), SQLITE_STATIC);
+                ok = run(db, st);
+            }
+            st = ok ? stmt(db, Q_FTS_INSERT) : NULL;
             ok = st != NULL;
             if (ok) {
                 sqlite3_bind_int64(st, 1, id);
@@ -248,7 +254,7 @@ bool content_db_delete(ContentDb *db, const wchar_t *path)
 {
     ContentMeta m;
     if (!begin(db)) return false;
-    return content_db_lookup(db, path, &m) ? delete_id(db, m.id, true) : !db->corrupt;
+    return content_db_lookup(db, path, &m) ? run_id(db, Q_FTS_DELETE, m.id) && run_id(db, Q_DELETE, m.id) : !db->corrupt;
 }
 
 bool content_db_delete_under(ContentDb *db, const wchar_t *folder)
@@ -324,11 +330,15 @@ bool content_db_get_text(ContentDb *db, int64_t id, DocText *out)
     return ok;
 }
 
+/* Kept in the file's otherwise unused application id. */
+bool content_db_needs_compact(ContentDb *db) { return query_int(db, "PRAGMA application_id", 0) == 1; }
+bool content_db_want_compact(ContentDb *db) { return begin(db) && exec(db, "PRAGMA application_id=1"); }
+
 bool content_db_compact(ContentDb *db)
 {
     return db->writer && content_db_commit(db) &&
            exec(db, "INSERT INTO fts(fts) VALUES('optimize')") && exec(db, "VACUUM") &&
-           exec(db, "PRAGMA wal_checkpoint(TRUNCATE)");
+           exec(db, "PRAGMA application_id=0") && exec(db, "PRAGMA wal_checkpoint(TRUNCATE)");
 }
 
 bool content_db_stats(ContentDb *db, ContentStats *out)

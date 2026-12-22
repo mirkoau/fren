@@ -414,7 +414,7 @@ static void open_watch(int i)
 {
     Root *r = &g.roots[i];
     if (r->watching) return;
-    if (file_watch_open(&r->w, r->path)) {
+    if (file_watch_open(&r->w, r->path, FILE_WATCH_NAMES)) {
         r->watching = true;
         drain_watch(i);   /* arms the first read */
     }

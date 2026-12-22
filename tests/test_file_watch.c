@@ -106,7 +106,7 @@ static int test_watcher_roundtrip(void)
     CreateDirectoryW(sub, NULL);
 
     FileWatch *w = (FileWatch *)malloc(sizeof(FileWatch));
-    ASSERT(w && file_watch_open(w, dir), "watch opens");
+    ASSERT(w && file_watch_open(w, dir, FILE_WATCH_NAMES), "watch opens");
     if (w) {
         Seen seen = { 0, false };
         ASSERT(file_watch_wait(w, 0, on_event, &seen) == 0, "arming wait times out");

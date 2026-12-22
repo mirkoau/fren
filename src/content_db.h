@@ -46,6 +46,9 @@ bool content_db_get_text(ContentDb *db, int64_t id, DocText *out);   /* doc_text
 bool content_db_commit(ContentDb *db);
 /* Drops the remains of deleted text from the file. */
 bool content_db_compact(ContentDb *db);
+/* Remembers, in the current transaction, that a compact is due, in case fren quits first. */
+bool content_db_want_compact(ContentDb *db);
+bool content_db_needs_compact(ContentDb *db);
 bool content_db_stats(ContentDb *db, ContentStats *out);
 /* A call failed because the file is damaged: close, content_db_remove_files, reopen. */
 bool content_db_corrupt(const ContentDb *db);
