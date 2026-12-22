@@ -73,6 +73,14 @@ static bool has_visible_text(const DocText *t)
     return false;
 }
 
+ExtractStatus extract_finish(ExtractStatus st, const DocText *t)
+{
+    if (t->oom) return EX_FAILED;
+    if (st != EX_OK) return st;
+    if (!has_visible_text(t)) return EX_EMPTY;
+    return t->truncated ? EX_TRUNCATED : EX_OK;
+}
+
 /* Office and EPUB files. A part over the size limits is left out: what was read before it
  * still counts, as truncated. */
 static ExtractStatus extract_zipped(DocFormat f, const uint8_t *data, size_t len, DocText *out)
@@ -109,8 +117,5 @@ ExtractStatus extract_document(DocFormat f, const uint8_t *data, size_t len, Doc
     default:
         st = EX_FAILED;
     }
-    if (out->oom) return EX_FAILED;
-    if (st != EX_OK) return st;
-    if (!has_visible_text(out)) return EX_EMPTY;
-    return out->truncated ? EX_TRUNCATED : EX_OK;
+    return extract_finish(st, out);
 }

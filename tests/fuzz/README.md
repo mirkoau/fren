@@ -30,6 +30,7 @@ first finding). The ASan runtime DLL is copied next to the exe by the build.
 | `fuzz_file_persist` | `file_persist.c` files.bin (checksum fixed up) and the resulting `FileStore` |
 | `fuzz_lnk_parse` | `lnk_parse.c` |
 | `fuzz_markup` | `markup.c` and the text, CSV and HTML extractors |
+| `fuzz_extract_proto` | `extract_proto.c`: replies from the extraction worker |
 | `fuzz_office` | `zip_read.c`, `ooxml.c` and the Word, Excel, PowerPoint and EPUB extractors |
 
 ```sh

@@ -1,7 +1,9 @@
 """Writes docs.h: small, fully synthetic Office, EPUB and PDF files as byte arrays.
 python tests/fixtures/gen_docs.py   (only needed after changing this script)"""
+import hashlib
 import io
 import os
+import struct
 import zipfile
 
 out = []
@@ -105,7 +107,31 @@ emit("FX_EPUB_FONT", pack(epub + [("META-INF/encryption.xml", '<encryption><Encr
 
 
 # --- PDF: each page is a list of (x, y, text)
-def pdf(pages):
+def rc4(key, data):
+    s, j, o = list(range(256)), 0, bytearray()
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) & 255
+        s[i], s[j] = s[j], s[i]
+    i = j = 0
+    for b in data:
+        i = (i + 1) & 255
+        j = (j + s[i]) & 255
+        s[i], s[j] = s[j], s[i]
+        o.append(b ^ s[(s[i] + s[j]) & 255])
+    return bytes(o)
+
+
+# Standard 40-bit encryption: opening it needs the password.
+def encrypt_dict(password):
+    pad = bytes.fromhex("28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A")
+    pw, fid = (password + pad)[:32], b"0123456789abcdef"
+    o = rc4(hashlib.md5(pw).digest()[:5], pw)
+    key = hashlib.md5(pw + o + struct.pack("<i", -4) + fid).digest()[:5]
+    return (b"<< /Filter /Standard /V 1 /R 2 /P -4 /O <%s> /U <%s> >>" % (o.hex().encode(), rc4(key, pad).hex().encode()),
+            b" /ID [<%s> <%s>]" % (fid.hex().encode(), fid.hex().encode()))
+
+
+def pdf(pages, password=None):
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"",
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
     kids = []
@@ -119,13 +145,18 @@ def pdf(pages):
                     b" /Contents %d 0 R >>" % (n + 1))
         objs.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(s), s))
     objs[1] = b"<< /Type /Pages /Count %d /Kids [%s] >>" % (len(kids), b" ".join(b"%d 0 R" % k for k in kids))
+    extra = b""
+    if password:
+        d, fid = encrypt_dict(password)
+        objs.append(d)
+        extra = b" /Encrypt %d 0 R" % len(objs) + fid
     o, off = b"%PDF-1.4\n", []
     for i, b in enumerate(objs):
         off.append(len(o))
         o += b"%d 0 obj\n%s\nendobj\n" % (i + 1, b)
     x = len(o)
     o += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % a for a in off)
-    return o + b"trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, x)
+    return o + b"trailer << /Size %d /Root 1 0 R%s >>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, extra, x)
 
 
 emit("FX_PDF", pdf([[(72, 720, "First page alpha"), (72, 700, "line bravo")], [(72, 720, "Second page invoice 2024")]]))
@@ -133,6 +164,7 @@ emit("FX_PDF_COLUMNS", pdf([[(x, 720 - 16 * i, "%s%02d word" % (c, i)) for x, c 
                              for i in range(20)]]))
 emit("FX_PDF_ACCENTS", pdf([[(72, 720, "Caf\xe9 na\xefve \u017elut\xfd \u2013 r\xe9sum\xe9")]]))
 emit("FX_PDF_EMPTY", pdf([[]]))
+emit("FX_PDF_LOCKED", pdf([[(72, 720, "secret")]], b"open sesame"))
 
 if __name__ == "__main__":
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs.h")

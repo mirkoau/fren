@@ -21,6 +21,12 @@ uint64_t  doc_format_max_bytes(DocFormat f);
  * (it needs COM, see extract_pdf.c) and gives EX_FAILED. */
 ExtractStatus extract_document(DocFormat f, const uint8_t *data, size_t len, DocText *out);
 
+/* Only in the extraction worker, with COM initialized: it runs Windows' PDF filter. */
+ExtractStatus extract_pdf(const uint8_t *data, size_t len, DocText *out);
+bool extract_pdf_available(void);
+/* Turns an extractor's result into the final status: empty, truncated or failed. */
+ExtractStatus extract_finish(ExtractStatus st, const DocText *t);
+
 /* One per file format, called by extract_document. */
 ExtractStatus extract_plain(DocFormat f, const uint8_t *data, size_t len, DocText *out);
 ExtractStatus extract_html(const uint8_t *data, size_t len, DocText *out);

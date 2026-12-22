@@ -129,3 +129,8 @@ for i, (name, fixture, parts) in enumerate(OFFICE):
         body = body.replace(b"OEBPS/c.opf", b"c.opf").replace(b"two.xhtml", b"a.xhtml")
     seed("office", name, bytes([i]) + body)
     seed("office", name + "_zip", bytes([0x80 | i]) + raw)
+
+# --- extract_proto: reply header (magic, status, text length, marks), text, marks
+seed("extract_proto", "ok", struct.pack("<4sIIII", b"FXR1", 0, 6, 2, 0) + "a\u00e9b\nc".encode() +
+     struct.pack("<6I", 0, 1, 1, 5, 8, 0))
+seed("extract_proto", "failed", struct.pack("<4sIIII", b"FXR1", 4, 0, 0, 0))

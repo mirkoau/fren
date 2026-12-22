@@ -1,5 +1,7 @@
 #include <windows.h>
+#include <shlwapi.h>
 #include <stdio.h>
+#include "extract_worker.h"
 #include "file_util.h"
 
 int test_search_run(void);
@@ -37,6 +39,7 @@ int test_svc_policy_run(void);
 int test_motion_run(void);
 int test_dpi_run(void);
 int test_content_db_run(void);
+int test_extract_worker_run(void);
 int test_extract_office_run(void);
 int test_extract_run(void);
 
@@ -88,6 +91,10 @@ static void remove_private_data_dir(void)
 
 int main(void)
 {
+    /* The extraction tests start this exe again as their worker process. */
+    const wchar_t *args = PathGetArgsW(GetCommandLineW());
+    if (extract_worker_is_cmdline(args)) return extract_worker_main(args);
+
     setvbuf(stdout, NULL, _IONBF, 0);   /* keep the output of a crashing test (e.g. an ASan abort) */
     int failures = 0;
     printf("=== fren Tests ===\n\n");
@@ -132,6 +139,7 @@ int main(void)
     failures += test_motion_run();
     failures += test_dpi_run();
     failures += test_content_db_run();
+    failures += test_extract_worker_run();
     failures += test_extract_office_run();
     failures += test_extract_run();
 

@@ -7,7 +7,9 @@
 
 /* What an extractor produces: UTF-8 text plus the structure the preview needs. */
 
-typedef enum { EX_OK, EX_TRUNCATED, EX_EMPTY, EX_PROTECTED, EX_FAILED, EX_TIMEOUT } ExtractStatus;
+typedef enum { EX_OK, EX_TRUNCATED, EX_EMPTY, EX_PROTECTED, EX_FAILED, EX_TIMEOUT,
+               EX_NOT_RUN   /* never stored: cancelled, paused, or the worker couldn't start */
+} ExtractStatus;
 
 typedef enum {
     MARK_HEADING = 1,   /* value = level, 1..6 */

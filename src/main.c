@@ -13,6 +13,7 @@
 #include "file_indexer.h"
 #include "file_search_worker.h"
 #include "everything_ipc.h"
+#include "extract_worker.h"
 #include "svc_install.h"
 #include "usage.h"
 #include "query_memory.h"
@@ -174,6 +175,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
 {
     (void)hPrev;
     (void)nCmdShow;
+
+    /* The document extraction process: must not touch the instance mutex or any user data. */
+    if (extract_worker_is_cmdline(lpCmdLine)) return extract_worker_main(lpCmdLine);
 
     /* --install-service / --uninstall-service (and the elevated --do-* children they
      * spawn) act and exit; they never start the launcher or touch the instance mutex. */
