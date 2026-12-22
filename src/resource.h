@@ -21,5 +21,6 @@
 #define WM_INDEX_SWAPPED  (WM_USER + 3)
 #define WM_FREN_ICON_READY (WM_USER + 4)   /* lParam = IconLoadResult*, see icon_loader.h */
 #define WM_FREN_FILE_RESULTS (WM_USER + 5) /* wParam = query gen, lParam = FileResultSet* (UI frees), see file_result.h */
+#define WM_FREN_CONTENT_RESULTS (WM_USER + 6) /* wParam = query gen, lParam = ContentResultSet* (UI frees) */
 
 #endif // RESOURCE_H

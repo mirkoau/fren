@@ -10,6 +10,7 @@
 #include "theme.h"
 #include "icon_util.h"
 #include "file_result.h"
+#include "content_result.h"
 #include "dpi.h"
 #include "gfx.h"
 
@@ -32,7 +33,11 @@ typedef struct {
     wchar_t name[260];
     wchar_t icon_src[MAX_PATH];   /* IndexEntry.icon_src (empty = use path) */
     int     type;
+    int     doc;                  /* CONTENT_SENTINEL rows: index in LauncherWindow.content */
 } ResultTarget;
+
+/* What the dropdown says in '?' mode while there are no rows. */
+typedef enum { CONTENT_LINE_BLANK, CONTENT_LINE_OFF, CONTENT_LINE_SHORT, CONTENT_LINE_INDEXING, CONTENT_LINE_NONE } ContentLine;
 
 /* One frequent-results chip = one owned WS_POPUP child window. The snapshot
  * (name/path/icon) is copied under the indexer read lock at show time; `icon`
@@ -85,6 +90,18 @@ struct LauncherWindow {
     FileResultSet *file_set;         /* owned; NULL until the worker answers file_gen */
     uint32_t      file_gen;          /* bumped per keystroke; stale replies are dropped */
     bool          selection_touched; /* the user moved the highlight since the keystroke */
+
+    /* Text search. The rows of the previous answer stay until the next one arrives. */
+    bool          content_mode;      /* the query starts with '?' */
+    ContentLine   content_status;
+    int           content_done, content_total;   /* indexing progress */
+    uint32_t      content_gen;       /* bumped per question; other answers are dropped */
+    ContentResultSet *content;       /* owned */
+    ContentRow    content_rows[MAX_RESULTS];     /* per document of content */
+    ContentRow    content_prev;      /* what browse_doc showed before the last step */
+    int           browse_doc;
+    MotionTween   browse_tween;      /* 0 (content_prev) .. 1 */
+    int           wheel_accum;
 
     bool       dropdown_visible;
     UINT_PTR   dropdown_timer;

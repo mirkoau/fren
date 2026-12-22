@@ -1,4 +1,5 @@
 #include "content_result.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "sqlite3.h"
@@ -141,6 +142,37 @@ void content_result_free(ContentResultSet *s)
     if (!s) return;
     for (int i = 0; i < s->count; i++) content_doc_free(&s->docs[i]);
     free(s);
+}
+
+int content_browse(int current, int count, int steps)
+{
+    return count > 0 ? ((current + steps) % count + count) % count : 0;
+}
+
+void content_counter_text(const ContentRow *r, wchar_t *out, size_t cch)
+{
+    if (r->match_count == 1) swprintf_s(out, cch, L"1 match");
+    else swprintf_s(out, cch, L"%d / %d%ls", r->match + 1, r->match_count, r->match_capped ? L"+" : L"");
+}
+
+static void number_text(int n, wchar_t out[16])
+{
+    wchar_t d[16];
+    int len = swprintf_s(d, 16, L"%d", n), o = 0;
+    for (int i = 0; i < len; i++) {
+        if (i && (len - i) % 3 == 0) out[o++] = L',';
+        out[o++] = d[i];
+    }
+    out[o] = L'\0';
+}
+
+void content_progress_text(int done, int total, wchar_t *out, size_t cch)
+{
+    wchar_t a[16], b[16];
+    number_text(done, a);
+    number_text(total, b);
+    if (total > 0) swprintf_s(out, cch, L"\x00B7 indexing %ls of %ls", a, b);
+    else wcscpy_s(out, cch, L"\x00B7 looking for documents");
 }
 
 /* ---- snippets ---------------------------------------------------------------- */

@@ -72,6 +72,7 @@ void search_key_build(const IndexEntry *e, SearchKey *out);
 #define SETTINGS_SENTINEL  -1   /* built-in "fren Settings" row */
 #define CALC_SENTINEL      -2   /* math-evaluator answer row, pinned on top */
 #define FILE_SENTINEL      -3   /* file-tier row; data lives in the window's ResultTarget */
+#define CONTENT_SENTINEL   -4   /* text match; ResultTarget.doc is its place in the window's content */
 
 typedef struct {
     int index;

@@ -180,6 +180,70 @@ static void set_state(const wchar_t *query, int row, bool files)
         icon_cache_get(&g_win.icon_cache, entry_icon_key(&g_ix.index->entries[i]), dpi_px(ICON_SIZE, g_win.dpi));
 }
 
+/* ---- text search ------------------------------------------------------- */
+
+typedef struct { const wchar_t *path; const char *text; int current, count; } FakeDoc;   /* count 0 = as found */
+
+static const FakeDoc DOCS[] = {
+    { L"C:\\Users\\Sam\\Documents\\Finance\\Q4 supplier summary.docx",
+      "Freight costs rose 4 % against Q3, mostly on the Rotterdam route.\nSupplier payments, Q4\n"
+      "Northwind Traders confirmed receipt of every outstanding balance. The final amount on invoice 2024-117 was settled "
+      "on 12 December, after the credit note for damaged stock had been applied.\nContoso asked that each future invoice "
+      "quote the 2024 framework agreement number.\n", 0, 17 },
+    { L"C:\\Users\\Sam\\Documents\\Finance\\Ledgers\\Invoices 2024.xlsx",
+      "Invoice 2024-118\tContoso Ltd\t1 240,00\tPaid\n", 0, 46 },
+    { L"C:\\Users\\Sam\\Downloads\\Lease agreement \x2013 signed by every tenant.pdf",
+      "The Landlord shall issue an invoice no later than the 25th and the tenant shall pay each invoice within 14 days of receipt.", 1, 0 },
+    { L"C:\\Users\\Sam\\repos\\ledger\\src\\billing.py", "import x\ndef render_invoice(customer, year=2024):\n    pass\n", 0, 0 },
+    { L"C:\\Users\\Sam\\Documents\\Notes\\a folder\\another rather long folder name\\Tax notes.md", "Send invoice", 0, 1 },
+    { L"C:\\Users\\Sam\\Downloads\\logs\\server.log", "12:04:11 POST /api/invoice/send 200 14ms", 0, 1000 },
+    { L"D:\\slides.pptx", "Billing changes for 2024\nOne invoice per project", 1, 0 },
+    { L"D:\\ledger.epub", "Inside was a single invoice, dated the ninth of March, 2024, for a clock", 0, 0 },
+    { L"D:\\notes.txt", "ask Ana about the invoice numbering \xF0\x9F\x9A\x80 today", 0, 0 },
+};
+
+static bool fake_doc(const FakeDoc *f, ContentDoc *d)
+{
+    static const char *words[] = { "invoice", "2024" };
+    wcscpy_s(d->path, MAX_PATH, f->path);
+    wcscpy_s(d->name, 260, wcsrchr(f->path, L'\\') + 1);
+    d->format = doc_format_for_path(f->path);
+    d->matches = (ContentMatch *)calloc(CONTENT_MATCH_MAX, sizeof(ContentMatch));
+    if (!d->matches || !doc_text_append(&d->doc, f->text, strlen(f->text))) return false;
+    for (size_t at = 0; at < d->doc.len; at++)
+        for (int w = 0; w < 2; w++) {
+            size_t n = strlen(words[w]);
+            if (at + n <= d->doc.len && !_strnicmp(d->doc.text + at, words[w], n))
+                d->matches[d->match_count++] = (ContentMatch){ (uint32_t)at, (uint32_t)n, w };
+        }
+    d->current = f->current;
+    return true;
+}
+
+static void content_state(const wchar_t *query, int row, int first, int count)
+{
+    set_state(query, 0, false);
+    ContentResultSet *set = (ContentResultSet *)calloc(1, sizeof(*set));
+    if (!set) return;
+    set->gen = g_win.content_gen;
+    for (; set->count < count; set->count++) fake_doc(&DOCS[first + set->count], &set->docs[set->count]);
+    on_content_results(&g_win, set);
+    for (int i = 0; i < count; i++) {   /* counters larger than these texts */
+        ContentRow *r = &g_win.content_rows[i];
+        if (DOCS[first + i].count) { r->match_count = DOCS[first + i].count; r->match_capped = r->match_count == 1000; }
+        if (DOCS[first + i].count == 17) r->match = 2;
+    }
+    g_win.selected = row;
+}
+
+static void status_state(const wchar_t *query, ContentLine line)
+{
+    content_state(query, 0, 0, 0);
+    g_win.content_status = line;
+    g_win.content_done = 1240;
+    g_win.content_total = 5000;
+}
+
 static void name_shot(wchar_t *out, int dpi, const wchar_t *what, int c, int s)
 {
     _snwprintf(out, MAX_PATH, L"%03d_%s_%hs_%hs", dpi, what, theme_color_key(c), theme_shape_key(s));
@@ -236,6 +300,18 @@ static void shots(int dpi)
             set_state(L"", 0, false);       shot_launcher(dpi, L"empty", c, s);
             set_state(L"visual", 1, true);  shot_launcher(dpi, L"results", c, s);
             set_state(L"12*3.5", 0, false); shot_launcher(dpi, L"calc", c, s);
+            g_cfg.content_search = true;
+            content_state(L"?invoice 2024", 0, 0, 5);  shot_launcher(dpi, L"content", c, s);
+            content_state(L"?invoice", 2, 4, 5);       shot_launcher(dpi, L"content2", c, s);
+            content_state(L"?invoice 2024 from the supplier", 0, 0, 1);
+            browse_matches(&g_win, 1);
+            g_win.browse_tween = (MotionTween){ 0.8f, 0.8f, GetTickCount(), 100000 };
+            shot_launcher(dpi, L"content_browse", c, s);
+            status_state(L"?invoice", CONTENT_LINE_OFF);      shot_launcher(dpi, L"status_off", c, s);
+            status_state(L"?i", CONTENT_LINE_SHORT);          shot_launcher(dpi, L"status_short", c, s);
+            status_state(L"?invoice", CONTENT_LINE_INDEXING); shot_launcher(dpi, L"status_indexing", c, s);
+            status_state(L"?zzqx", CONTENT_LINE_NONE);        shot_launcher(dpi, L"status_none", c, s);
+            g_cfg.content_search = false;
             set_state(L"", 0, false);
             chips_show(&g_win);
             for (int i = 0; i < g_win.chip_count; i++) {

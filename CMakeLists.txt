@@ -76,6 +76,7 @@ add_executable(fren WIN32
     src/sha256.c
     src/svc_policy.c
     src/doc_text.c
+    src/content_view.c
     src/content_db.c
     src/doc_glyphs.c
     src/content_search.c

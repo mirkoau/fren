@@ -138,6 +138,31 @@ static int test_snippets(void)
     return fails;
 }
 
+static int test_labels(void)
+{
+    int fails = 0;
+    wchar_t s[64];
+    printf("  test_labels...\n");
+    ASSERT(content_browse(0, 3, 1) == 1 && content_browse(2, 3, 1) == 0 && content_browse(0, 3, -1) == 2, "browsing wraps");
+    ASSERT(content_browse(1, 3, -5) == 2 && content_browse(0, 1, 1) == 0 && content_browse(0, 0, 1) == 0, "by any number");
+    ContentRow r = { .match = 2, .match_count = 17 };
+    content_counter_text(&r, s, 64);
+    ASSERT(!wcscmp(s, L"3 / 17"), "counter");
+    r.match = 0; r.match_count = 1;
+    content_counter_text(&r, s, 64);
+    ASSERT(!wcscmp(s, L"1 match"), "one match");
+    r.match_count = 1000; r.match_capped = true;
+    content_counter_text(&r, s, 64);
+    ASSERT(!wcscmp(s, L"1 / 1000+"), "capped");
+    content_progress_text(1240, 5000, s, 64);
+    ASSERT(!wcscmp(s, L"\x00B7 indexing 1,240 of 5,000"), "progress");
+    content_progress_text(7, 1234567, s, 64);
+    ASSERT(!wcscmp(s, L"\x00B7 indexing 7 of 1,234,567"), "large numbers");
+    content_progress_text(0, 0, s, 64);
+    ASSERT(!wcscmp(s, L"\x00B7 looking for documents"), "before the number is known");
+    return fails;
+}
+
 int test_content_match_run(void)
 {
     int fails = 0;
@@ -145,6 +170,7 @@ int test_content_match_run(void)
     ASSERT(sqlite3_open(":memory:", &g_db) == SQLITE_OK, "sqlite");
     fails += test_find();
     fails += test_snippets();
+    fails += test_labels();
     sqlite3_close(g_db);
     printf("[content_match] %d failures\n\n", fails);
     return fails;

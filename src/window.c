@@ -16,6 +16,11 @@
 #include "gfx.h"
 #include "file_search.h"
 #include "file_search_worker.h"
+#include "content_indexer.h"
+#include "content_query.h"
+#include "content_search.h"
+#include "content_view.h"
+#include "window_draw.h"
 
 #include <objbase.h>
 #include <dwmapi.h>
@@ -95,24 +100,11 @@ static bool window_is_opaque(const LauncherWindow *win)
     return win->color->opaque;
 }
 
-/* COLORREF (0x00BBGGRR) -> ARGB with the given alpha. */
-static DWORD argb_from(COLORREF c, DWORD alpha)
-{
-    return alpha << 24 | (DWORD)GetRValue(c) << 16 | (DWORD)GetGValue(c) << 8 | GetBValue(c);
-}
-
 /* What the window is cleared to: the solid prime surface, or nothing at all (Glass) so
  * the acrylic shows. */
 static DWORD window_bg(const LauncherWindow *win)
 {
     return window_is_opaque(win) ? argb_from(win->color->prime, 0xFF) : 0;
-}
-
-/* A theme COLORREF as a drawing color: solid on opaque themes, "ink" (see gfx.h) over
- * acrylic, where it brightens with the backdrop. */
-static DWORD ink(const LauncherWindow *win, COLORREF c)
-{
-    return argb_from(c, window_is_opaque(win) ? 0xFF : 0);
 }
 
 static void apply_acrylic(LauncherWindow *win)
@@ -129,17 +121,6 @@ static void apply_acrylic(LauncherWindow *win)
  * --------------------------------------------------------------------- */
 
 static const wchar_t WINDOW_CLASS[] = L"FrenLauncher";
-
-/* Layout constants are logical px; these scale one to the window's DPI. */
-#define PX(v)  dpi_px((v), win->dpi)
-#define PXF(v) dpi_pxf((v), win->dpi)
-
-/* GDI drew these two bold ones as a synthesized semibold; the real Bold is closest. */
-#define FONT_NAME      ((GfxFont){ PXF(24), FW_NORMAL })
-#define FONT_NAME_BOLD ((GfxFont){ PXF(24), FW_BOLD })
-#define FONT_TYPE      ((GfxFont){ PXF(12), FW_NORMAL })
-#define FONT_ENTER     ((GfxFont){ PXF(10), FW_BOLD })
-#define FONT_CHIP      ((GfxFont){ PXF(14), FW_NORMAL })
 
 /* Apply the active shape theme. DWM rounds the corners natively (ROUND ≈ 8px for
  * Default, DONOTROUND/square for Sharp) and the compositor antialiases them, so
@@ -224,11 +205,17 @@ static void select_row(LauncherWindow *win, int row)
     InvalidateRect(win->hwnd, NULL, TRUE);
 }
 
+static int dropdown_height(const LauncherWindow *win)
+{
+    if (win->dropdown_visible && win->content_mode && win->result_count == 0)
+        return layout_status_height(win->dpi);
+    return layout_window_height(win->dropdown_visible ? win->result_count : 0, win->dpi);
+}
+
 static void set_dropdown_visible(LauncherWindow *win, bool visible)
 {
     win->dropdown_visible = visible;
-    int height = layout_window_height(visible ? win->result_count : 0, win->dpi);
-    set_window_height(win, height);
+    set_window_height(win, dropdown_height(win));
     InvalidateRect(win->hwnd, NULL, TRUE);
     chips_update_visibility(win);   /* dropdown open -> hide chips; close -> show */
 }
@@ -280,11 +267,13 @@ static void settle_dropdown(LauncherWindow *win)
     KillTimer(win->hwnd, DROPDOWN_TIMER_ID);
     win->dropdown_timer = 0;
 
-    if (win->result_count == 0) {
+    if (win->result_count == 0 && !win->content_mode) {
         set_dropdown_visible(win, false);
+    } else if (win->content_mode && !win->dropdown_visible) {
+        set_dropdown_visible(win, true);
     } else if (win->dropdown_visible) {
         /* Already open — keep it open, just resize + repaint */
-        set_window_height(win, layout_window_height(win->result_count, win->dpi));
+        set_window_height(win, dropdown_height(win));
         InvalidateRect(win->hwnd, NULL, TRUE);
     } else {
         /* Dropdown hidden — decide whether/when to show */
@@ -312,15 +301,145 @@ static int result_limit(const LauncherWindow *win)
     return win->fit_rows > 0 && win->fit_rows < want ? win->fit_rows : want;
 }
 
+#define CONTENT_TIMER_ID    8     /* follows indexing while there are no matches yet */
+#define CONTENT_POLL_MS     500
+#define BROWSE_TIMER_ID     9
+#define CONTENT_MIN_ALNUM   2
+
+static void content_clear(LauncherWindow *win)
+{
+    KillTimer(win->hwnd, CONTENT_TIMER_ID);
+    KillTimer(win->hwnd, BROWSE_TIMER_ID);
+    content_result_free(win->content);
+    win->content = NULL;
+    win->content_gen++;
+    win->browse_doc = -1;
+    win->wheel_accum = 0;
+}
+
+static void drop_file_rows(LauncherWindow *win)
+{
+    free(win->file_set);
+    win->file_set = NULL;
+    win->file_gen++;
+}
+
+/* The header icon follows the confident match (-1 = fren logo). */
+static void settle_icon(LauncherWindow *win)
+{
+    int heading = win->icon_anim_start_tick ? win->icon_anim_target : win->icon_shown;
+    if (win->preview_entry_idx != heading) start_icon_anim(win, win->preview_entry_idx);
+}
+
+/* '?' mode: only documents, by their text. `rest` is the query after the '?'. */
+static void update_content(LauncherWindow *win, const wchar_t *rest)
+{
+    static ContentQuery q;
+    bool on = win->config && win->config->content_search;
+    if (!win->content_mode) {
+        win->content_mode = true;
+        win->content_status = CONTENT_LINE_BLANK;
+        win->result_count = win->app_count = 0;
+        win->selected = 0;
+        drop_file_rows(win);
+    }
+    win->selection_touched = false;
+    KillTimer(win->hwnd, CONTENT_TIMER_ID);
+    if (!on || !content_query_parse(rest, CONTENT_MIN_ALNUM, &q)) {
+        content_clear(win);
+        win->content_status = on ? CONTENT_LINE_SHORT : CONTENT_LINE_OFF;
+        win->result_count = 0;
+        win->selected = 0;
+    } else {
+        content_search_submit(rest, ++win->content_gen, result_limit(win), CONTENT_MIN_ALNUM);
+    }
+    settle_icon(win);
+    settle_dropdown(win);
+}
+
+/* Nothing found: because there is nothing, or because the index isn't finished? */
+static void content_show_empty(LauncherWindow *win)
+{
+    ContentStatus st;
+    content_indexer_status(&st);
+    bool busy = (st.state == CI_SCANNING || st.state == CI_INDEXING) && (st.first_run || st.total - st.done > 20);
+    win->content_status = busy ? CONTENT_LINE_INDEXING : CONTENT_LINE_NONE;
+    win->content_done = st.done;
+    win->content_total = st.total;
+    if (busy) SetTimer(win->hwnd, CONTENT_TIMER_ID, CONTENT_POLL_MS, NULL);
+}
+
+/* Takes the set. */
+static void on_content_results(LauncherWindow *win, ContentResultSet *set)
+{
+    if (!win->content_mode || set->gen != win->content_gen) {
+        content_result_free(set);
+        return;
+    }
+    wchar_t old_path[MAX_PATH] = L"";
+    if (win->selection_touched && win->selected < win->result_count)
+        wcscpy_s(old_path, MAX_PATH, win->result_targets[win->selected].path);
+    uint32_t gen = win->content_gen;
+    content_clear(win);
+    win->content_gen = gen;
+    win->content = set;
+    win->result_count = set->count < result_limit(win) ? set->count : result_limit(win);
+    win->selected = 0;
+    for (int i = 0; i < win->result_count; i++) {
+        ResultTarget *t = &win->result_targets[i];
+        win->results[i] = (SearchResult){ .index = CONTENT_SENTINEL };
+        wcscpy_s(t->path, MAX_PATH, set->docs[i].path);
+        wcscpy_s(t->name, 260, set->docs[i].name);
+        t->icon_src[0] = L'\0';
+        t->type = INDEX_TYPE_FILE;
+        t->doc = i;
+        content_view_build_row(win, i);
+        if (old_path[0] && !_wcsicmp(old_path, t->path)) win->selected = i;
+    }
+    if (win->result_count == 0) content_show_empty(win);
+    settle_dropdown(win);
+}
+
+/* The selected row's document, or NULL if the row isn't a text match. */
+static ContentDoc *selected_doc(LauncherWindow *win)
+{
+    if (!win->content || win->selected >= win->result_count ||
+        win->results[win->selected].index != CONTENT_SENTINEL) return NULL;
+    return &win->content->docs[win->result_targets[win->selected].doc];
+}
+
+static void browse_matches(LauncherWindow *win, int steps)
+{
+    ContentDoc *d = selected_doc(win);
+    if (!d || d->match_count < 2 || !steps || !win->dropdown_visible) return;
+    int doc = win->result_targets[win->selected].doc;
+    win->content_prev = win->content_rows[doc];
+    win->browse_doc = doc;
+    d->current = content_browse(d->current, d->match_count, steps);
+    content_view_build_row(win, doc);
+    win->browse_tween = (MotionTween){ 0.0f, 1.0f, GetTickCount(), motion_duration(MOTION_BROWSE_MS) };
+    SetCoalescableTimer(win->hwnd, BROWSE_TIMER_ID, MOTION_TICK, NULL, TIMERV_NO_COALESCING);
+    sound_play(SOUND_TICK);
+    InvalidateRect(win->hwnd, NULL, FALSE);
+}
+
 static void update_results(LauncherWindow *win)
 {
     const int limit = result_limit(win);
+    const wchar_t *rest;
 
     /* Clear preview */
     win->has_preview      = false;
     win->preview[0]       = L'\0';
     win->preview_len      = 0;
     win->preview_entry_idx = -1;
+
+    if (content_query_prefixed(win->query, &rest)) {
+        update_content(win, rest);
+        return;
+    }
+    win->content_mode = false;
+    content_clear(win);
 
     if (win->query_len == 0) {
         win->result_count = 0;
@@ -436,22 +555,12 @@ static void update_results(LauncherWindow *win)
         win->app_results[i] = win->results[i];
         win->app_targets[i] = win->result_targets[i];
     }
-    free(win->file_set);
-    win->file_set = NULL;
-    win->file_gen++;
+    drop_file_rows(win);
     win->selection_touched = false;
     if (win->query_len >= FILE_SEARCH_MIN_QUERY && win->config && win->config->index_files)
         file_search_submit(win->query, win->file_gen);
 
-    /* Trigger icon animation if the confident match changed */
-    {
-        int target = win->preview_entry_idx; /* -1 = fren logo */
-        int heading = win->icon_anim_start_tick ? win->icon_anim_target : win->icon_shown;
-        if (target != heading) {
-            start_icon_anim(win, target);
-        }
-    }
-
+    settle_icon(win);
     settle_dropdown(win);
 }
 
@@ -520,6 +629,13 @@ static void merge_file_results(LauncherWindow *win)
  * Execute
  * --------------------------------------------------------------------- */
 
+static void open_settings(void)
+{
+    /* The hidden message window owns the dialog. */
+    HWND hMsg = FindWindowW(L"FrenMsg", NULL);
+    if (hMsg) PostMessageW(hMsg, WM_COMMAND, IDM_SETTINGS, 0);
+}
+
 static void execute_selected(LauncherWindow *win)
 {
     if (win->result_count == 0) return;
@@ -552,21 +668,18 @@ static void execute_selected(LauncherWindow *win)
 
     /* Built-in "fren Settings" result */
     if (entry_idx == SETTINGS_SENTINEL) {
-        /* Find the hidden message window and send IDM_SETTINGS */
-        HWND hMsg = FindWindowW(L"FrenMsg", NULL);
-        if (hMsg)
-            PostMessageW(hMsg, WM_COMMAND, IDM_SETTINGS, 0);
+        open_settings();
         return;
     }
 
-    if (entry_idx < 0 && entry_idx != FILE_SENTINEL) return;
+    if (entry_idx < 0 && entry_idx != FILE_SENTINEL && entry_idx != CONTENT_SENTINEL) return;
     /* Local copy: ShellExecuteW can pump messages, and an index-swap refresh
      * would rewrite result_targets mid-launch. */
     wchar_t path_copy[MAX_PATH];
     wcsncpy_s(path_copy, MAX_PATH, win->result_targets[win->selected].path, _TRUNCATE);
     int type = win->result_targets[win->selected].type;
 
-    if (entry_idx == FILE_SENTINEL) {
+    if (entry_idx == FILE_SENTINEL || entry_idx == CONTENT_SENTINEL) {
         /* Enter opens the file/folder; Ctrl+Enter reveals it in Explorer. */
         if (GetKeyState(VK_CONTROL) & 0x8000) {
             PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(path_copy);
@@ -591,8 +704,9 @@ static void execute_selected(LauncherWindow *win)
         usage_record_launch(win->usage, path_copy);
 
     /* Record (query, path) for absolute-pin memory. Skip built-in "fren Settings"
-     * — that branch already returned above when entry_idx == -1. */
-    if (win->query_memory && win->query[0] != L'\0')
+     * — that branch already returned above when entry_idx == -1. Text matches stay out:
+     * their query describes the text, not the file. */
+    if (win->query_memory && win->query[0] != L'\0' && entry_idx != CONTENT_SENTINEL)
         query_memory_record(win->query_memory, win->query, path_copy);
 }
 
@@ -643,10 +757,8 @@ static void block_selected(LauncherWindow *win)
 #define FADE_INTERVAL       8     /* ms per frame */
 
 /* Layout — used by paint_window() */
-#define TEXT_LEFT_MARGIN    73
 #define TEXT_RIGHT_MARGIN   10
 #define CURSOR_HEIGHT       28
-#define SEPARATOR_INSET     20
 #define RESULT_ICON_X       15
 #define RESULT_ICON_SIZE    48
 #define TYPE_LABEL_GAP      10    /* between name end and type label */
@@ -791,14 +903,22 @@ static void draw_query(LauncherWindow *win, GfxSurface *g, int w)
 {
     RECT r = { PX(TEXT_LEFT_MARGIN), 0, w - PX(TEXT_RIGHT_MARGIN), PX(WINDOW_HEIGHT_BASE) };
     bool show_ghost = win->query_len > 0 && win->has_preview && win->preview_len > 0;
-    int query_px = (win->query_len > 0 && (show_ghost || win->cursor_visible))
+    int query_px = (win->query_len > 0 && (show_ghost || win->cursor_visible || win->content_mode))
         ? gfx_text_width(FONT_NAME, win->query, win->query_len) : 0;
 
     if (win->query_len == 0) {
         gfx_text(g, FONT_NAME, L"Search anything...", 18, r, GFX_VCENTER,
                  ink(win, win->color->placeholder));
     } else {
-        gfx_text(g, FONT_NAME, win->query, win->query_len, r, GFX_VCENTER,
+        const wchar_t *rest = win->query;
+        RECT q = r;
+        if (win->content_mode && content_query_prefixed(win->query, &rest)) {
+            int mark = (int)(rest - win->query);
+            gfx_text(g, FONT_NAME, win->query, mark, r, GFX_VCENTER, ink(win, win->color->placeholder));
+            q.left += gfx_text_width(FONT_NAME, win->query, mark);
+            content_view_draw_tag(win, g, r.left + query_px);
+        }
+        gfx_text(g, FONT_NAME, rest, (int)wcslen(rest), q, GFX_VCENTER,
                  ink(win, win->color->query));
         if (show_ghost) {
             RECT ghost = r;
@@ -816,9 +936,7 @@ static void draw_query(LauncherWindow *win, GfxSurface *g, int w)
 #define FILE_LABEL_MIN      40   /* no folder text when there is less room than this */
 #define FILE_ENTER_RESERVE  80   /* keeps a file row's folder text off the Enter pill */
 
-/* Parent folder of `path` (a drive root keeps its backslash), shortened in the
- * middle with an ellipsis to fit max_px; empty when there is no room. */
-static void folder_label(GfxFont font, const wchar_t *path, int max_px, int min_px,
+void folder_label(GfxFont font, const wchar_t *path, int max_px, int min_px,
                          wchar_t *out, int cap)
 {
     const wchar_t *sl = wcsrchr(path, L'\\');
@@ -860,6 +978,10 @@ static void draw_result_row(LauncherWindow *win, GfxSurface *g, int w, const Ind
     wchar_t file_label[MAX_PATH];
     bool is_file = false;
 
+    if (entry_idx == CONTENT_SENTINEL) {
+        content_view_draw_row(win, g, i);
+        return;
+    }
     if (entry_idx == FILE_SENTINEL) {
         const ResultTarget *t = &win->result_targets[i];
         display_name = t->name;
@@ -954,10 +1076,13 @@ static void draw_launcher(LauncherWindow *win, GfxSurface *g)
     draw_icon_slot(win, g);
     draw_query(win, g, w);
 
-    if (win->dropdown_visible && win->result_count > 0) {
+    bool status = win->content_mode && win->result_count == 0;
+    if (win->dropdown_visible && (win->result_count > 0 || status))
         gfx_fill_rect(g, PX(SEPARATOR_INSET), PX(WINDOW_HEIGHT_BASE),
                       w - 2 * PX(SEPARATOR_INSET), dpi_hairline(win->dpi),
                       ink(win, win->color->separator));
+    if (win->dropdown_visible && status) content_view_draw_status(win, g);
+    if (win->dropdown_visible && win->result_count > 0) {
         gfx_fill_rrect(g, (float)PX(SELECTION_INSET),
                        (float)(highlight_y(win) - PX(RESULT_HEIGHT) / 2),
                        (float)(w - 2 * PX(SELECTION_INSET)), (float)PX(RESULT_HEIGHT),
@@ -1364,7 +1489,7 @@ static void launcher_place(LauncherWindow *win, HMONITOR mon, int height)
  * from a position that no longer means anything. */
 static void on_index_swapped(LauncherWindow *win)
 {
-    if (!IsWindowVisible(win->hwnd) || win->query_len == 0) return;
+    if (!IsWindowVisible(win->hwnd) || win->query_len == 0 || win->content_mode) return;
 
     int  old_idx = (win->selected < win->result_count)
                    ? win->results[win->selected].index : 0;
@@ -1439,13 +1564,28 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         return 0;
     }
 
+    case WM_FREN_CONTENT_RESULTS:
+        if (win && lParam) on_content_results(win, (ContentResultSet *)lParam);
+        else content_result_free((ContentResultSet *)lParam);
+        return 0;
+
+    case WM_MOUSEWHEEL:
+        if (!win) break;
+        if (!selected_doc(win)) win->wheel_accum = 0;
+        else {
+            win->wheel_accum += GET_WHEEL_DELTA_WPARAM(wParam);
+            int steps = win->wheel_accum / WHEEL_DELTA;
+            win->wheel_accum -= steps * WHEEL_DELTA;
+            browse_matches(win, -steps);   /* down = next */
+        }
+        return 0;
+
     case WM_DPICHANGED: {
         if (!win || HIWORD(wParam) == win->dpi) return 0;   /* window_show already moved to it */
         launcher_set_dpi(win, HIWORD(wParam));
         stop_height_anim(win);
         launcher_place(win, MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-                       layout_window_height(win->dropdown_visible ? win->result_count : 0,
-                                            win->dpi));
+                       dropdown_height(win));
         InvalidateRect(hwnd, NULL, TRUE);
         chips_update_visibility(win);
         return 0;
@@ -1530,6 +1670,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             window_hide(win);
             return 0;
         case VK_RETURN:
+            if (win->content_mode && win->result_count == 0) {
+                if (win->content_status != CONTENT_LINE_OFF) return 0;   /* nothing to open yet */
+                open_settings();
+                window_hide(win);
+                return 0;
+            }
             execute_selected(win);
             window_hide(win);
             return 0;
@@ -1544,6 +1690,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                 return 0;
             }
             break;
+        case VK_LEFT:
+        case VK_RIGHT:
+            browse_matches(win, wParam == VK_LEFT ? -1 : 1);
+            return 0;
         case VK_TAB:
             if (win->has_preview && win->preview_len > 0) {
                 /* Accept autocomplete: append preview to query */
@@ -1637,6 +1787,15 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                 KillTimer(hwnd, SELECT_TIMER_ID);
             InvalidateRect(hwnd, NULL, FALSE);
             UpdateWindow(hwnd);
+        } else if (wParam == BROWSE_TIMER_ID) {
+            if (motion_done(&win->browse_tween, GetTickCount()))
+                KillTimer(hwnd, BROWSE_TIMER_ID);
+            InvalidateRect(hwnd, NULL, FALSE);
+            UpdateWindow(hwnd);
+        } else if (wParam == CONTENT_TIMER_ID) {
+            const wchar_t *rest;
+            if (win->content_mode && content_query_prefixed(win->query, &rest))
+                content_search_submit(rest, ++win->content_gen, result_limit(win), CONTENT_MIN_ALNUM);
         } else if (wParam == CHIP_FADE_TIMER_ID) {
             DWORD now = GetTickCount();
             if (!win->fade_timer)   /* a window fade owns the chips' alpha */
@@ -1656,6 +1815,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                 win->fade_timer = 0;
                 if (win->fading_out) {
                     ShowWindow(hwnd, SW_HIDE);
+                    content_clear(win);   /* up to 4 MB per document */
+                    win->content_mode = false;
+                    win->result_count = 0;
                     chips_hide(win);   /* row fades with the window, then drops */
                     win->fading_out = false;
                     gfx_trim();
@@ -1684,6 +1846,7 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
     win->hInstance    = hInstance;
     win->indexer      = indexer;
     win->cursor_visible = true;
+    win->browse_doc   = -1;
 
     /* The launcher opens on the primary monitor; window_show re-checks its DPI. */
     HMONITOR primary = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
@@ -1754,9 +1917,9 @@ void window_show(LauncherWindow *win)
     win->result_count     = 0;
     win->selected         = 0;
     win->app_count        = 0;
-    free(win->file_set);          /* an in-flight reply carries the old file_gen: dropped */
-    win->file_set         = NULL;
-    win->file_gen++;
+    drop_file_rows(win);          /* an in-flight reply carries the old file_gen: dropped */
+    content_clear(win);
+    win->content_mode     = false;
     win->cursor_visible   = true;
     win->preview[0]       = L'\0';
     win->preview_len      = 0;
@@ -1833,6 +1996,8 @@ void window_hide(LauncherWindow *win)
     }
 
     stop_height_anim(win);
+    KillTimer(win->hwnd, CONTENT_TIMER_ID);
+    win->content_gen++;   /* what still arrives is dropped */
 
     if (win->fading_out) return;
 
@@ -1871,8 +2036,8 @@ void window_destroy(LauncherWindow *win)
     window_hide(win);
     chips_destroy(win);
     icon_cache_free(&win->icon_cache);
-    free(win->file_set);
-    win->file_set = NULL;
+    drop_file_rows(win);
+    content_clear(win);
 
     gfx_surface_destroy(win->surface);
     win->surface = NULL;
