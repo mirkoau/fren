@@ -19,6 +19,12 @@
 #define TEXT_LEFT_MARGIN    73
 #define SEPARATOR_INSET     20
 
+/* Top of result row i as the list is scrolled in this frame. */
+static inline int row_top(const LauncherWindow *win, int i)
+{
+    return layout_row_top(i, win->dpi) - win->scroll_y;
+}
+
 /* COLORREF (0x00BBGGRR) -> ARGB with the given alpha. */
 static inline DWORD argb_from(COLORREF c, DWORD alpha)
 {

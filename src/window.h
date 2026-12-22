@@ -121,6 +121,10 @@ struct LauncherWindow {
     MotionTween height_tween;      /* dropdown grow/shrink, px */
     UINT_PTR    height_timer;
     MotionTween select_tween;      /* highlight position, in rows */
+    MotionTween scroll_tween;      /* first visible row; .to is always a whole row */
+    MotionTween bar_tween;         /* scroll thumb fade-in, 0..1 */
+    int         scroll_y;          /* px scrolled in the frame being drawn (or last drawn) */
+    POINT       mouse_at;          /* screen; moves without a new position are ignored */
     MotionTween chip_tween;        /* chip row fade-in, 0..255 */
     UINT_PTR    chip_timer;
 

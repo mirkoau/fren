@@ -58,7 +58,7 @@ static int body_w(const wchar_t *s) { return gfx_text_width(FONT_BODY, s, (int)w
 
 /* ---- the row pages: what they say and which control each row has -------- */
 
-typedef enum { RC_TOGGLE, RC_PILLS, RC_SLIDER, RC_FOLDERS, RC_SERVICE, RC_INDEX } RowControl;
+typedef enum { RC_TOGGLE, RC_PILLS, RC_FOLDERS, RC_SERVICE, RC_INDEX } RowControl;
 
 typedef struct {
     RowControl control;
@@ -78,7 +78,6 @@ static const SettingsRow ROWS_GENERAL[] = {
 static const SettingsRow ROWS_LOOK[] = {
     { RC_PILLS, SET_PG_COLOR, L"Color", NULL },
     { RC_PILLS, SET_PG_SHAPE, L"Corners", NULL },
-    { RC_SLIDER, 0, L"Results shown", L"The most results the list can show at once." },
     { RC_TOGGLE, SET_TOG_POPULAR, L"Show most used apps", L"Shows the apps you open most under the search bar." },
 };
 static const SettingsRow ROWS_APPS[] = {
@@ -411,7 +410,6 @@ static int row_control_w(const SettingsState *st, const SettingsRow *row)
     int ids[2], w = 0, n = row_buttons(row, ids);
     if (row->control == RC_TOGGLE) return SET_TOGGLE_W;
     if (row->control == RC_PILLS)  return pills_w(row->id);
-    if (row->control == RC_SLIDER) return SET_SLIDER_W + SET_SLIDER_VALUE_W;
     for (int i = 0; i < n; i++) w += button_w(ids[i]) + (i ? SET_BTN_GAP : 0);
     if (row->control == RC_FOLDERS) {
         wchar_t sum[32];
@@ -463,11 +461,6 @@ static void build_rows(SettingsState *st, SettingsItem *o, int *n, int max)
             }
             break;
         }
-        case RC_SLIDER: {
-            int x = SET_ROW_RIGHT - SET_SLIDER_VALUE_W - SET_SLIDER_W;
-            push_item(o, n, max, SI_SLIDER, 0, false, x, mid - SP(14), x + SET_SLIDER_W, mid + SP(14));
-            break;
-        }
         default: {
             int ids[2], x = SET_ROW_RIGHT, y = mid - SET_BTN_H / 2;
             for (int b = row_buttons(row, ids) - 1; b >= 0; b--) {
@@ -481,14 +474,6 @@ static void build_rows(SettingsState *st, SettingsItem *o, int *n, int max)
     }
     for (int i = first; i < *n; i++) o[i].clipped = true;
     push_scroll_thumb(st, o, n, max, height);
-}
-
-int settings_slider_value(const RECT *r, int mx)
-{
-    int x0 = r->left + SET_SLIDER_KNOB / 2, w = r->right - r->left - SET_SLIDER_KNOB;
-    int steps = SHOWN_RESULTS_MAX - SHOWN_RESULTS_MIN;
-    int v = mx <= x0 ? 0 : ((mx - x0) * steps + w / 2) / w;
-    return SHOWN_RESULTS_MIN + (v > steps ? steps : v);
 }
 
 /* Path-list page (indexed dirs / file locations / excluded folders / text folders): they
@@ -759,22 +744,6 @@ static void draw_toggle(GfxSurface *g, const RECT *row, float t, float tail, flo
     gfx_fill_rrect(g, kx, (float)(r->top + r->bottom) / 2 - h / 2, ks + stretch, h, SET_TOGGLE_KNOB_R, knob);
 }
 
-/* `value` may be between two stops while the knob moves. */
-static void draw_slider(GfxSurface *g, const RECT *r, float value, int shown, float hover)
-{
-    float h = SET_SLIDER_TRACK, y = (float)(r->top + r->bottom) / 2, k = (float)SET_SLIDER_KNOB;
-    float w = (float)(r->right - r->left), t = (value - SHOWN_RESULTS_MIN) / (SHOWN_RESULTS_MAX - SHOWN_RESULTS_MIN);
-    float kx = r->left + t * (w - k);
-    wchar_t num[8];
-    gfx_fill_rrect(g, (float)r->left, y - h / 2, w, h, h / 2, SET_ARGB_SLIDER_TRACK);
-    gfx_fill_rrect(g, (float)r->left, y - h / 2, kx - r->left + k / 2, h, h / 2, SET_ARGB_ACCENT);
-    gfx_fill_rrect(g, kx, y - k / 2, k, k, SET_TOGGLE_R, lerp_argb(0xFFFFFFFFu, 0xFFFFD9CAu, hover));
-    _snwprintf_s(num, 8, _TRUNCATE, L"%d", shown);
-    RECT n = { r->right, r->top, r->right + SET_SLIDER_VALUE_W, r->bottom };
-    n.left = n.right - body_w(num);
-    text(g, FONT_BODY, num, n, GFX_VCENTER, SET_TXT_WHITE);
-}
-
 static void draw_pill(GfxSurface *g, const RECT *r, const wchar_t *label, bool selected, float hover)
 {
     fill_rr(g, r, SET_PILL_R, selected ? SET_ARGB_PILL_SEL_BG
@@ -814,7 +783,6 @@ void settings_anim_init(SettingsState *st)
         st->tog_anim[id] = false;
         st->tog_t0[id] = 0;
     }
-    st->slider  = (MotionTween){ (float)st->cfg->max_results, (float)st->cfg->max_results, 0, 0 };
     st->page_in = (MotionTween){ 1.0f, 1.0f, 0, 0 };
 }
 
@@ -830,8 +798,6 @@ void settings_anim_sync(SettingsState *st)
         st->tog_t0[id] = now;
         st->tog_anim[id] = true;
     }
-    if (st->slider.to != (float)st->cfg->max_results)
-        motion_to(&st->slider, (float)st->cfg->max_results, now, motion_duration(MOTION_SELECT_MS));
 }
 
 bool settings_anim_tick(SettingsState *st)
@@ -851,7 +817,7 @@ bool settings_anim_tick(SettingsState *st)
             active = true;
         }
     }
-    return active || !motion_done(&st->slider, now) || !motion_done(&st->page_in, now)
+    return active || !motion_done(&st->page_in, now)
                   || !motion_done(&st->hover_in, now)
                   || !motion_done(&st->hover_out, now);
 }
@@ -1066,10 +1032,6 @@ void settings_draw(SettingsState *st, GfxSurface *g)
         case SI_PILL:
             draw_pill(g, &it->rect, PILLS[SET_PILL_GROUP(it->index)].label[SET_PILL_OPTION(it->index)],
                       pill_selected(st, it->index), hover_amount(st, SI_PILL, it->index));
-            break;
-        case SI_SLIDER:
-            draw_slider(g, &it->rect, motion_value(&st->slider, GetTickCount()), st->cfg->max_results,
-                        st->slider_drag ? 1.0f : hover_amount(st, SI_SLIDER, 0));
             break;
         case SI_BACK: draw_back(g, &it->rect, hover_amount(st, SI_BACK, 0)); break;
         case SI_LIST_ROW:

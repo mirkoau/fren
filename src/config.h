@@ -17,11 +17,6 @@
 #define PREVIEW_BEFORE_DEFAULT 24    /* the row shows one line of about 75 */
 #define PREVIEW_AFTER_DEFAULT  120
 
-/* Rows the launcher shows at once (max_results). */
-#define SHOWN_RESULTS_MIN     3
-#define SHOWN_RESULTS_MAX     10
-#define SHOWN_RESULTS_DEFAULT 3
-
 typedef enum {
     FREQ_EVERY_5_MIN = 0,   /* those under an hour only exist in old configs: loaded as every hour */
     FREQ_EVERY_15_MIN,
@@ -39,7 +34,6 @@ typedef struct {
     bool index_program_files;
     bool index_system_shortcuts;
     bool show_popular;
-    int max_results;            /* SHOWN_RESULTS_MIN..SHOWN_RESULTS_MAX */
     bool sound_effects;
     IndexFrequency index_frequency;
     wchar_t indexed_directories[MAX_INDEXED_DIRS][MAX_PATH];

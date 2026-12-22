@@ -49,7 +49,7 @@ static int test_top_group_and_ordering(void)
     ASSERT(out[2].kind == MERGED_APP && out[2].src == 2, "word-boundary app next");
     ASSERT(out[3].kind == MERGED_FILE && out[3].src == 1, "exact-name file above the weak app");
     ASSERT(out[4].kind == MERGED_FILE && out[4].src == 2, "exact-noext file keeps file order");
-    ASSERT(out[5].kind == MERGED_APP && out[5].src == 3, "weak app after exact files");
+    ASSERT(out[5].kind == MERGED_FILE && out[5].src == 0, "a better loose file above the weak app");
     return fails;
 }
 
@@ -58,7 +58,7 @@ static int test_remaining_order_and_cap(void)
     int fails = 0;
     printf("  test_remaining_order_and_cap...\n");
 
-    SearchResult apps[2] = { app(1, 400, false), app(2, 300, false) };
+    SearchResult apps[2] = { app(1, 400, false), app(2, 397, false) };
     FileResult files[6];
     for (int i = 0; i < 6; i++) files[i] = file(L"C:\\f", 400 - i);
     files[0] = file(L"C:\\f0", 400); files[1] = file(L"C:\\f1", 399); files[2] = file(L"C:\\f2", 398);
@@ -67,15 +67,18 @@ static int test_remaining_order_and_cap(void)
     int n = merge_results(apps, NULL, 2, files, 6, 6, out);
 
     ASSERT(n == 6, "fills exactly max_rows");
-    ASSERT(out[0].kind == MERGED_APP && out[1].kind == MERGED_APP, "weak apps before weak files");
-    ASSERT(out[2].kind == MERGED_FILE && out[2].src == 0 && out[5].src == 3, "files follow in order, truncated");
+    ASSERT(out[0].kind == MERGED_APP && out[0].src == 0, "an app wins a tie");
+    ASSERT(out[1].kind == MERGED_FILE && out[1].src == 0 && out[3].kind == MERGED_FILE && out[3].src == 2,
+           "better files go above a weaker app");
+    ASSERT(out[4].kind == MERGED_APP && out[4].src == 1 && out[5].kind == MERGED_FILE && out[5].src == 3,
+           "which then takes its place by score");
 
     n = merge_results(NULL, NULL, 0, files, 6, 6, out);
     ASSERT(n == 6 && out[0].kind == MERGED_FILE, "files alone fill the list");
     n = merge_results(apps, NULL, 2, NULL, 0, 6, out);
     ASSERT(n == 2, "apps alone unchanged");
     n = merge_results(apps, NULL, 2, files, 6, 3, out);
-    ASSERT(n == 3 && out[2].kind == MERGED_FILE && out[2].src == 0, "a smaller max_rows keeps the best rows");
+    ASSERT(n == 3 && out[2].kind == MERGED_FILE && out[2].src == 1, "a smaller max_rows keeps the best rows");
     n = merge_results(apps, NULL, 2, files, 6, 99, out);
     ASSERT(n == 8, "max_rows above the capacity is safe");
     return fails;

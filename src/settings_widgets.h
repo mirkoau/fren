@@ -89,10 +89,6 @@ extern int g_settings_dpi;
 #define SET_BAR_X0      SP(242)
 #define SET_BTN_GAP     SP(12)
 
-#define SET_SLIDER_W       SP(160)
-#define SET_SLIDER_TRACK   SPF(4.0f)
-#define SET_SLIDER_KNOB    SP(18)
-#define SET_SLIDER_VALUE_W SP(32)   /* the number to the right of the track */
 #define SET_BAR_Y       (SET_PANEL_H - SET_PAD - SET_BTN_H)
 
 /* ---- Acrylic tint (AABBGGRR for ACCENT_POLICY.GradientColor) ----------- */
@@ -114,7 +110,6 @@ extern int g_settings_dpi;
 #define SET_ARGB_TOG_ON_TRACK  0xFFE3713Fu
 #define SET_ARGB_TOG_ON_KNOB   0xCC303030u
 #define SET_ARGB_TOG_OFF_HOVER 0x40E3713Fu   /* slight accent tint when hovering an off toggle */
-#define SET_ARGB_SLIDER_TRACK  0x40FFFFFFu
 #define SET_ARGB_PILL_SEL_BG   0xFFE3713Fu
 #define SET_ARGB_PILL_BORDER   0x33FFFFFFu
 #define SET_ARGB_PILL_UNSEL_BG 0x33000000u
@@ -133,7 +128,7 @@ extern int g_settings_dpi;
 /* ---- Item kinds (spec) ------------------------------------------------- */
 typedef enum {
     SI_NAV, SI_TOGGLE, SI_PILL, SI_LIST_ROW, SI_BUTTON,
-    SI_TEXT_SLOT, SI_SCROLL_THUMB, SI_CLOSE, SI_REVERT, SI_SLIDER, SI_BACK
+    SI_TEXT_SLOT, SI_SCROLL_THUMB, SI_CLOSE, SI_REVERT, SI_BACK
 } SettingsItemKind;
 
 typedef struct {
@@ -227,8 +222,6 @@ typedef struct {
     DWORD tog_t0[SET_TOG_COUNT];
     bool  tog_anim[SET_TOG_COUNT];
 
-    MotionTween slider;            /* "Results shown" knob, in rows */
-    bool slider_drag;
     MotionTween page_in;           /* 0..1 as a folder page (or its parent) slides in */
     int  page_dir;                 /* +1 opened, -1 went back */
 
@@ -248,8 +241,6 @@ void settings_scroll_drag(SettingsState *st, int cursor_y);
 int  settings_parent_page(int page);
 bool settings_is_list_page(int page);
 int  settings_list_top(int page);
-/* The number of rows a slider click or drag at mouse x stands for. */
-int  settings_slider_value(const RECT *slider, int mx);
 
 /* Control animation. _init puts every control at its config value; _sync eases each one
  * whose value changed (including settings that depend on another); _tick advances them and

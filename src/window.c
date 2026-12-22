@@ -139,6 +139,7 @@ static void apply_window_shape(LauncherWindow *win)
 static void chips_update_visibility(LauncherWindow *win);
 static void chips_hide(LauncherWindow *win);
 static void sync_preview(LauncherWindow *win);
+static void open_dropdown_now(LauncherWindow *win);
 
 /* -----------------------------------------------------------------------
  * Results / search
@@ -193,16 +194,52 @@ static float highlight_pos(const LauncherWindow *win)
     return motion_value(&win->select_tween, GetTickCount());
 }
 
+/* Rows on screen at once; the rest of the list scrolls. */
+static int visible_rows(const LauncherWindow *win)
+{
+    int most = win->fit_rows > 0 ? win->fit_rows : VISIBLE_RESULTS;
+    return win->result_count < most ? win->result_count : most;
+}
+
+/* First visible row, once any scrolling in progress has ended. */
+static int scroll_target(const LauncherWindow *win) { return (int)win->scroll_tween.to; }
+
+static void start_list_motion(LauncherWindow *win)
+{
+    SetCoalescableTimer(win->hwnd, SELECT_TIMER_ID, MOTION_TICK, NULL, TIMERV_NO_COALESCING);
+}
+
+static void scroll_to(LauncherWindow *win, int top)
+{
+    if (top == scroll_target(win)) return;
+    motion_to(&win->scroll_tween, (float)top, GetTickCount(), motion_duration(MOTION_SELECT_MS));
+    start_list_motion(win);
+    InvalidateRect(win->hwnd, NULL, FALSE);
+}
+
+/* The list changed: jumps to where the highlighted row shows. The thumb fades in once per
+ * opening, not again for every keystroke. */
+static void settle_scroll(LauncherWindow *win)
+{
+    int top = layout_scroll_to(scroll_target(win), win->selected, win->result_count, visible_rows(win));
+    if (top != scroll_target(win)) win->scroll_tween = (MotionTween){ (float)top, (float)top, 0, 0 };
+    if (!win->dropdown_visible) {
+        win->bar_tween = (MotionTween){0};
+    } else if (win->result_count > visible_rows(win) && win->bar_tween.to == 0.0f) {
+        motion_to(&win->bar_tween, 1.0f, GetTickCount(), motion_duration(MOTION_FADE_IN_MS));
+        start_list_motion(win);
+    }
+}
+
 /* A user-driven selection move: the highlight slides there. */
-static void select_row(LauncherWindow *win, int row)
+static void highlight_row(LauncherWindow *win, int row)
 {
     float from = highlight_pos(win);
     win->selected = row;
     win->selection_touched = true;
     win->select_tween = (MotionTween){ from, (float)row, GetTickCount(),
                                        motion_duration(MOTION_SELECT_MS) };
-    SetCoalescableTimer(win->hwnd, SELECT_TIMER_ID, MOTION_TICK, NULL,
-                        TIMERV_NO_COALESCING);
+    start_list_motion(win);
     sound_play(SOUND_TICK);
     InvalidateRect(win->hwnd, NULL, TRUE);
     sync_preview(win);
@@ -212,16 +249,40 @@ static int dropdown_height(const LauncherWindow *win)
 {
     if (win->dropdown_visible && win->content_mode && win->result_count == 0)
         return layout_status_height(win->dpi);
-    return layout_window_height(win->dropdown_visible ? win->result_count : 0, win->dpi);
+    return layout_window_height(win->dropdown_visible ? visible_rows(win) : 0, win->dpi);
 }
 
 static void set_dropdown_visible(LauncherWindow *win, bool visible)
 {
     win->dropdown_visible = visible;
+    settle_scroll(win);
     set_window_height(win, dropdown_height(win));
     InvalidateRect(win->hwnd, NULL, TRUE);
     sync_preview(win);
     chips_update_visibility(win);   /* dropdown open -> hide chips; close -> show */
+}
+
+/* Keyboard moves: wrap around, scroll along, and open a list that is still waiting to show. */
+static void move_selection(LauncherWindow *win, int step)
+{
+    if (win->result_count == 0) return;
+    if (!win->dropdown_visible) open_dropdown_now(win);
+    int row = (win->selected + step + win->result_count) % win->result_count;
+    scroll_to(win, layout_scroll_to(scroll_target(win), row, win->result_count, visible_rows(win)));
+    highlight_row(win, row);
+}
+
+/* The wheel: the list moves and the highlight stays with the mouse, or at least on screen. */
+static void scroll_list(LauncherWindow *win, int rows, int mouse_y)
+{
+    int visible = visible_rows(win), top = scroll_target(win) + rows;
+    if (!win->dropdown_visible || !rows) return;
+    if (top > win->result_count - visible) top = win->result_count - visible;
+    if (top < 0) top = 0;
+    scroll_to(win, top);
+    int row = layout_row_at(mouse_y, win->result_count, visible, top * PX(RESULT_HEIGHT), win->dpi);
+    if (row < 0) row = win->selected < top ? top : win->selected >= top + visible ? top + visible - 1 : win->selected;
+    if (row != win->selected) highlight_row(win, row);
 }
 
 #define DROPDOWN_TIMER_ID   2
@@ -265,6 +326,13 @@ static void compute_preview(LauncherWindow *win, const wchar_t *name)
     win->has_preview = true;
 }
 
+static void open_dropdown_now(LauncherWindow *win)
+{
+    KillTimer(win->hwnd, DROPDOWN_TIMER_ID);
+    win->dropdown_timer = 0;
+    set_dropdown_visible(win, true);
+}
+
 /* Decides whether/when the dropdown shows for the current result_count. */
 static void settle_dropdown(LauncherWindow *win)
 {
@@ -277,6 +345,7 @@ static void settle_dropdown(LauncherWindow *win)
         set_dropdown_visible(win, true);
     } else if (win->dropdown_visible) {
         /* Already open — keep it open, just resize + repaint */
+        settle_scroll(win);
         set_window_height(win, dropdown_height(win));
         InvalidateRect(win->hwnd, NULL, TRUE);
         sync_preview(win);
@@ -297,13 +366,18 @@ static void settle_dropdown(LauncherWindow *win)
     }
 }
 
-_Static_assert(SHOWN_RESULTS_MAX <= MAX_RESULTS, "row arrays must hold every shown row");
+/* Rows whose icons are loaded ahead of the scroll. Requested last to first: the loader
+ * serves the newest request first, so what is on screen comes before what isn't. */
+#define ICON_AHEAD_ROWS     (2 * VISIBLE_RESULTS)
 
-/* Rows shown at once: the user's setting, less if the monitor is too short for it. */
-static int result_limit(const LauncherWindow *win)
+/* Makes room for a row at `at`, dropping the last one if the list is full. */
+static void open_row(LauncherWindow *win, int at)
 {
-    int want = win->config ? win->config->max_results : SHOWN_RESULTS_DEFAULT;
-    return win->fit_rows > 0 && win->fit_rows < want ? win->fit_rows : want;
+    if (win->result_count == MAX_RESULTS) win->result_count--;
+    for (int i = win->result_count++; i > at; i--) {
+        win->results[i] = win->results[i - 1];
+        win->result_targets[i] = win->result_targets[i - 1];
+    }
 }
 
 #define CONTENT_TIMER_ID    8     /* follows indexing while there are no matches yet */
@@ -389,7 +463,7 @@ static void update_content(LauncherWindow *win, const wchar_t *rest)
         win->result_count = 0;
         win->selected = 0;
     } else {
-        content_search_submit(rest, ++win->content_gen, result_limit(win), CONTENT_MIN_ALNUM);
+        content_search_submit(rest, ++win->content_gen, MAX_RESULTS, CONTENT_MIN_ALNUM);
     }
     settle_icon(win);
     settle_dropdown(win);
@@ -443,7 +517,7 @@ static void on_content_results(LauncherWindow *win, ContentResultSet *set)
     content_clear(win);
     win->content_gen = gen;
     win->content = set;
-    win->result_count = set->count < result_limit(win) ? set->count : result_limit(win);
+    win->result_count = set->count;
     win->selected = 0;
     for (int i = 0; i < win->result_count; i++) {
         ResultTarget *t = &win->result_targets[i];
@@ -490,8 +564,9 @@ static void browse_matches(LauncherWindow *win, int steps)
 
 static void update_results(LauncherWindow *win)
 {
-    const int limit = result_limit(win);
     const wchar_t *rest;
+
+    win->scroll_tween = (MotionTween){0};
 
     /* Clear preview */
     win->has_preview      = false;
@@ -520,7 +595,6 @@ static void update_results(LauncherWindow *win)
                                          win->aliases,
                                          win->blocklist,
                                          win->results);
-        if (win->result_count > limit) win->result_count = limit;   /* rows are in rank order */
 
         bool needs_icon[MAX_RESULTS];
         for (int i = 0; i < win->result_count; i++) {
@@ -552,26 +626,25 @@ static void update_results(LauncherWindow *win)
 
         /* Queue icons for uncached rows on the loader thread: shell extraction
          * can block, so it never runs on the UI thread or under the read lock. */
-        for (int i = 0; i < win->result_count; i++)
+        int ahead = win->result_count < ICON_AHEAD_ROWS ? win->result_count : ICON_AHEAD_ROWS;
+        for (int i = ahead - 1; i >= 0; i--)
             if (needs_icon[i]) {
                 const ResultTarget *t = &win->result_targets[i];
                 icon_loader_request(t->icon_src[0] ? t->icon_src : t->path, PX(ICON_SIZE));
             }
 
-        /* Inject built-in "fren Settings" result */
+        /* Inject built-in "fren Settings" result where it ranks. It never goes above the
+         * app that the autocomplete text and the header icon stand for. */
         int settings_score = search_score(win->query, L"fren Settings");
         if (settings_score > 0) {
-            /* A full list gives up its last row to a stronger Settings match, so a
-             * short list can't make Settings unreachable by search. */
-            if (win->result_count == limit && settings_score >= SCORE_WORD_BOUNDARY &&
-                !win->results[limit - 1].pinned &&
-                win->results[limit - 1].base_score < settings_score)
-                win->result_count--;
-            if (win->result_count < limit) {
-                SearchResult *r = &win->results[win->result_count++];
-                r->index = SETTINGS_SENTINEL;
-                r->score = r->base_score = settings_score;
-                r->pinned = false;
+            int at = win->preview_entry_idx >= 0 ? 1 : 0;
+            while (at < win->result_count &&
+                   (win->results[at].pinned || win->results[at].base_score >= settings_score ||
+                    win->results[at].score >= settings_score)) at++;
+            if (at < MAX_RESULTS) {
+                open_row(win, at);
+                win->results[at] = (SearchResult){ .index = SETTINGS_SENTINEL, .score = settings_score,
+                                                   .base_score = settings_score };
             }
         }
 
@@ -597,20 +670,9 @@ static void update_results(LauncherWindow *win)
             win->preview_len       = 0;
             win->preview_entry_idx = -1;
 
-            /* Shift existing rows down by one; drop only the lowest row if full. */
-            int keep = win->result_count;
-            if (keep > limit - 1)
-                keep = limit - 1;
-            for (int i = keep; i > 0; i--) {
-                win->results[i] = win->results[i - 1];
-                win->result_targets[i] = win->result_targets[i - 1];
-            }
-            win->results[0].index      = CALC_SENTINEL;
-            win->results[0].score      = 0;
-            win->results[0].base_score = 0;
-            win->results[0].pinned     = false;
-            win->result_count          = keep + 1;
-            win->selected              = 0;
+            open_row(win, 0);
+            win->results[0] = (SearchResult){ .index = CALC_SENTINEL };
+            win->selected   = 0;
         }
     }
 
@@ -628,7 +690,7 @@ static void update_results(LauncherWindow *win)
     static ContentQuery q;
     if (win->config && win->config->content_search && win->config->content_mixed &&
         content_query_parse(win->query, CONTENT_MIXED_ALNUM, &q))
-        content_search_submit(win->query, win->content_gen, limit, CONTENT_MIXED_ALNUM);
+        content_search_submit(win->query, win->content_gen, MAX_RESULTS, CONTENT_MIXED_ALNUM);
 
     settle_icon(win);
     settle_dropdown(win);
@@ -656,7 +718,7 @@ static void merge_result_tiers(LauncherWindow *win)
     }
     int n = merge_results(win->app_results, info, win->app_count,
                           fs ? fs->rows : NULL, fs ? fs->count : 0,
-                          result_limit(win), rows);
+                          MAX_RESULTS, rows);
 
     /* Identity of the highlighted row: a sentinel index, or a path. */
     int old_idx = 0;
@@ -679,7 +741,7 @@ static void merge_result_tiers(LauncherWindow *win)
             keep[i] = i == 0 || (a && (a->pinned || a->index == CALC_SENTINEL)) ||
                       (win->selection_touched && (paths[i] ? !_wcsicmp(paths[i], old_path) : a && a->index == old_idx));
         }
-        n = merge_content(rows, n, keep, paths, docs, n_docs, result_limit(win));
+        n = merge_content(rows, n, keep, paths, docs, n_docs, MAX_RESULTS);
     }
 
     int found = -1;
@@ -701,14 +763,15 @@ static void merge_result_tiers(LauncherWindow *win)
             wcsncpy_s(t->name, 260, f->name, _TRUNCATE);
             t->icon_src[0] = L'\0';
             t->type = INDEX_TYPE_FILE;
-            if (!icon_cache_contains(&win->icon_cache, t->path))
-                icon_loader_request(t->path, PX(ICON_SIZE));
         }
         bool same = (r->index == old_idx) &&
                     (r->index >= 0 || r->index == FILE_SENTINEL || r->index == CONTENT_SENTINEL
                          ? _wcsicmp(t->path, old_path) == 0 : true);
         if (same && found < 0 && win->result_count > 0) found = i;
     }
+    for (int i = (n < ICON_AHEAD_ROWS ? n : ICON_AHEAD_ROWS) - 1; i >= 0; i--)
+        if (rows[i].kind == MERGED_FILE && !icon_cache_contains(&win->icon_cache, win->result_targets[i].path))
+            icon_loader_request(win->result_targets[i].path, PX(ICON_SIZE));
     win->result_count = n;
     win->selected = merge_selection_after(win->selection_touched, found, old_selected, n);
 
@@ -861,6 +924,8 @@ static void block_selected(LauncherWindow *win)
 #define PILL_RIGHT_MARGIN   15
 #define GROUP_DIVIDER_R    580    /* above the first text match below other rows */
 #define SELECTION_INSET      7    /* left and right inset of the selection pill */
+#define THUMB_WIDTH          3.0f /* scroll thumb, in the gap right of the selection pill */
+#define THUMB_RIGHT          2.0f
 
 /* --- Frequent-results chips --------------------------------------------- */
 #define CHIP_ROW_GAP        18    /* px of wallpaper between bar bottom and row */
@@ -959,7 +1024,7 @@ static void start_icon_anim(LauncherWindow *win, int target)
 /* Vertical center of the (possibly sliding) selection highlight. */
 static int highlight_y(const LauncherWindow *win)
 {
-    return layout_row_top(0, win->dpi) + PX(RESULT_HEIGHT) / 2
+    return row_top(win, 0) + PX(RESULT_HEIGHT) / 2
            + (int)(highlight_pos(win) * (float)PX(RESULT_HEIGHT) + 0.5f);
 }
 
@@ -1103,7 +1168,7 @@ static void draw_result_row(LauncherWindow *win, GfxSurface *g, int w, const Ind
         return;
     }
 
-    int row_y   = layout_row_top(i, win->dpi);
+    int row_y   = row_top(win, i);
     int row_mid = row_y + PX(RESULT_HEIGHT) / 2;
     int text_x  = PX(TEXT_LEFT_MARGIN), text_r = w - PX(TEXT_RIGHT_MARGIN);
 
@@ -1166,9 +1231,26 @@ static void draw_enter_pill(LauncherWindow *win, GfxSurface *g, int w)
              ink(win, win->color->pill_text));
 }
 
+/* Where in the list the visible rows are; only for lists that scroll. */
+static void draw_scroll_thumb(const LauncherWindow *win, GfxSurface *g, int w)
+{
+    int visible = visible_rows(win), hidden = win->result_count - visible;
+    if (hidden <= 0) return;
+    DWORD c = win->color->scroll_thumb;
+    DWORD alpha = (DWORD)((float)(c >> 24) * motion_value(&win->bar_tween, GetTickCount()) + 0.5f);
+    float track = (float)(visible * PX(RESULT_HEIGHT)), h = track * (float)visible / (float)win->result_count;
+    float at = (float)win->scroll_y / (float)(hidden * PX(RESULT_HEIGHT)), tw = PXF(THUMB_WIDTH);
+    gfx_fill_rrect(g, (float)w - PXF(THUMB_RIGHT) - tw, (float)layout_row_top(0, win->dpi) + at * (track - h),
+                   tw, h, tw / 2, alpha << 24 | (c & 0xFFFFFF));
+}
+
 static void draw_launcher(LauncherWindow *win, GfxSurface *g)
 {
-    int w = PX(WINDOW_WIDTH);
+    int w = PX(WINDOW_WIDTH), row_h = PX(RESULT_HEIGHT);
+    int visible = visible_rows(win), list_top = layout_row_top(0, win->dpi);
+    RECT list = { 0, list_top, w, list_top + visible * row_h };
+    /* Read once, so every part of the frame agrees on it. */
+    win->scroll_y = (int)(motion_value(&win->scroll_tween, GetTickCount()) * (float)row_h + 0.5f);
 
     draw_icon_slot(win, g);
     draw_query(win, g, w);
@@ -1180,25 +1262,30 @@ static void draw_launcher(LauncherWindow *win, GfxSurface *g)
                       ink(win, win->color->separator));
     if (win->dropdown_visible && status) content_view_draw_status(win, g);
     if (win->dropdown_visible && win->result_count > 0) {
+        gfx_push_clip(g, list);
         gfx_fill_rrect(g, (float)PX(SELECTION_INSET),
                        (float)(highlight_y(win) - PX(RESULT_HEIGHT) / 2),
                        (float)(w - 2 * PX(SELECTION_INSET)), (float)PX(RESULT_HEIGHT),
                        PXF(win->shape->selection_radius), win->color->selection_fill);
 
         const Index *idx = indexer_lock_read(win->indexer);
-        for (int i = 0; i < win->result_count; i++) {
+        int last = (win->scroll_y + visible * row_h - 1) / row_h;
+        for (int i = win->scroll_y / row_h; i <= last && i < win->result_count; i++) {
             draw_result_row(win, g, w, idx, i);
             if (i > 0 && win->results[i].index == CONTENT_SENTINEL && win->results[i - 1].index != CONTENT_SENTINEL)
-                gfx_fill_rect(g, PX(TEXT_LEFT_MARGIN), layout_row_top(i, win->dpi), PX(GROUP_DIVIDER_R - TEXT_LEFT_MARGIN),
+                gfx_fill_rect(g, PX(TEXT_LEFT_MARGIN), row_top(win, i), PX(GROUP_DIVIDER_R - TEXT_LEFT_MARGIN),
                               dpi_hairline(win->dpi), win->color->group_divider);
         }
         indexer_unlock_read(win->indexer);
+        draw_enter_pill(win, g, w);
+        gfx_pop_clip(g);
+        draw_scroll_thumb(win, g, w);
     }
 
     /* No window outline on any theme — the fill (or DWM-rounded edge) defines
      * the panel. */
 
-    if (win->result_count > 0)
+    if (!win->dropdown_visible && win->result_count > 0)
         draw_enter_pill(win, g, w);
 }
 
@@ -1208,7 +1295,7 @@ static void paint_window(LauncherWindow *win)
 {
     for (int attempt = 0; attempt < 2; attempt++) {
         if (!gfx_begin(win->surface, PX(WINDOW_WIDTH),
-                       layout_window_height(MAX_RESULTS, win->dpi), window_bg(win))) return;
+                       layout_window_height(VISIBLE_RESULTS, win->dpi), window_bg(win))) return;
         draw_launcher(win, win->surface);
         if (gfx_end(win->surface)) return;
     }
@@ -1578,8 +1665,8 @@ static void launcher_place(LauncherWindow *win, HMONITOR mon, int height)
     GetMonitorInfoW(mon, &mi);
     POINT p = layout_launcher_pos(&mi.rcMonitor, win->dpi);
     /* Leave room for the full dropdown up front, so the bar never moves while typing. */
-    win->fit_rows = layout_fit_rows(MAX_RESULTS, mi.rcWork.bottom - mi.rcWork.top, win->dpi);
-    p.y = layout_lift_y(p.y, layout_window_height(result_limit(win), win->dpi), &mi.rcWork);
+    win->fit_rows = layout_fit_rows(VISIBLE_RESULTS, mi.rcWork.bottom - mi.rcWork.top, win->dpi);
+    p.y = layout_lift_y(p.y, layout_window_height(win->fit_rows, win->dpi), &mi.rcWork);
     SetWindowPos(win->hwnd, NULL, p.x, p.y, PX(WINDOW_WIDTH), height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -1606,6 +1693,7 @@ static void on_index_swapped(LauncherWindow *win)
                                   : (idx >= 0 && _wcsicmp(win->result_targets[i].path, old_path) == 0);
         if (same) { win->selected = i; break; }
     }
+    settle_scroll(win);
 
     if (win->icon_anim_timer) {
         KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
@@ -1670,16 +1758,21 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         else content_result_free((ContentResultSet *)lParam);
         return 0;
 
-    case WM_MOUSEWHEEL:
+    case WM_MOUSEWHEEL: {
         if (!win) break;
-        if (!selected_doc(win)) win->wheel_accum = 0;
-        else {
-            win->wheel_accum += GET_WHEEL_DELTA_WPARAM(wParam);
-            int steps = win->wheel_accum / WHEEL_DELTA;
-            win->wheel_accum -= steps * WHEEL_DELTA;
-            browse_matches(win, -steps);   /* down = next */
+        win->wheel_accum += GET_WHEEL_DELTA_WPARAM(wParam);
+        int steps = win->wheel_accum / WHEEL_DELTA;
+        win->wheel_accum -= steps * WHEEL_DELTA;
+        /* Down = further down the list. Shift, or a list with nothing to scroll: next match. */
+        if (win->result_count > visible_rows(win) && !(GET_KEYSTATE_WPARAM(wParam) & MK_SHIFT)) {
+            POINT p = { (int)(short)LOWORD(lParam), (int)(short)HIWORD(lParam) };
+            ScreenToClient(hwnd, &p);
+            scroll_list(win, -steps, p.y);
+        } else {
+            browse_matches(win, -steps);
         }
         return 0;
+    }
 
     case WM_DPICHANGED: {
         if (!win || HIWORD(wParam) == win->dpi) return 0;   /* window_show already moved to it */
@@ -1797,7 +1890,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             browse_matches(win, wParam == VK_LEFT ? -1 : 1);
             return 0;
         case VK_TAB:
-            if (win->has_preview && win->preview_len > 0) {
+            if (win->has_preview && win->preview_len > 0 && !win->selection_touched &&
+                !(GetKeyState(VK_SHIFT) & 0x8000)) {
                 /* Accept autocomplete: append preview to query */
                 int space = MAX_QUERY_LEN - 1 - win->query_len;
                 int copy = (win->preview_len < space) ? win->preview_len : space;
@@ -1807,37 +1901,39 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                 update_results(win);
                 return 0;
             }
-            /* fall through to cycle selection */
+            move_selection(win, GetKeyState(VK_SHIFT) & 0x8000 ? -1 : 1);
+            return 0;
         case VK_DOWN:
-            if (win->result_count > 0) {
-                select_row(win, (win->selected + 1) % win->result_count);
-            }
+            move_selection(win, 1);
             return 0;
         case VK_UP:
-            if (win->result_count > 0) {
-                select_row(win, (win->selected - 1 + win->result_count) % win->result_count);
-            }
+            move_selection(win, -1);
             return 0;
         }
         break;
     }
 
     case WM_MOUSEMOVE: {
-        if (!win || win->result_count == 0) break;
-        if (!win->dropdown_visible) {
-            KillTimer(hwnd, DROPDOWN_TIMER_ID);
-            win->dropdown_timer = 0;
-            set_dropdown_visible(win, true);
-        }
-        int i = layout_row_at((int)(short)HIWORD(lParam), win->result_count, win->dpi);
+        if (!win) break;
+        /* Windows also sends this when a window opens or moves under a resting mouse; that
+         * must not take the highlight from the keyboard. */
+        POINT p = { (int)(short)LOWORD(lParam), (int)(short)HIWORD(lParam) }, at = p;
+        ClientToScreen(hwnd, &at);
+        if (at.x == win->mouse_at.x && at.y == win->mouse_at.y) return 0;
+        win->mouse_at = at;
+        if (win->result_count == 0) break;
+        if (!win->dropdown_visible) open_dropdown_now(win);
+        int i = layout_row_at(p.y, win->result_count, visible_rows(win),
+                              scroll_target(win) * PX(RESULT_HEIGHT), win->dpi);
         if (i >= 0 && i != win->selected)
-            select_row(win, i);
+            highlight_row(win, i);
         return 0;
     }
 
     case WM_LBUTTONDOWN: {
         if (!win || win->result_count == 0 || !win->dropdown_visible) break;
-        int i = layout_row_at((int)(short)HIWORD(lParam), win->result_count, win->dpi);
+        int i = layout_row_at((int)(short)HIWORD(lParam), win->result_count, visible_rows(win),
+                              win->scroll_y, win->dpi);   /* the row seen under the mouse */
         if (i >= 0) {
             win->selected = i;
             execute_selected(win);
@@ -1885,7 +1981,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             InvalidateRect(hwnd, NULL, FALSE);
             UpdateWindow(hwnd);
         } else if (wParam == SELECT_TIMER_ID) {
-            if (motion_done(&win->select_tween, GetTickCount()))
+            DWORD now = GetTickCount();
+            if (motion_done(&win->select_tween, now) && motion_done(&win->scroll_tween, now) &&
+                motion_done(&win->bar_tween, now))
                 KillTimer(hwnd, SELECT_TIMER_ID);
             InvalidateRect(hwnd, NULL, FALSE);
             UpdateWindow(hwnd);
@@ -1897,7 +1995,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         } else if (wParam == CONTENT_TIMER_ID) {
             const wchar_t *rest;
             if (win->content_mode && content_query_prefixed(win->query, &rest))
-                content_search_submit(rest, ++win->content_gen, result_limit(win), CONTENT_MIN_ALNUM);
+                content_search_submit(rest, ++win->content_gen, MAX_RESULTS, CONTENT_MIN_ALNUM);
         } else if (wParam == CHIP_FADE_TIMER_ID) {
             DWORD now = GetTickCount();
             if (!win->fade_timer)   /* a window fade owns the chips' alpha */
@@ -2048,7 +2146,8 @@ void window_show(LauncherWindow *win)
     }
 
     stop_height_anim(win);
-    win->select_tween = (MotionTween){0};
+    win->select_tween = win->scroll_tween = win->bar_tween = (MotionTween){0};
+    GetCursorPos(&win->mouse_at);
 
     /* Set the DPI before moving, so the WM_DPICHANGED a cross-monitor move sends is a no-op. */
     HMONITOR mon = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);

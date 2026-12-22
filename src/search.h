@@ -9,7 +9,7 @@
 #define INDEX_TYPE_FILE    1
 #define INDEX_TYPE_BUILTIN 2
 
-#define MAX_RESULTS 10   /* row capacity; how many are shown is config.max_results */
+#define MAX_RESULTS 20   /* most rows in the list; VISIBLE_RESULTS (dpi.h) of them show at once */
 
 /* Upper bound on index size; MAX_INDEX_ENTRIES must not exceed it
  * (static-asserted in indexer.h). */

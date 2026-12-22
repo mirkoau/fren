@@ -52,7 +52,7 @@ typedef struct {
      * current one, which is match_text on match_fill. */
     COLORREF folder_active, counter_active, counter, snippet_active, snippet;
     COLORREF weak_active, weak, match_text, tag_text, doc_glyph, status_text;
-    DWORD    match_fill, tag_bg, group_divider;                          /* ARGB */
+    DWORD    match_fill, tag_bg, group_divider, scroll_thumb;            /* ARGB */
     /* Document preview, for the kinds that aren't drawn on paper (PaperTheme). */
     COLORREF pv_heading, pv_body, pv_muted, pv_line_no;
     COLORREF code[7];               /* plain, keyword, string, comment, number, function, name */

@@ -7,7 +7,7 @@
 
 /* The worker delivers a few more rows than MAX_RESULTS so that dropping rows that
  * duplicate an app result (Start Menu .lnk files) can't leave the file tier empty. */
-#define FILE_RESULT_MAX 16
+#define FILE_RESULT_MAX 26
 
 typedef struct FileResult {
     wchar_t path[MAX_PATH];

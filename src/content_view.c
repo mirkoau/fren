@@ -111,7 +111,7 @@ void content_view_draw_row(const LauncherWindow *win, GfxSurface *g, int row)
     int doc = win->result_targets[row].doc;
     const ContentRow *r = &win->content_rows[doc];
     bool selected = row == win->selected;
-    int top = layout_row_top(row, win->dpi);
+    int top = row_top(win, row);
     float scale = PXF(1);
     gfx_path(g, doc_glyph(doc_format_for_path(r->path), r->path), PXF(GLYPH_X), (float)(top + PX(GLYPH_Y)), scale, 1.2f * scale,
              argb_from(c->doc_glyph, 0xFF));

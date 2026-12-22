@@ -79,16 +79,6 @@ static void settings_go(SettingsState *st, int page)
     InvalidateRect(st->hwnd, NULL, TRUE);
 }
 
-static void settings_slide(SettingsState *st, const RECT *slider, int mx)
-{
-    int v = settings_slider_value(slider, mx);
-    if (v != st->cfg->max_results) {
-        st->cfg->max_results = v;
-        settings_animate(st);
-    }
-    InvalidateRect(st->hwnd, NULL, FALSE);
-}
-
 static void settings_do_revert(SettingsState *st)
 {
     int r = MessageBoxW(st->hwnd,
@@ -513,11 +503,6 @@ static void settings_on_click(SettingsState *st, HWND hwnd, LPARAM lParam)
     case SI_CLOSE: DestroyWindow(hwnd); return;
     case SI_NAV:  settings_go(st, it->index); return;
     case SI_BACK: settings_go(st, settings_parent_page(st->page)); return;
-    case SI_SLIDER:
-        st->slider_drag = true;
-        SetCapture(hwnd);
-        settings_slide(st, &it->rect, (int)(short)LOWORD(lParam));
-        return;
     case SI_REVERT: settings_do_revert(st); return;
     case SI_LIST_ROW:
         st->list_sel = it->index;
@@ -620,12 +605,6 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
         SettingsItem items[SET_MAX_ITEMS];
         int hit = settings_hit_at(st, lParam, items);
-        if (st->slider_drag) {
-            int n = settings_build_items(st, items, SET_MAX_ITEMS);
-            for (int i = 0; i < n; i++)
-                if (items[i].kind == SI_SLIDER) settings_slide(st, &items[i].rect, (int)(short)LOWORD(lParam));
-            return 0;
-        }
         SettingsItemKind hk = SI_NAV; int hi = -1; bool has = false;
         if (hit >= 0 && !items[hit].disabled) {
             hk = items[hit].kind; hi = items[hit].index; has = true;
@@ -651,8 +630,8 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     case WM_LBUTTONUP:
-        if (st && (st->dragging || st->slider_drag)) {
-            st->dragging = st->slider_drag = false;
+        if (st && st->dragging) {
+            st->dragging = false;
             ReleaseCapture();
             InvalidateRect(hwnd, NULL, FALSE);
         }
@@ -660,7 +639,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_CAPTURECHANGED:
         /* Capture stolen mid thumb-drag: clear the flag so the next mouse-move
          * doesn't keep scrolling without capture. */
-        if (st) st->dragging = st->slider_drag = false;
+        if (st) st->dragging = false;
         return 0;
     case WM_LBUTTONDOWN:
         if (!st) break;

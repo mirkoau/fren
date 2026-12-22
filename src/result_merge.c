@@ -43,13 +43,14 @@ int merge_results(const SearchResult *apps, const MergeAppInfo *app_info, int n_
         out[n++] = (MergedRow){ MERGED_FILE, i };
         file_used[i] = true;
     }
-    for (int i = 0; i < n_apps && n < max_rows; i++) {
-        if (app_used[i]) continue;
-        out[n++] = (MergedRow){ MERGED_APP, i };
-    }
-    for (int i = 0; i < n_files && n < max_rows; i++) {
-        if (!file_ok[i] || file_used[i]) continue;
-        out[n++] = (MergedRow){ MERGED_FILE, i };
+    for (int a = 0, f = 0; n < max_rows; ) {
+        while (a < n_apps && app_used[a]) a++;
+        while (f < n_files && (!file_ok[f] || file_used[f])) f++;
+        if (a < n_apps && (f >= n_files || apps[a].base_score >= files[f].score))
+            out[n++] = (MergedRow){ MERGED_APP, a++ };
+        else if (f < n_files)
+            out[n++] = (MergedRow){ MERGED_FILE, f++ };
+        else break;
     }
     return n;
 }

@@ -55,7 +55,6 @@ static bool setup(void)
     config_defaults(&g_cfg);
     g_cfg.index_files = false;
     g_cfg.sound_effects = false;
-    g_cfg.max_results = MAX_RESULTS;   /* every row type visible in the shots */
     usage_init(&g_usage);
     query_memory_init(&g_qm);
     blocklist_init(&g_bl);
@@ -265,6 +264,25 @@ static void status_state(const wchar_t *query, ContentLine line)
     g_win.progress_tween = (MotionTween){ 0.248f, 0.248f, 0, 0 };
 }
 
+/* A full list of files, opened and at rest at the top. */
+static void long_state(void)
+{
+    set_state(L"visual", 0, false);
+    FileResultSet *fs = (FileResultSet *)calloc(1, sizeof(*fs));
+    if (!fs) return;
+    fs->gen = g_win.file_gen;
+    for (; fs->count < FILE_RESULT_MAX; fs->count++) {
+        FileResult *f = &fs->rows[fs->count];
+        _snwprintf_s(f->name, 260, _TRUNCATE, L"visual report %d.txt", fs->count + 1);
+        _snwprintf_s(f->path, MAX_PATH, _TRUNCATE, L"C:\\Reports\\visual report %d.txt", fs->count + 1);
+        f->score = 700 - fs->count;
+    }
+    g_win.file_set = fs;
+    merge_result_tiers(&g_win);
+    set_dropdown_visible(&g_win, true);
+    g_win.bar_tween = (MotionTween){ 1.0f, 1.0f, 0, 0 };
+}
+
 static void name_shot(wchar_t *out, int dpi, const wchar_t *what, int c, int s);
 
 /* One document per kind of preview. "{H1}" and the like stand for marks. */
@@ -333,7 +351,7 @@ static void shot_launcher(int dpi, const wchar_t *what, int c, int s)
 {
     RECT r;
     wchar_t name[MAX_PATH];
-    int h = layout_window_height(MAX_RESULTS, dpi);
+    int h = layout_window_height(VISIBLE_RESULTS, dpi);
     GetClientRect(g_win.hwnd, &r);
     if (!gfx_begin(g_off, r.right, h, window_bg(&g_win))) return;
     draw_launcher(&g_win, g_off);
@@ -392,6 +410,11 @@ static void shots(int dpi)
             status_state(L"?invoice", CONTENT_LINE_INDEXING); shot_launcher(dpi, L"status_indexing", c, s);
             status_state(L"?zzqx", CONTENT_LINE_NONE);        shot_launcher(dpi, L"status_none", c, s);
             mixed_state(); shot_launcher(dpi, L"mixed", c, s);
+            long_state(); shot_launcher(dpi, L"long", c, s);
+            g_win.selected = 9;
+            settle_scroll(&g_win); shot_launcher(dpi, L"long_scrolled", c, s);
+            g_win.scroll_tween = (MotionTween){ 6.4f, 6.4f, 0, 0 };   /* between two rows */
+            shot_launcher(dpi, L"long_moving", c, s);
             for (int i = 0; i < (int)ARRAYSIZE(PREVIEWS); i++) shot_preview(dpi, i, c, s);
             g_cfg.content_search = false;
             set_state(L"", 0, false);
@@ -542,7 +565,6 @@ static void text_bench(const wchar_t *folder)
     ContentStatus st;
     g_cfg.content_search = true;
     g_cfg.content_mixed = false;
-    g_cfg.max_results = MAX_RESULTS;
     g_cfg.content_root_count = 1;
     wcscpy_s(g_cfg.content_roots[0], MAX_PATH, folder);
     double t = now_ms();
@@ -801,6 +823,49 @@ static bool press(SettingsState *st, SettingsItemKind kind, int index, float at_
     return false;
 }
 
+static void key(WPARAM vk) { SendMessageW(g_win.hwnd, WM_KEYDOWN, vk, 0); }
+
+/* Turns the wheel over list row `slot` of the ones showing, or off the list (-1). */
+static void wheel(int notches, WORD keys, int slot)
+{
+    POINT p = { 100, slot < 0 ? 5 : layout_row_top(slot, g_win.dpi) + 5 };
+    ClientToScreen(g_win.hwnd, &p);
+    SendMessageW(g_win.hwnd, WM_MOUSEWHEEL, MAKEWPARAM(keys, notches * WHEEL_DELTA), MAKELPARAM(p.x, p.y));
+}
+
+/* Keys, wheel and mouse on a list longer than the dropdown. */
+static void scroll_checks(void)
+{
+    const int last = MAX_RESULTS - 1, end = MAX_RESULTS - VISIBLE_RESULTS;
+    #define AT(sel, top) EXPECT(g_win.selected == (sel) && scroll_target(&g_win) == (top))
+    long_state();
+    EXPECT(g_win.result_count == MAX_RESULTS && dropdown_height(&g_win) == layout_window_height(VISIBLE_RESULTS, g_win.dpi));
+    AT(0, 0);
+    key(VK_DOWN); key(VK_DOWN); key(VK_DOWN); AT(3, 0);
+    key(VK_DOWN); AT(4, 1);
+    key(VK_TAB);  AT(5, 2);
+    key(VK_UP);   AT(4, 2);
+    key(VK_UP); key(VK_UP); key(VK_UP); AT(1, 1);
+    key(VK_UP); key(VK_UP); AT(last, end);              /* wraps */
+    key(VK_TAB);  AT(0, 0);
+    wheel(-1, 0, 2);  AT(3, 1);                         /* the highlight stays under the mouse */
+    wheel(-1, 0, -1); AT(3, 2);
+    wheel(-3, 0, -1); AT(5, 5);                         /* or at least on screen */
+    wheel(-99, 0, 3); AT(last, end);
+    wheel(99, 0, 0);  AT(0, 0);
+    LPARAM third = MAKELPARAM(100, layout_row_top(2, g_win.dpi) + 5);
+    SendMessageW(g_win.hwnd, WM_MOUSEMOVE, 0, third); AT(2, 0);
+    key(VK_DOWN); key(VK_DOWN); AT(4, 1);
+    SendMessageW(g_win.hwnd, WM_MOUSEMOVE, 0, third); AT(4, 1);   /* it didn't really move */
+    key(VK_DOWN); AT(5, 2);
+    update_results(&g_win);                             /* new results start at the top again */
+    AT(0, 0);
+    set_dropdown_visible(&g_win, false);
+    key(VK_DOWN);
+    EXPECT(g_win.dropdown_visible && g_win.selected == 1);
+    #undef AT
+}
+
 static void CALLBACK click_tick(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
 {
     static int step;
@@ -815,13 +880,6 @@ static void CALLBACK click_tick(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
         press(st, SI_TOGGLE, SET_TOG_STARTUP, 0.05f);   /* on the text, not the switch */
         EXPECT(g_cfg.open_on_startup);
         press(st, SI_NAV, SET_PAGE_LOOK, 0.5f);
-        press(st, SI_SLIDER, 0, 0.0f);
-        EXPECT(g_cfg.max_results == SHOWN_RESULTS_MIN);
-        SendMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM(SET_PANEL_W, 0));   /* drag past the end */
-        EXPECT(g_cfg.max_results == SHOWN_RESULTS_MAX);
-        SendMessageW(w, WM_LBUTTONUP, 0, 0);
-        SendMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM(0, 0));
-        EXPECT(g_cfg.max_results == SHOWN_RESULTS_MAX);
         press(st, SI_PILL, SET_PILL_ENCODE(SET_PG_COLOR, 2), 0.5f);
         EXPECT(g_cfg.color_theme == COLOR_THEME_CREAM);
         press(st, SI_NAV, SET_PAGE_FILES, 0.5f);        /* file search is off in the harness */
@@ -843,7 +901,7 @@ static void CALLBACK click_tick(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
         SendMessageW(w, WM_KEYDOWN, VK_ESCAPE, 0);
         EXPECT(IsWindow(w) && st->page == SET_PAGE_APPS);
         press(st, SI_REVERT, 0, 0.5f);                  /* returns once the box is answered */
-        EXPECT(!g_cfg.open_on_startup && g_cfg.max_results == SHOWN_RESULTS_DEFAULT && !g_cfg.indexed_dir_count);
+        EXPECT(!g_cfg.open_on_startup && !g_cfg.indexed_dir_count);
         break;
     case 5:   /* the toggles have come to rest */
         EXPECT(st->tog_pos[SET_TOG_STARTUP] == 0.0f && st->tog_tail[SET_TOG_STARTUP] == 0.0f);
@@ -879,6 +937,7 @@ int wmain(int argc, wchar_t **argv)
     } else if (!wcscmp(argv[1], L"live") && argc > 2) {
         live();
     } else if (!wcscmp(argv[1], L"clicks")) {
+        scroll_checks();
         SetTimer(NULL, 0, 200, click_tick);
         settings_show(g_win.hwnd, GetModuleHandleW(NULL), &g_cfg, &g_al, &g_bl);
         printf("clicks: %d failures\n", g_click_fails);
