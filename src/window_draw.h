@@ -36,4 +36,7 @@ static inline DWORD ink(const LauncherWindow *win, COLORREF c)
  * middle with an ellipsis to fit max_px; empty when there is no room. */
 void folder_label(GfxFont font, const wchar_t *path, int max_px, int min_px, wchar_t *out, int cap);
 
+/* The launcher's acrylic (or none) and corners, for windows shown beside it. */
+void window_apply_visual(const LauncherWindow *win, HWND hwnd);
+
 #endif

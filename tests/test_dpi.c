@@ -52,6 +52,26 @@ static void test_launcher(void)
     CHECK(p.x == -1730 && p.y == 518);
 }
 
+static void test_overlay(void)
+{
+    RECT work = { 0, 0, 1920, 1032 }, bar = { 660, 388, 1260, 458 }, r;
+    CHECK(layout_overlay_rect(&bar, 398, &work, 96, &r) && r.left == 1270 && r.right == 1570 && r.top == 388 && r.bottom == 786);
+    CHECK(layout_overlay_rect(&bar, 150, &work, 96, &r) && r.bottom - r.top == 274);
+    RECT low = { 660, 800, 1260, 870 };
+    CHECK(layout_overlay_rect(&low, 150, &work, 96, &r) && r.bottom == 1032 && r.top == 1032 - 274);
+    RECT right = { 1100, 388, 1700, 458 };
+    CHECK(layout_overlay_rect(&right, 398, &work, 96, &r) && r.right == 1090 && r.left == 790);
+    RECT narrow = { 0, 0, 1200, 800 }, mid = { 300, 100, 900, 170 };
+    CHECK(!layout_overlay_rect(&mid, 398, &narrow, 96, &r));
+    RECT flush = { 0, 0, 1210, 800 };
+    CHECK(layout_overlay_rect(&mid, 398, &flush, 96, &r) && r.right == 1210);
+    CHECK(layout_overlay_rect(&mid, 2000, &flush, 96, &r) && r.top == 0 && r.bottom == 800);
+    RECT big = { 0, 0, 2560, 1400 }, bar2 = { 830, 518, 1730, 623 };
+    CHECK(layout_overlay_rect(&bar2, 600, &big, 144, &r) && r.left == 1745 && r.right - r.left == 450);
+    RECT second = { -1920, 0, 0, 1080 }, bar3 = { -1260, 388, -660, 458 };
+    CHECK(layout_overlay_rect(&bar3, 398, &second, 96, &r) && r.left == -650 && r.right == -350);
+}
+
 static void test_downscale(void)
 {
     DWORD src[16], dst[4];
@@ -75,6 +95,7 @@ int test_dpi_run(void)
     failures = 0;
     test_scale();
     test_launcher();
+    test_overlay();
     test_downscale();
     printf("[dpi] %d failures\n", failures);
     return failures;

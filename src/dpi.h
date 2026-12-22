@@ -2,6 +2,7 @@
 #define FREN_DPI_H
 
 #include <windows.h>
+#include <stdbool.h>
 
 /* Layout constants are written in logical px (96 DPI) and scaled where they are used.
  * At 96 DPI every function here is the identity. */
@@ -85,6 +86,25 @@ static inline int layout_lift_y(int y, int height, const RECT *work)
 {
     if (y + height > work->bottom) y = work->bottom - height;
     return y < work->top ? work->top : y;
+}
+
+/* ---- document preview beside the launcher -------------------------------- */
+#define OVERLAY_WIDTH       300
+#define OVERLAY_GAP          10
+#define OVERLAY_HEIGHT_MIN  274
+
+/* Right of the launcher, else left; false if neither fits. `height` is the launcher's. */
+static inline bool layout_overlay_rect(const RECT *launcher, int height, const RECT *work, int dpi, RECT *out)
+{
+    int w = dpi_px(OVERLAY_WIDTH, dpi), gap = dpi_px(OVERLAY_GAP, dpi), h = dpi_px(OVERLAY_HEIGHT_MIN, dpi);
+    if (height > h) h = height;
+    if (h > work->bottom - work->top) h = work->bottom - work->top;
+    int x = launcher->right + gap;
+    if (x + w > work->right) x = launcher->left - gap - w;
+    if (x < work->left) return false;
+    int y = layout_lift_y(launcher->top, h, work);
+    *out = (RECT){ x, y, x + w, y + h };
+    return true;
 }
 
 UINT dpi_for_monitor(HMONITOR mon);

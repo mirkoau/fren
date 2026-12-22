@@ -20,6 +20,7 @@
 #include "content_query.h"
 #include "content_search.h"
 #include "content_view.h"
+#include "preview_window.h"
 #include "window_draw.h"
 
 #include <objbase.h>
@@ -137,6 +138,7 @@ static void apply_window_shape(LauncherWindow *win)
  * dropdown chokepoint, just below) can refresh the row. Defined far later. */
 static void chips_update_visibility(LauncherWindow *win);
 static void chips_hide(LauncherWindow *win);
+static void sync_preview(LauncherWindow *win);
 
 /* -----------------------------------------------------------------------
  * Results / search
@@ -203,6 +205,7 @@ static void select_row(LauncherWindow *win, int row)
                         TIMERV_NO_COALESCING);
     sound_play(SOUND_TICK);
     InvalidateRect(win->hwnd, NULL, TRUE);
+    sync_preview(win);
 }
 
 static int dropdown_height(const LauncherWindow *win)
@@ -217,6 +220,7 @@ static void set_dropdown_visible(LauncherWindow *win, bool visible)
     win->dropdown_visible = visible;
     set_window_height(win, dropdown_height(win));
     InvalidateRect(win->hwnd, NULL, TRUE);
+    sync_preview(win);
     chips_update_visibility(win);   /* dropdown open -> hide chips; close -> show */
 }
 
@@ -275,6 +279,7 @@ static void settle_dropdown(LauncherWindow *win)
         /* Already open — keep it open, just resize + repaint */
         set_window_height(win, dropdown_height(win));
         InvalidateRect(win->hwnd, NULL, TRUE);
+        sync_preview(win);
     } else {
         /* Dropdown hidden — decide whether/when to show */
         bool past_grace = (win->typing_start_tick == 0) ||
@@ -408,6 +413,14 @@ static ContentDoc *selected_doc(LauncherWindow *win)
     return &win->content->docs[win->result_targets[win->selected].doc];
 }
 
+/* The preview shows exactly while the highlighted row is a visible text match. */
+static void sync_preview(LauncherWindow *win)
+{
+    ContentDoc *d = win->dropdown_visible && !win->fading_out && IsWindowVisible(win->hwnd) ? selected_doc(win) : NULL;
+    if (d) preview_window_show(win, d, dropdown_height(win));
+    else preview_window_hide();
+}
+
 static void browse_matches(LauncherWindow *win, int steps)
 {
     ContentDoc *d = selected_doc(win);
@@ -421,6 +434,7 @@ static void browse_matches(LauncherWindow *win, int steps)
     SetCoalescableTimer(win->hwnd, BROWSE_TIMER_ID, MOTION_TICK, NULL, TIMERV_NO_COALESCING);
     sound_play(SOUND_TICK);
     InvalidateRect(win->hwnd, NULL, FALSE);
+    sync_preview(win);
 }
 
 static void update_results(LauncherWindow *win)
@@ -1143,7 +1157,7 @@ static void chip_animate(FrenChip *chip, MotionTween *tw, float target, DWORD ms
                                                TIMERV_NO_COALESCING);
 }
 
-static void chip_apply_visual(LauncherWindow *win, HWND h)
+void window_apply_visual(const LauncherWindow *win, HWND h)
 {
     if (window_is_opaque(win))
         set_window_accent(h, ACCENT_DISABLED, 0);
@@ -1305,7 +1319,7 @@ static void chips_create(LauncherWindow *win)
             0, 0, 10, PX(CHIP_HEIGHT),
             win->hwnd, NULL, win->hInstance, c);
         if (!c->hwnd) continue;
-        chip_apply_visual(win, c->hwnd);
+        window_apply_visual(win, c->hwnd);
         c->surface = gfx_surface_create(c->hwnd);
     }
     win->chips_created = true;
@@ -1587,6 +1601,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         launcher_place(win, MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
                        dropdown_height(win));
         InvalidateRect(hwnd, NULL, TRUE);
+        sync_preview(win);
         chips_update_visibility(win);
         return 0;
     }
@@ -1810,11 +1825,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             win->fade_alpha = (int)(motion_value(&win->fade_tween, now) + 0.5f);
             SetLayeredWindowAttributes(hwnd, 0, (BYTE)win->fade_alpha, LWA_ALPHA);
             chips_set_alpha(win, (BYTE)win->fade_alpha);
+            preview_window_set_alpha((BYTE)win->fade_alpha);
             if (done) {
                 KillTimer(hwnd, FADE_TIMER_ID);
                 win->fade_timer = 0;
                 if (win->fading_out) {
                     ShowWindow(hwnd, SW_HIDE);
+                    preview_window_hide();
                     content_clear(win);   /* up to 4 MB per document */
                     win->content_mode = false;
                     win->result_count = 0;
@@ -1917,6 +1934,7 @@ void window_show(LauncherWindow *win)
     win->result_count     = 0;
     win->selected         = 0;
     win->app_count        = 0;
+    preview_window_hide();
     drop_file_rows(win);          /* an in-flight reply carries the old file_gen: dropped */
     content_clear(win);
     win->content_mode     = false;
@@ -2015,6 +2033,7 @@ void window_set_theme(LauncherWindow *win, ColorThemeId color, ShapeThemeId shap
     apply_acrylic(win);
     apply_window_shape(win);
     chips_destroy(win);   /* recreate with new acrylic/corner on next show */
+    preview_window_destroy();
     InvalidateRect(win->hwnd, NULL, TRUE);
 }
 
@@ -2035,6 +2054,7 @@ void window_destroy(LauncherWindow *win)
 {
     window_hide(win);
     chips_destroy(win);
+    preview_window_destroy();
     icon_cache_free(&win->icon_cache);
     drop_file_rows(win);
     content_clear(win);

@@ -202,20 +202,26 @@ static const FakeDoc DOCS[] = {
     { L"D:\\notes.txt", "ask Ana about the invoice numbering \xF0\x9F\x9A\x80 today", 0, 0 },
 };
 
-static bool fake_doc(const FakeDoc *f, ContentDoc *d)
+static void find_fake(ContentDoc *d)
 {
     static const char *words[] = { "invoice", "2024" };
-    wcscpy_s(d->path, MAX_PATH, f->path);
-    wcscpy_s(d->name, 260, wcsrchr(f->path, L'\\') + 1);
-    d->format = doc_format_for_path(f->path);
-    d->matches = (ContentMatch *)calloc(CONTENT_MATCH_MAX, sizeof(ContentMatch));
-    if (!d->matches || !doc_text_append(&d->doc, f->text, strlen(f->text))) return false;
+    d->match_count = 0;
     for (size_t at = 0; at < d->doc.len; at++)
         for (int w = 0; w < 2; w++) {
             size_t n = strlen(words[w]);
             if (at + n <= d->doc.len && !_strnicmp(d->doc.text + at, words[w], n))
                 d->matches[d->match_count++] = (ContentMatch){ (uint32_t)at, (uint32_t)n, w };
         }
+}
+
+static bool fake_doc(const FakeDoc *f, ContentDoc *d)
+{
+    wcscpy_s(d->path, MAX_PATH, f->path);
+    wcscpy_s(d->name, 260, wcsrchr(f->path, L'\\') + 1);
+    d->format = doc_format_for_path(f->path);
+    d->matches = (ContentMatch *)calloc(CONTENT_MATCH_MAX, sizeof(ContentMatch));
+    if (!d->matches || !doc_text_append(&d->doc, f->text, strlen(f->text))) return false;
+    find_fake(d);
     d->current = f->current;
     return true;
 }
@@ -242,6 +248,65 @@ static void status_state(const wchar_t *query, ContentLine line)
     g_win.content_status = line;
     g_win.content_done = 1240;
     g_win.content_total = 5000;
+}
+
+static void name_shot(wchar_t *out, int dpi, const wchar_t *what, int c, int s);
+
+/* One document per kind of preview. "{H1}" and the like stand for marks. */
+static const FakeDoc PREVIEWS[] = {
+    { L"D:\\Invoices.xlsx", "{R112}Invoice 2024-115\tFabrikam\t980,00\nInvoice 2024-116\tNorthwind\t3 410,50\nInvoice 2024-117\tNorthwind\t2 075,00\n"
+      "Invoice 2024-118\tContoso Ltd\t1 240,00\nInvoice 2024-119\tLitware\t615,20\nCredit note 2024-03 for damaged stock\tNorthwind Traders International\t-210,00\n"
+      "Invoice 2024-120\tAdatum\t4 900,00\n", 6, 0 },
+    { L"D:\\Billing.pptx", "{S1}{H1}Billing changes for 2024\n{B}One invoice per project, not per order\n{B}Net 14 days for all new customers\n{B}PDF by email, paper on request\n"
+      "{N}Customers asked for a single monthly invoice after the 2024 price review. Finance agreed in October; rollout is January.\n", 1, 0 },
+    { L"D:\\billing.py", "from templates import Template\n\n# Rates changed for 2024, see TAX.md\nVAT = 0.22\n\n\ndef render_invoice(customer, year=2024):\n"
+      "    \"\"\"Build the PDF for one customer.\"\"\"\n    lines = fetch_lines(customer.id, year)\n    total = sum(l.amount for l in lines)\n"
+      "    doc = Template(\"invoice.html\")\n    return doc.render(lines=lines,\n                      total=total * (1 + VAT))\n\n\ndef send_reminder(customer):\n", 1, 0 },
+    { L"D:\\Tax notes.md", "# Tax notes\n\n## What to keep\n- Receipts for the home office\n- Every invoice from 2024 until the audit closes\n- Bank statements, January \xE2\x80\x93 December\n\n"
+      "## Deadlines\nFile by 30 April. The accountant needs the folder `Finance/2024` a week before.\n", 0, 0 },
+    { L"D:\\ledger.epub", "{C}{H1}The Ledger\nMarta found the envelope under the ledger, its corner soft from handling. Inside was a single invoice, dated the ninth of March, 2024, "
+      "for a clock that nobody in the house had ever seen.\nShe read it twice, then a third time, as if the numbers might change.\n", 0, 0 },
+    { L"D:\\Q4.docx", "Freight costs rose 4 % against Q3, mostly on the Rotterdam route. The quarter was reviewed by finance on 2 January.\n{H1}Supplier payments, Q4\n"
+      "Northwind Traders confirmed receipt of every outstanding balance. The final amount on invoice 2024-117 was settled on 12 December, after the credit note for damaged stock had been applied.\n"
+      "Contoso asked that each future invoice quote the 2024 framework agreement number in its header, so payments can be matched without a manual review.\nLitware remains on 30-day terms until further notice.\n", 0, 0 },
+    { L"D:\\Lease.pdf", "{P1}The Tenant shall give notice to the Landlord in writing within thirty (30) days.\n{P2}4.2 Payment terms The rent is payable monthly in advance. The Landlord shall issue an "
+      "invoice no later than the 25th day of the preceding month, and the tenant shall pay each invoice within 14 days of receipt. Late payment accrues interest at 0.05 % per day. A disputed invoice does not suspend the obligation to pay the undisputed amount.\n", 1, 0 },
+};
+
+/* The marks of a FakeDoc's text, which fake_doc would take literally. */
+static void fake_preview(const FakeDoc *f, ContentDoc *d)
+{
+    static const char LETTERS[] = "HCPSNRB";
+    static const DocMarkKind KINDS[] = { MARK_HEADING, MARK_CHAPTER, MARK_PAGE, MARK_SLIDE, MARK_NOTES, MARK_ROW, MARK_BULLET };
+    FakeDoc plain = { f->path, "", 0, 0 };
+    fake_doc(&plain, d);
+    for (const char *p = f->text; *p; ) {
+        if (*p == '{') {
+            doc_text_mark(&d->doc, KINDS[strchr(LETTERS, p[1]) - LETTERS], (uint32_t)atoi(p + 2));
+            p = strchr(p, '}') + 1;
+        } else {
+            size_t n = strcspn(p, "{");
+            doc_text_append(&d->doc, p, n);
+            p += n;
+        }
+    }
+    find_fake(d);
+    d->current = f->current;
+}
+
+static void shot_preview(int dpi, int i, int c, int s)
+{
+    static const wchar_t *names[] = { L"pv_sheet", L"pv_slide", L"pv_code", L"pv_text", L"pv_book", L"pv_word", L"pv_pdf" };
+    wchar_t name[MAX_PATH];
+    int w = dpi_px(OVERLAY_WIDTH, dpi), h = dpi_px(398, dpi);
+    ContentDoc d = { 0 };
+    fake_preview(&PREVIEWS[i], &d);
+    if (!gfx_begin(g_off, w, h, window_bg(&g_win))) return;
+    preview_window_draw(&g_win, &d, g_off, w, h);
+    gfx_end(g_off);
+    name_shot(name, dpi, names[i], c, s);
+    shot_save(name, w, h, h);
+    content_doc_free(&d);
 }
 
 static void name_shot(wchar_t *out, int dpi, const wchar_t *what, int c, int s)
@@ -311,6 +376,7 @@ static void shots(int dpi)
             status_state(L"?i", CONTENT_LINE_SHORT);          shot_launcher(dpi, L"status_short", c, s);
             status_state(L"?invoice", CONTENT_LINE_INDEXING); shot_launcher(dpi, L"status_indexing", c, s);
             status_state(L"?zzqx", CONTENT_LINE_NONE);        shot_launcher(dpi, L"status_none", c, s);
+            for (int i = 0; i < (int)ARRAYSIZE(PREVIEWS); i++) shot_preview(dpi, i, c, s);
             g_cfg.content_search = false;
             set_state(L"", 0, false);
             chips_show(&g_win);

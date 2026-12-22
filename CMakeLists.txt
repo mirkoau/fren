@@ -77,6 +77,7 @@ add_executable(fren WIN32
     src/svc_policy.c
     src/doc_text.c
     src/content_view.c
+    src/preview_window.c
     src/content_db.c
     src/code_tint.c
     src/preview_layout.c
