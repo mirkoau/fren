@@ -1,6 +1,5 @@
 #include "file_search_worker.h"
 #include "file_indexer.h"
-#include "everything_ipc.h"
 #include "svc_client.h"
 #include "file_search.h"
 #include "usage.h"
@@ -191,21 +190,21 @@ static bool post_set(FileResultSet *set, uint32_t ui_gen, LONG internal)
     return true;
 }
 
-/* Everything returned `n` hits for q. Re-scores them with fren's own file scorer by
+/* The service returned `n` rows for q. Re-scores them with fren's own file scorer by
  * replaying the paths into a scratch FileStore, so ranking matches the local index
- * (name tiers, depth, hidden penalty, frecency). Hits fren's scorer rejects keep a
- * low flat score in Everything's order. */
-static void rescore_everything(const wchar_t *q, const EverythingHit *eh, int n,
-                               uint32_t ui_gen, LONG internal)
+ * (name tiers, depth, hidden penalty, frecency). Rows fren's scorer rejects keep a
+ * low flat score in the service's order. */
+static void rescore_rows(const wchar_t *q, const SvcRow *rows, int n,
+                         uint32_t ui_gen, LONG internal)
 {
     FileStore sc;
-    uint32_t leaf[EVERYTHING_MAX_RESULTS];
-    FileHit all[EVERYTHING_MAX_RESULTS], scored[FILE_SEARCH_MAX_K];
+    uint32_t leaf[SVC_MAX_ROWS];
+    FileHit all[SVC_MAX_ROWS], scored[FILE_SEARCH_MAX_K];
     int na = 0;
 
     fs_init(&sc);
     for (int i = 0; i < n; i++) {
-        const wchar_t *p = eh[i].path;
+        const wchar_t *p = rows[i].path;
         leaf[i] = FS_NONE;
         if (!iswalpha(p[0]) || p[1] != L':') continue;   /* fixed-drive paths only */
 
@@ -222,7 +221,7 @@ static void rescore_everything(const wchar_t *q, const EverythingHit *eh, int n,
             const wchar_t *s = c;
             while (*c && *c != L'\\') c++;
             bool last = (*c == L'\0');
-            uint16_t fl = last ? eh[i].flags : (uint16_t)FILE_REC_DIR;
+            uint16_t fl = last ? rows[i].flags : (uint16_t)FILE_REC_DIR;
             uint32_t next = fs_find_child(&sc, cur, s, (int)(c - s));
             cur = next != FS_NONE ? next : fs_add(&sc, cur, s, (int)(c - s), fl);
         }
@@ -237,7 +236,7 @@ static void rescore_everything(const wchar_t *q, const EverythingHit *eh, int n,
             if (scored[j].rec == leaf[i]) { score = scored[j].score; break; }
         all[na++] = (FileHit){ leaf[i], score };
     }
-    /* best first, ties keep Everything's order (rec ids grow in that order) */
+    /* best first, ties keep the service's order (rec ids grow in that order) */
     for (int i = 1; i < na; i++) {
         FileHit h = all[i];
         int j = i;
@@ -245,7 +244,7 @@ static void rescore_everything(const wchar_t *q, const EverythingHit *eh, int n,
         all[j] = h;
     }
     AdjustCtx ctx = { w.usage, w.include_hidden != 0 };
-    na = file_search_adjust(&sc, all, na, EVERYTHING_MAX_RESULTS, adjust_score, &ctx);
+    na = file_search_adjust(&sc, all, na, SVC_MAX_ROWS, adjust_score, &ctx);
     FileResultSet *set = make_set(&sc, all, na);
     fs_free(&sc);
     post_set(set, ui_gen, internal);
@@ -253,52 +252,30 @@ static void rescore_everything(const wchar_t *q, const EverythingHit *eh, int n,
 
 /* Optional fren service (USN-journal index, rows already filtered to what this user may
  * open). Returns true when it answered with rows or the query was superseded while
- * waiting; false means "nothing usable" and the caller falls back to the local index. Its rows go through
- * the same re-scoring as Everything's, so ranking, frecency and the hidden filter match. */
+ * waiting; false means "nothing usable" and the caller falls back to the local index. */
 static bool run_service_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
 {
     if (!svc_client_pipe_exists()) return false;
     SvcRow *rows = (SvcRow *)malloc(sizeof(SvcRow) * SVC_MAX_ROWS);
-    EverythingHit *eh = (EverythingHit *)malloc(sizeof(EverythingHit) * SVC_MAX_ROWS);
     bool handled = false;
-    if (rows && eh) {
+    if (rows) {
         int n = svc_client_query(q, ui_gen, rows, SVC_MAX_ROWS, &g_file_query_gen, internal);
         /* 0 rows (still enumerating, journal absent, nothing the user may see, or a
          * non-NTFS drive) falls through to the local index rather than showing nothing. */
         if (n > 0) {
-            for (int i = 0; i < n; i++) {
-                wcsncpy(eh[i].path, rows[i].path, MAX_PATH - 1);
-                eh[i].path[MAX_PATH - 1] = L'\0';
-                eh[i].flags = rows[i].flags;
-            }
             w.prev_valid = false;
-            rescore_everything(q, eh, n, ui_gen, internal);
+            rescore_rows(q, rows, n, ui_gen, internal);
             handled = true;
         } else if (internal != g_file_query_gen) {
             handled = true;   /* superseded while waiting */
         }
     }
     free(rows);
-    free(eh);
     return handled;
 }
 
 static void run_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
 {
-    if (everything_active()) {
-        EverythingHit *eh = (EverythingHit *)malloc(sizeof(EverythingHit) * EVERYTHING_MAX_RESULTS);
-        int n = eh ? everything_query(q, eh, EVERYTHING_MAX_RESULTS, &g_file_query_gen, internal) : -1;
-        if (n >= 0) {
-            w.prev_valid = false;
-            rescore_everything(q, eh, n, ui_gen, internal);
-            free(eh);
-            return;
-        }
-        free(eh);
-        if (internal != g_file_query_gen) return;   /* superseded while waiting */
-        /* no usable reply: fall through to the local index */
-    }
-
     if (run_service_query(q, ui_gen, internal)) return;
 
     uint32_t epoch;

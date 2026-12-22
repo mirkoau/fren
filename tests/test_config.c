@@ -222,11 +222,9 @@ static int test_file_search_defaults_and_roundtrip(void)
     ASSERT(cfg.index_files, "index_files defaults on");
     ASSERT(cfg.file_root_count == 0 && cfg.file_exclude_count == 0, "no roots/excludes by default");
     ASSERT(!cfg.file_include_hidden, "hidden files off by default");
-    ASSERT(cfg.use_everything, "use_everything defaults on");
 
     cfg.index_files = false;
     cfg.file_include_hidden = true;
-    cfg.use_everything = false;
     wcscpy(cfg.file_roots[0], L"D:\\");
     wcscpy(cfg.file_roots[1], L"E:\\data");
     cfg.file_root_count = 2;
@@ -236,7 +234,7 @@ static int test_file_search_defaults_and_roundtrip(void)
 
     FrenConfig loaded;
     ASSERT(config_load(&loaded), "load should succeed");
-    ASSERT(!loaded.index_files && loaded.file_include_hidden && !loaded.use_everything, "flags round-trip");
+    ASSERT(!loaded.index_files && loaded.file_include_hidden, "flags round-trip");
     ASSERT(loaded.file_root_count == 2 && wcscmp(loaded.file_roots[1], L"E:\\data") == 0, "roots round-trip");
     ASSERT(loaded.file_exclude_count == 1 && wcscmp(loaded.file_excludes[0], L"C:\\Windows") == 0,
            "excludes round-trip");
@@ -259,7 +257,7 @@ static int test_file_search_missing_keys_default(void)
     FrenConfig loaded;
     ASSERT(config_load(&loaded), "load should succeed");
     ASSERT(loaded.index_files, "wrong-typed bool keeps default");
-    ASSERT(loaded.use_everything && !loaded.file_include_hidden, "missing keys keep defaults");
+    ASSERT(!loaded.file_include_hidden, "missing keys keep defaults");
     ASSERT(loaded.max_results == SHOWN_RESULTS_DEFAULT, "missing max_results -> default");
     ASSERT(loaded.file_root_count == 1 && wcscmp(loaded.file_roots[0], L"F:/x") == 0,
            "invalid root entries dropped");

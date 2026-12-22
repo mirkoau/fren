@@ -95,8 +95,6 @@ static const SettingsRow ROWS_FILES[] = {
     { RC_FOLDERS, SET_PAGE_FILE_ROOTS, L"Folders to search", L"All drives, unless you choose folders." },
     { RC_FOLDERS, SET_PAGE_FILE_EXCL, L"Folders to skip", L"Left out of fren's own search, by name and by text." },
     { RC_TOGGLE, SET_TOG_HIDDEN, L"Include hidden files", L"Also finds hidden and system files." },
-    { RC_TOGGLE, SET_TOG_EVERYTHING, L"Use Everything",
-      L"Gets file results from the Everything app while it's running." },
     { RC_SERVICE, 0, L"Faster file search", NULL },
 };
 static const SettingsRow ROWS_DOCS[] = {
@@ -134,7 +132,7 @@ int settings_list_top(int page) { return settings_parent_page(page) >= 0 ? SET_S
 /* The toggle that has to be on for this one to matter, or -1. */
 static int toggle_parent(int id)
 {
-    if (id == SET_TOG_HIDDEN || id == SET_TOG_EVERYTHING) return SET_TOG_FILES;
+    if (id == SET_TOG_HIDDEN) return SET_TOG_FILES;
     return id == SET_TOG_MIXED ? SET_TOG_CONTENT : -1;
 }
 
@@ -803,7 +801,6 @@ static bool toggle_on(SettingsState *st, int id)
     case SET_TOG_SYSSHORTCUTS: return st->cfg->index_system_shortcuts;
     case SET_TOG_FILES:      return st->cfg->index_files;
     case SET_TOG_HIDDEN:     return st->cfg->file_include_hidden;
-    case SET_TOG_EVERYTHING: return st->cfg->use_everything;
     case SET_TOG_CONTENT:    return st->cfg->content_search;
     case SET_TOG_MIXED:      return st->cfg->content_mixed;
     default:                 return false;
@@ -990,10 +987,10 @@ static void paint_list_text(SettingsState *st, GfxSurface *g, int dx)
         [SET_PAGE_ALIASES] = L"Type a few letters to jump to an app, like \"ff\" for Firefox.",
         [SET_PAGE_HIDDEN]  = L"To hide a result, select it and press Shift+Del.",
         [SET_PAGE_DIRS] = L"Everything in these folders can be found, even with file search off.",
-        [SET_PAGE_FILE_ROOTS] = L"File search only looks in these folders and drives. Results from the Everything app "
-                                L"or the Windows service can still come from anywhere.",
-        [SET_PAGE_FILE_EXCL] = L"File and document search skip these folders and everything in them. The Everything app "
-                               L"and the Windows service can still find files there.",
+        [SET_PAGE_FILE_ROOTS] = L"File search only looks in these folders and drives. Results from the "
+                                L"Windows service can still come from anywhere.",
+        [SET_PAGE_FILE_EXCL] = L"File and document search skip these folders and everything in them. The Windows "
+                               L"service can still find files there.",
         [SET_PAGE_CONTENT_ROOTS] = L"Documents in these folders are searched by their text, which is stored unencrypted "
                                    L"in your Windows profile.",
     };

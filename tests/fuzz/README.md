@@ -23,7 +23,6 @@ first finding). The ASan runtime DLL is copied next to the exe by the build.
 | Target | Code under test |
 |---|---|
 | `fuzz_svc_proto` | `svc_proto.c` decoders (accepted frames must re-encode identically) |
-| `fuzz_everything` | `everything_ipc.c` reply parsing and request building |
 | `fuzz_steam_appinfo` | `steam_appinfo.c` binary KeyValues |
 | `fuzz_steam_vdf` | `steam.c` libraryfolders.vdf / appmanifest text |
 | `fuzz_index_cache` | `index_cache.c` index.bin (hash fixed up, save/load round trip) |

@@ -34,18 +34,6 @@ seed("svc_proto", "status", frame(0x102, u32(2) + u16(67, 0) + u32(0, 5, 0) + u1
 seed("svc_proto", "create_resp", frame(0x103, u16(ord("D"), 0) + u32(0)))
 seed("svc_proto", "error", frame(0x1FF, u32(1)))
 
-# --- everything (EVERYTHING_IPC_LIST2: name | path | attributes)
-items = [(0, "a.txt", "C:\\docs", 0x20), (1, "dir", "C:\\", 0x12), (3, "C:", "", 0x16)]
-head, blob = b"", b""
-base = 20 + 8 * len(items)
-for flags, name, path, attrs in items:
-    head += u32(flags, base + len(blob))
-    blob += u32(len(name)) + w(name + "\0") + u32(len(path)) + w(path + "\0") + u32(attrs)
-seed("everything", "list", u32(3, 3, 0, 0x103, 1) + head + blob)
-long = u32(200) + w("n" * 200 + "\0") + u32(58) + w("p" * 58 + "\0") + u32(0)   # 259 chars joined
-seed("everything", "max_path", u32(1, 1, 0, 0x103, 1) + u32(0, 28) + long)
-seed("everything", "empty", u32(0, 0, 0, 0x103, 1))
-
 # --- steam_appinfo (v29)
 def kv(ci, ic):
     s = b"\x00" + u32(1) + b"\x00" + u32(2)

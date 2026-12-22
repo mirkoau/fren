@@ -3,7 +3,6 @@
 #include "file_watch.h"
 #include "file_persist.h"
 #include "file_util.h"
-#include "everything_ipc.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,7 +61,6 @@ static struct {
     EvList            pending;
     ULONGLONG         pending_since;
     bool              dirty;
-    bool              paused;          /* Everything is serving queries: no crawling or watching */
     ULONGLONG         last_save;
 } g = { .lock = SRWLOCK_INIT };
 
@@ -489,7 +487,6 @@ static void finish_crawl(void)
         g.dirty = true;
     } else {
         evl_clear(&r->replay);
-        if (g.paused) r->need_crawl = true;
     }
     fs_free(&j->scratch);
     free(j);
@@ -497,31 +494,6 @@ static void finish_crawl(void)
     if (replay.n) flush_events(&replay);
     evl_free(&replay);
     if (g.dirty) do_save();
-}
-
-/* ---------- Everything pause ---------- */
-
-#define EVERYTHING_RECHECK_MS 60000
-
-/* While Everything answers queries we neither crawl nor watch (it already indexes the
- * disk); the store and files.bin are kept for when it goes away. */
-static void set_paused(bool paused)
-{
-    if (paused == g.paused) return;
-    g.paused = paused;
-    if (paused) {
-        InterlockedExchange(&g.cancel, 1);   /* a running crawl aborts; finish_crawl re-queues it */
-        for (int i = 0; i < g.n_roots; i++) {
-            if (g.roots[i].watching) file_watch_close(&g.roots[i].w);
-            g.roots[i].watching = false;
-            g.roots[i].need_crawl = false;
-        }
-        evl_clear(&g.pending);
-        g.pending_since = 0;
-    } else {
-        InterlockedExchange(&g.cancel, 0);
-        for (int i = 0; i < g.n_roots; i++) g.roots[i].need_crawl = true;   /* catch up on what changed */
-    }
 }
 
 /* ---------- thread ---------- */
@@ -537,8 +509,7 @@ static DWORD WINAPI indexer_proc(LPVOID unused)
     g.last_save = GetTickCount64();
 
     for (;;) {
-        set_paused(everything_active());
-        if (!g.job && !g.paused) {
+        if (!g.job) {
             for (int i = 0; i < g.n_roots; i++) {
                 if (g.roots[i].need_crawl) { start_crawl(i); break; }
             }
@@ -556,12 +527,12 @@ static DWORD WINAPI indexer_proc(LPVOID unused)
         }
 
         ULONGLONG now = GetTickCount64();
-        DWORD timeout = EVERYTHING_RECHECK_MS;   /* also how often Everything is re-detected */
+        DWORD timeout = INFINITE;
         if (g.pending.n) {
             ULONGLONG due = g.pending_since + FLUSH_MS;
             timeout = due > now ? (DWORD)(due - now) : 0;
         }
-        if (g.dirty && !g.paused) {
+        if (g.dirty) {
             ULONGLONG due = g.last_save + SAVE_MS;
             DWORD t = due > now ? (DWORD)(due - now) : 0;
             if (t < timeout) timeout = t;

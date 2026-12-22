@@ -54,7 +54,6 @@ typedef struct {
     wchar_t file_excludes[MAX_FILE_EXCLUDES][MAX_PATH];
     int file_exclude_count;
     bool file_include_hidden;   /* hidden/system files are always stored, filtered at search time */
-    bool use_everything;        /* delegate file search to a running Everything */
 
     /* Text search inside documents. */
     bool content_search;

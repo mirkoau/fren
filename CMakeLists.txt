@@ -69,7 +69,6 @@ add_executable(fren WIN32
     src/file_indexer.c
     src/file_search_worker.c
     src/result_merge.c
-    src/everything_ipc.c
     src/svc_proto.c
     src/svc_client.c
     src/svc_install.c
@@ -189,7 +188,6 @@ add_executable(fren_tests
     tests/test_file_search.c
     tests/test_file_indexer.c
     tests/test_result_merge.c
-    tests/test_everything_ipc.c
     tests/test_svc_proto.c
     tests/test_svc_policy.c
     tests/test_motion.c
@@ -237,7 +235,6 @@ add_executable(fren_tests
     src/svc_proto.c
     src/svc_client.c
     src/result_merge.c
-    src/everything_ipc.c
     src/file_indexer.c
     src/file_search_worker.c
     src/search.c

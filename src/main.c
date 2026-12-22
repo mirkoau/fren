@@ -12,7 +12,6 @@
 #include "indexer.h"
 #include "file_indexer.h"
 #include "file_search_worker.h"
-#include "everything_ipc.h"
 #include "extract_worker.h"
 #include "content_indexer.h"
 #include "content_search.h"
@@ -116,7 +115,6 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             ShapeThemeId old_shape = g_config.shape_theme;
             bool old_popular = g_config.show_popular;
             bool old_files = g_config.index_files;
-            bool old_everything = g_config.use_everything;
             int old_root_count = g_config.file_root_count;
             int old_excl_count = g_config.file_exclude_count;
             wchar_t old_roots[MAX_FILE_ROOTS][MAX_PATH];
@@ -162,10 +160,8 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             if (asked.rebuild_index && g_config.content_search) content_indexer_rebuild();
 
             bool files_changed = excl_changed || g_config.index_files != old_files ||
-                g_config.use_everything != old_everything ||
                 g_config.file_root_count != old_root_count ||
                 memcmp(old_roots, g_config.file_roots, sizeof(old_roots)) != 0;
-            everything_set_enabled(g_config.use_everything);
             if (files_changed) {
                 file_indexer_stop();
                 if (g_config.index_files) file_indexer_start_from_config(&g_config);
@@ -263,7 +259,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
 
     indexer_init(&g_indexer);
     indexer_start(&g_indexer, &g_config);
-    everything_set_enabled(g_config.use_everything);
     if (g_config.index_files) file_indexer_start_from_config(&g_config);
 
     if (!window_create(&g_launcher, hInstance, &g_indexer)) {
@@ -331,7 +326,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     icon_loader_stop();
     file_search_worker_stop();
     content_stop();
-    everything_stop();
     window_destroy(&g_launcher);
     file_indexer_stop();
     indexer_stop(&g_indexer);

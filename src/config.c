@@ -58,7 +58,6 @@ void config_defaults(FrenConfig *cfg)
     cfg->file_exclude_count = 0;
     memset(cfg->file_excludes, 0, sizeof(cfg->file_excludes));
     cfg->file_include_hidden = false;
-    cfg->use_everything = true;
     cfg->content_search = false;
     cfg->content_mixed = false;
     default_content_roots(cfg);
@@ -168,7 +167,6 @@ bool config_save(const FrenConfig *cfg)
     cJSON_AddNumberToObject(root, "content_preview_before", cfg->content_preview_before);
     cJSON_AddNumberToObject(root, "content_preview_after", cfg->content_preview_after);
     cJSON_AddBoolToObject(root, "file_include_hidden", cfg->file_include_hidden);
-    cJSON_AddBoolToObject(root, "use_everything", cfg->use_everything);
 
     return json_write_file(root, path, true);
 }
@@ -252,8 +250,6 @@ bool config_load(FrenConfig *cfg)
     item = cJSON_GetObjectItem(root, "file_include_hidden");
     if (cJSON_IsBool(item)) cfg->file_include_hidden = cJSON_IsTrue(item);
 
-    item = cJSON_GetObjectItem(root, "use_everything");
-    if (cJSON_IsBool(item)) cfg->use_everything = cJSON_IsTrue(item);
 
     int n = load_path_list(root, "file_roots", cfg->file_roots[0], MAX_FILE_ROOTS);
     if (n >= 0) cfg->file_root_count = n;

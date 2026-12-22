@@ -33,7 +33,6 @@ int test_file_persist_run(void);
 int test_file_search_run(void);
 int test_file_indexer_run(void);
 int test_result_merge_run(void);
-int test_everything_ipc_run(void);
 int test_svc_proto_run(void);
 int test_svc_policy_run(void);
 int test_motion_run(void);
@@ -141,7 +140,6 @@ int main(void)
     failures += test_file_search_run();
     failures += test_file_indexer_run();
     failures += test_result_merge_run();
-    failures += test_everything_ipc_run();
     failures += test_svc_proto_run();
     failures += test_svc_policy_run();
     failures += test_motion_run();

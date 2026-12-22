@@ -54,7 +54,6 @@ static bool setup(void)
 
     config_defaults(&g_cfg);
     g_cfg.index_files = false;
-    g_cfg.use_everything = false;
     g_cfg.sound_effects = false;
     g_cfg.max_results = MAX_RESULTS;   /* every row type visible in the shots */
     usage_init(&g_usage);
@@ -421,14 +420,14 @@ static void shots(int dpi)
         st.list_sel = p == SET_PAGE_DIRS || p == SET_PAGE_ALIASES ? 1 : -1;
         shot_settings(&st, dpi, pages[p]);
     }
-    g_cfg.index_files = g_cfg.use_everything = g_cfg.content_search = true;
+    g_cfg.index_files = g_cfg.content_search = true;
     settings_anim_init(&st);
     st.page = SET_PAGE_FILES; shot_settings(&st, dpi, L"files_on");
     st.scroll[SET_PAGE_FILES] = 1 << 20;
     settings_clamp_scroll(&st);
     shot_settings(&st, dpi, L"files_scrolled");
     st.page = SET_PAGE_DOCS;  shot_settings(&st, dpi, L"documents_on");
-    g_cfg.index_files = g_cfg.use_everything = g_cfg.content_search = false;
+    g_cfg.index_files = g_cfg.content_search = false;
     settings_anim_init(&st);
     st.page = SET_PAGE_GENERAL;   /* the toggles at five moments of turning on */
     for (int i = 0, ms = 0; i < 5; i++, ms += i < 3 ? 25 : 60) {

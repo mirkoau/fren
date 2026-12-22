@@ -6,7 +6,7 @@ endif()
 # One instrumented library; each target links only the objects it uses.
 set(src ${CMAKE_SOURCE_DIR}/src)
 add_library(fren_fuzz_core STATIC
-    ${src}/svc_proto.c ${src}/everything_ipc.c ${src}/lnk_parse.c
+    ${src}/svc_proto.c ${src}/lnk_parse.c
     ${src}/steam.c ${src}/steam_appinfo.c ${src}/icon_util.c
     ${src}/index_cache.c ${src}/index.c ${src}/search.c ${src}/usage.c ${src}/query_memory.c
     ${src}/aliases.c ${src}/blocklist.c ${src}/segments.c ${src}/dedup.c
@@ -22,7 +22,7 @@ target_compile_definitions(fren_fuzz_core PUBLIC ${defs})
 target_compile_options(fren_fuzz_core PRIVATE /MP /fsanitize=address /fsanitize=fuzzer /Zi)
 target_link_libraries(fren_fuzz_core PUBLIC user32 gdi32 shell32 shlwapi ole32 advapi32 gdiplus)
 
-foreach(t svc_proto everything steam_appinfo steam_vdf index_cache file_persist lnk_parse markup office extract_proto)
+foreach(t svc_proto steam_appinfo steam_vdf index_cache file_persist lnk_parse markup office extract_proto)
     add_executable(fuzz_${t} fuzz_${t}.c)
     target_link_libraries(fuzz_${t} PRIVATE fren_fuzz_core)
     target_compile_options(fuzz_${t} PRIVATE /fsanitize=fuzzer /W4)

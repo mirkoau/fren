@@ -132,8 +132,6 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
             st->cfg->index_system_shortcuts = !st->cfg->index_system_shortcuts; return true;
         case SET_TOG_FILES:
             st->cfg->index_files = !st->cfg->index_files; return true;
-        case SET_TOG_EVERYTHING:
-            st->cfg->use_everything = !st->cfg->use_everything; return true;
         case SET_TOG_HIDDEN:
             st->cfg->file_include_hidden = !st->cfg->file_include_hidden; return true;
         case SET_TOG_CONTENT:
