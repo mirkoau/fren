@@ -29,6 +29,7 @@ first finding). The ASan runtime DLL is copied next to the exe by the build.
 | `fuzz_index_cache` | `index_cache.c` index.bin (hash fixed up, save/load round trip) |
 | `fuzz_file_persist` | `file_persist.c` files.bin (checksum fixed up) and the resulting `FileStore` |
 | `fuzz_lnk_parse` | `lnk_parse.c` |
+| `fuzz_markup` | `markup.c` and the text, CSV and HTML extractors |
 
 ```sh
 cmake -B build/fuzz -DFREN_FUZZ=ON

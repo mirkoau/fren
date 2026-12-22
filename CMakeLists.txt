@@ -77,6 +77,9 @@ add_executable(fren WIN32
     src/svc_policy.c
     src/doc_text.c
     src/content_db.c
+    src/extract.c
+    src/extract_text.c
+    src/markup.c
     vendor/cJSON.c
     vendor/sqlite3.c
     vendor/miniz.c
@@ -172,8 +175,12 @@ add_executable(fren_tests
     tests/test_motion.c
     tests/test_dpi.c
     tests/test_content_db.c
+    tests/test_extract.c
     src/doc_text.c
     src/content_db.c
+    src/extract.c
+    src/extract_text.c
+    src/markup.c
     vendor/sqlite3.c
     vendor/miniz.c
     src/motion.c

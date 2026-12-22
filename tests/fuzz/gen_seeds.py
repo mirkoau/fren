@@ -99,3 +99,9 @@ seed("file_persist", "empty", store([], []))
 seed("lnk_parse", "squirrel", w('--processStart "App.exe" --flag|C:\\Users\\u\\App\\app-1.2.3'))
 seed("lnk_parse", "alt_name", w("C:\\Program Files\\VS\\Code.exe|Visual Studio Code"))
 seed("lnk_parse", "same_name", w("C:\\x\\Tool.EXE|tool"))
+
+# --- markup: selector byte (bits 0-1 format, bit 2 HTML scanner), then the document
+seed("markup", "html", b"\x05<!DOCTYPE html><h1 a='b&amp;c'>T</h1><script>x</script><ul><li>i&#233;</li></ul><table><tr><td>1<td>2</table>")
+seed("markup", "xml", b"\x00<?xml version='1.0'?><w:p w:a=\"1\"><![CDATA[x]]><w:br/>&lt;</w:p><!-- c -->")
+seed("markup", "csv", b"\x02a;b\n\"x \"\"y\"\"\";2\n")
+seed("markup", "utf16", b"\x00\xff\xfe" + w("text"))
