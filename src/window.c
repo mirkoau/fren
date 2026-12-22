@@ -1140,7 +1140,7 @@ static void draw_result_row(LauncherWindow *win, GfxSurface *g, int w, const Ind
     gfx_font_metrics(FONT_TYPE, &ascent, &descent);
     RECT type_r = { type_x, baseline - ascent, text_r, baseline + descent };
     gfx_text(g, FONT_TYPE, type_label, (int)wcslen(type_label), type_r, 0,
-             ink(win, win->color->type_label));
+             ink(win, i == win->selected ? win->color->folder_active : win->color->type_label));
 }
 
 /* Enter-key hint pill: centered on the search bar when the dropdown is

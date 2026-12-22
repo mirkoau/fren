@@ -77,7 +77,7 @@ static int body_w(const wchar_t *s) { return gfx_text_width(FONT_BODY, s, (int)w
  * the normal GEN_ROW_GAP instead of crowding the wrapped text. Keep in sync
  * with GEN_DESCS (the freq row's entry is informational; GEN_FREQ_ROW_H
  * already budgets its two lines). */
-static const unsigned char GEN_DESC_LINES[GEN_ROWS] = { 1, 2, 1, 1, 1, 1, 2, 1, 2 };
+static const unsigned char GEN_DESC_LINES[GEN_ROWS] = { 2, 2, 1, 1, 1, 1, 2, 1, 2 };
 
 static int gen_row_h(int i)
 {
@@ -376,11 +376,13 @@ static void build_dirs(SettingsState *st, SettingsItem *o, int *n, int max)
 #define FILES_ROW_GAP SP(16)
 #define FILES_ROWS     3
 static int files_row_top(int i) { return SET_CONTENT_Y + i * (FILES_ROW_H + FILES_ROW_GAP); }
+/* On the File Search page the first description wraps, so the rows below move down a line. */
+static int file_search_row_top(int i) { return files_row_top(i) + (i > 0 ? GEN_DESC_LH : 0); }
 
 /* Optional indexing service block below the status line: title, status text, buttons. */
-#define SVC_TITLE_Y  (SET_CONTENT_Y + FILES_ROWS * (FILES_ROW_H + FILES_ROW_GAP) + SP(36))
+#define SVC_TITLE_Y  (file_search_row_top(FILES_ROWS) + SP(36))
 #define SVC_STATUS_Y (SVC_TITLE_Y + SP(24))
-#define SVC_BTN_Y    (SVC_STATUS_Y + SP(58))
+#define SVC_BTN_Y    (SVC_STATUS_Y + SP(66))
 
 /* First volume whose USN journal is absent, or 0. */
 static wchar_t svc_absent_volume(const SvcStatusInfo *s)
@@ -394,7 +396,7 @@ static void build_files(SettingsItem *o, int *n, int max)
 {
     static const int ids[FILES_ROWS] = { SET_TOG_FILES, SET_TOG_HIDDEN, SET_TOG_EVERYTHING };
     for (int i = 0; i < FILES_ROWS; i++) {
-        int ty = files_row_top(i) + (FILES_ROW_H - SET_TOGGLE_H) / 2;
+        int ty = file_search_row_top(i) + (FILES_ROW_H - SET_TOGGLE_H) / 2;
         push_item(o, n, max, SI_TOGGLE, ids[i], false,
                   SET_ROW_RIGHT - SET_TOGGLE_W, ty, SET_ROW_RIGHT, ty + SET_TOGGLE_H);
     }
@@ -816,7 +818,7 @@ static void paint_files_text(SettingsState *st, GfxSurface *g)
         L"If voidtools Everything is running, ask it for file results and pause fren's own crawl."
     };
     for (int i = 0; i < FILES_ROWS; i++) {
-        int ry = files_row_top(i);
+        int ry = file_search_row_top(i);
         int desc_r = SET_ROW_RIGHT - SET_TOGGLE_W - SP(12);
         RECT t = { SET_CONTENT_X, ry, desc_r, ry + GEN_TITLE_H };
         text(g, FONT_BODY, titles[i], t, 0, SET_TXT_WHITE);
@@ -834,8 +836,8 @@ static void paint_files_text(SettingsState *st, GfxSurface *g)
                    (unsigned long)file_indexer_file_count(),
                    file_indexer_is_crawling() ? L" (updating...)" : L"");
     status[ARRAYSIZE(status) - 1] = L'\0';
-    RECT s = { SET_CONTENT_X, files_row_top(FILES_ROWS) + SP(4), SET_ROW_RIGHT,
-               files_row_top(FILES_ROWS) + SP(4) + GEN_TITLE_H };
+    RECT s = { SET_CONTENT_X, file_search_row_top(FILES_ROWS) + SP(4), SET_ROW_RIGHT,
+               file_search_row_top(FILES_ROWS) + SP(4) + GEN_TITLE_H };
     text(g, FONT_BODY, status, s, 0, SET_TXT_80);
 
     /* optional indexing service */
@@ -1033,7 +1035,7 @@ static void draw_text_slot(GfxSurface *g, const RECT *r, const wchar_t *value,
     fill_rr(g, r, SET_SLOT_R, SET_ARGB_SLOT_BG);
     bool empty = value[0] == L'\0';
     RECT t = { r->left + SET_SLOT_PX, r->top, r->right - SET_SLOT_PX, r->bottom };
-    text(g, FONT_BODY, empty ? placeholder : value, t, GFX_VCENTER, empty ? SET_TXT_20 : SET_TXT_80);
+    text(g, FONT_BODY, empty ? placeholder : value, t, GFX_VCENTER, empty ? SET_TXT_40 : SET_TXT_80);
     if (caret)
         gfx_fill_rect(g, t.left + (empty ? 0 : body_w(value)), r->top + SP(6),
                       dpi_hairline(g_settings_dpi), r->bottom - r->top - 2 * SP(6), 0x00FFFFFFu);

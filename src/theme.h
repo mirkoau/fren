@@ -48,7 +48,7 @@ typedef struct {
      * chip_name/chip_key_* alphas blend normally. */
     DWORD    chip_bg, chip_bg_hot, chip_border;
     DWORD    chip_name, chip_name_hot, chip_key_border, chip_key_text;
-    /* Document rows. *_active is the selected row; "weak" are the matches other than the
+    /* Document rows. *_active is the selected row (folder_active: app rows' type label too); "weak" are the matches other than the
      * current one, which is match_text on match_fill. */
     COLORREF folder_active, counter_active, counter, snippet_active, snippet;
     COLORREF weak_active, weak, match_text, tag_text, doc_glyph, status_text;

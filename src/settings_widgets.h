@@ -123,8 +123,7 @@ extern int g_settings_dpi;
 #define SET_TXT_80     RGB(204,204,204)
 #define SET_TXT_60     RGB(153,153,153)
 #define SET_TXT_40     RGB(102,102,102)
-#define SET_TXT_20     RGB(51,51,51)
-#define SET_ARGB_PILL_SEL_TXT 0xFF303030u   /* dark text on accent pill */
+#define SET_ARGB_PILL_SEL_TXT 0xFF1A1A1Au   /* dark text on accent pill */
 
 /* ---- Item kinds (spec) ------------------------------------------------- */
 typedef enum {
