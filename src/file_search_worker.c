@@ -250,6 +250,7 @@ static void rescore_rows(const wchar_t *q, const SvcRow *rows, int n,
     post_set(set, ui_gen, internal);
 }
 
+#ifndef FREN_TESTS
 /* Optional fren service (USN-journal index, rows already filtered to what this user may
  * open). Returns true when it answered with rows or the query was superseded while
  * waiting; false means "nothing usable" and the caller falls back to the local index. */
@@ -273,10 +274,13 @@ static bool run_service_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
     free(rows);
     return handled;
 }
+#endif
 
 static void run_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
 {
+#ifndef FREN_TESTS   /* tests must see their own store, not the installed service */
     if (run_service_query(q, ui_gen, internal)) return;
+#endif
 
     uint32_t epoch;
     const FileStore *fs = file_indexer_lock_read(&epoch);
