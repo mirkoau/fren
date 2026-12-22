@@ -396,7 +396,7 @@ static void shots(int dpi)
         }
 
     static const wchar_t *pages[SET_PAGE_COUNT] = { L"general", L"theme", L"dirs", L"files",
-        L"roots", L"excluded", L"aliases", L"blacklist" };
+        L"roots", L"excluded", L"text", L"text_folders", L"aliases", L"blacklist" };
     SettingsState st;
     settings_state(&st, dpi);
     for (int p = 0; p < SET_PAGE_COUNT; p++) {

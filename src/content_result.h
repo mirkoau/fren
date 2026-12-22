@@ -42,5 +42,6 @@ void content_row_build(const ContentDoc *d, int before, int after, ContentRow *o
 int  content_browse(int current, int count, int steps);   /* wraps around */
 void content_counter_text(const ContentRow *r, wchar_t *out, size_t cch);         /* 3 / 17 */
 void content_progress_text(int done, int total, wchar_t *out, size_t cch);
+void content_stats_text(int indexed, int skipped, int64_t bytes, wchar_t *out, size_t cch);
 
 #endif

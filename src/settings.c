@@ -99,6 +99,10 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
             st->cfg->use_everything = !st->cfg->use_everything; return true;
         case SET_TOG_HIDDEN:
             st->cfg->file_include_hidden = !st->cfg->file_include_hidden; return true;
+        case SET_TOG_CONTENT:
+            st->cfg->content_search = !st->cfg->content_search; return true;
+        case SET_TOG_MIXED:
+            st->cfg->content_mixed = !st->cfg->content_mixed; return true;
         default: return false;
         }
     }
@@ -114,7 +118,7 @@ static bool settings_dispatch_page(SettingsState *st, const SettingsItem *it)
     return false;
 }
 
-/* The three path-list pages (indexed dirs, file locations, excluded folders)
+/* The path-list pages (indexed dirs, file locations, excluded folders, text folders)
  * differ only in their backing array. */
 typedef struct {
     wchar_t (*paths)[MAX_PATH];
@@ -133,6 +137,9 @@ static bool path_list_for_page(SettingsState *st, int page, PathList *pl)
         return true;
     case SET_PAGE_FILE_EXCL:
         *pl = (PathList){ st->cfg->file_excludes, &st->cfg->file_exclude_count, MAX_FILE_EXCLUDES };
+        return true;
+    case SET_PAGE_CONTENT_ROOTS:
+        *pl = (PathList){ st->cfg->content_roots, &st->cfg->content_root_count, MAX_CONTENT_ROOTS };
         return true;
     default:
         return false;
@@ -332,10 +339,29 @@ static bool settings_dispatch_button(SettingsState *st, int id)
     switch (id) {
     case SET_BTN_ADD_DIR:
     case SET_BTN_ADD_ROOT:
+    case SET_BTN_ADD_CROOT:
     case SET_BTN_ADD_EXCL:       return settings_add_directory(st);
     case SET_BTN_REMOVE_DIR:
     case SET_BTN_REMOVE_ROOT:
+    case SET_BTN_REMOVE_CROOT:
     case SET_BTN_REMOVE_EXCL:    return settings_remove_directory(st);
+    case SET_BTN_INDEX_REBUILD:
+        st->actions.rebuild_index = true;
+        return true;
+    case SET_BTN_INDEX_DELETE:
+        if (MessageBoxW(st->hwnd,
+                L"Delete the text search index?\n\n"
+                L"This also turns text search off. Your documents aren't touched.",
+                L"Delete index", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return false;
+        st->actions.delete_index = true;
+        st->actions.rebuild_index = false;
+        if (st->cfg->content_search) {
+            st->cfg->content_search = false;
+            settings_anim_kick(st, SET_TOG_CONTENT);
+            settings_anim_kick(st, SET_TOG_MIXED);
+            SetTimer(st->hwnd, SET_ANIM_TIMER, SET_TOG_ANIM_TICK, NULL);
+        }
+        return true;
     case SET_BTN_SVC_INSTALL:
         /* Machine-state change: always an explicit confirm, then UAC on top. */
         if (MessageBoxW(st->hwnd,
@@ -541,7 +567,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             st->caret_on = !st->caret_on;
             InvalidateRect(hwnd, NULL, FALSE);
         } else if (st && wParam == SET_STATUS_TIMER) {
-            if (st->page == SET_PAGE_FILES) InvalidateRect(hwnd, NULL, FALSE);
+            if (st->page == SET_PAGE_FILES || st->page == SET_PAGE_CONTENT) InvalidateRect(hwnd, NULL, FALSE);
         } else if (st && wParam == SET_ANIM_TIMER) {
             if (!settings_anim_tick(st)) KillTimer(hwnd, SET_ANIM_TIMER);
             InvalidateRect(hwnd, NULL, FALSE);
@@ -614,7 +640,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-void settings_show(HWND parent, HINSTANCE hInstance,
+SettingsActions settings_show(HWND parent, HINSTANCE hInstance,
                    FrenConfig *cfg, AliasData *aliases, BlockList *blocklist)
 {
     static bool class_registered = false;
@@ -652,7 +678,7 @@ void settings_show(HWND parent, HINSTANCE hInstance,
         WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, SETTINGS_CLASS, L"fren Settings",
         WS_POPUP, x, y, SET_PANEL_W, SET_PANEL_H,
         parent, NULL, hInstance, &st);
-    if (!hwnd) return;
+    if (!hwnd) return st.actions;
     st.hwnd = hwnd;
     st.surface = gfx_surface_create(hwnd);
     settings_anim_init(&st);   /* knobs start at their saved state, no animation */
@@ -684,4 +710,5 @@ void settings_show(HWND parent, HINSTANCE hInstance,
     config_save(cfg);
     if (aliases) aliases_save(aliases);
     if (blocklist) blocklist_save(blocklist);
+    return st.actions;
 }

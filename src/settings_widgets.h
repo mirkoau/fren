@@ -8,6 +8,7 @@
 #include "blocklist.h"
 #include "dpi.h"
 #include "gfx.h"
+#include "settings.h"
 
 /* ---- Panel geometry ----------------------------------------------------
  * Written in logical px and scaled by the settings window's current DPI (one modal
@@ -159,19 +160,22 @@ extern const ShapeThemeId   SHAPE_PILL_ORDER[2];
 /* Toggle ids (SI_TOGGLE.index). */
 enum { SET_TOG_STARTUP, SET_TOG_FULLSCREEN, SET_TOG_POPULAR,
        SET_TOG_STEAM, SET_TOG_PF, SET_TOG_SOUND, SET_TOG_SYSSHORTCUTS,
-       SET_TOG_FILES, SET_TOG_HIDDEN, SET_TOG_EVERYTHING };
-#define SET_TOG_COUNT (SET_TOG_EVERYTHING + 1)
+       SET_TOG_FILES, SET_TOG_HIDDEN, SET_TOG_EVERYTHING,
+       SET_TOG_CONTENT, SET_TOG_MIXED };
+#define SET_TOG_COUNT (SET_TOG_MIXED + 1)
 
 /* Button ids (SI_BUTTON.index). */
 enum { SET_BTN_ADD_DIR, SET_BTN_REMOVE_DIR,
        SET_BTN_ALIAS_ADD, SET_BTN_ALIAS_REMOVE, SET_BTN_ALIAS_EDIT,
        SET_BTN_BLOCK_REMOVE, SET_BTN_CANCEL,
        SET_BTN_ADD_ROOT, SET_BTN_REMOVE_ROOT, SET_BTN_ADD_EXCL, SET_BTN_REMOVE_EXCL,
-       SET_BTN_SVC_INSTALL, SET_BTN_SVC_UNINSTALL, SET_BTN_SVC_JOURNAL };
+       SET_BTN_SVC_INSTALL, SET_BTN_SVC_UNINSTALL, SET_BTN_SVC_JOURNAL,
+       SET_BTN_ADD_CROOT, SET_BTN_REMOVE_CROOT, SET_BTN_INDEX_REBUILD, SET_BTN_INDEX_DELETE };
 
 /* Pages (SI_NAV.index, SettingsState.page). */
 enum { SET_PAGE_GENERAL, SET_PAGE_THEME, SET_PAGE_DIRS,
        SET_PAGE_FILES, SET_PAGE_FILE_ROOTS, SET_PAGE_FILE_EXCL,
+       SET_PAGE_CONTENT, SET_PAGE_CONTENT_ROOTS,
        SET_PAGE_ALIASES, SET_PAGE_BLACKLIST, SET_PAGE_COUNT };
 
 #include "motion.h"
@@ -207,6 +211,7 @@ typedef struct {
 
     bool caret_on;                 /* blink state for focused slot */
     bool done;                     /* close requested */
+    SettingsActions actions;       /* for main.c to carry out after closing */
 
     /* Toggle knob animation (per toggle id). tog_pos is the eased 0..1 slide
      * position the renderer draws; an animation eases it from tog_from toward

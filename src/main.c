@@ -14,6 +14,8 @@
 #include "file_search_worker.h"
 #include "everything_ipc.h"
 #include "extract_worker.h"
+#include "content_indexer.h"
+#include "content_search.h"
 #include "svc_install.h"
 #include "usage.h"
 #include "query_memory.h"
@@ -59,6 +61,20 @@ static void set_startup_registry(bool enable)
         RegDeleteValueW(hKey, RUN_VALUE);
     }
     RegCloseKey(hKey);
+}
+
+/* Text search has no thread and no database while it is off. */
+static void content_start(void)
+{
+    if (!g_config.content_search) return;
+    content_indexer_start(&g_config);
+    content_search_start(g_launcher.hwnd, WM_FREN_CONTENT_RESULTS, &g_usage);
+}
+
+static void content_stop(void)
+{
+    content_search_stop();
+    content_indexer_stop();
 }
 
 static const wchar_t *MSG_CLASS = L"FrenMsg";
@@ -107,9 +123,13 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             wchar_t old_excl[MAX_FILE_EXCLUDES][MAX_PATH];
             memcpy(old_roots, g_config.file_roots, sizeof(old_roots));
             memcpy(old_excl, g_config.file_excludes, sizeof(old_excl));
+            bool old_content = g_config.content_search;
+            int old_croot_count = g_config.content_root_count;
+            wchar_t old_croots[MAX_CONTENT_ROOTS][MAX_PATH];
+            memcpy(old_croots, g_config.content_roots, sizeof(old_croots));
 
-            settings_show(hwnd, g_launcher.hInstance, &g_config, &g_aliases,
-                          &g_blocklist);
+            SettingsActions asked = settings_show(hwnd, g_launcher.hInstance, &g_config,
+                                                  &g_aliases, &g_blocklist);
 
             if (g_config.open_on_startup != old_startup)
                 set_startup_registry(g_config.open_on_startup);
@@ -128,13 +148,23 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
                 g_config.index_system_shortcuts != old_sysshortcuts)
                 indexer_update_config(&g_indexer, &g_config);
 
-            /* The file indexer reads roots/excludes once at start: restart it. */
-            bool files_changed = g_config.index_files != old_files ||
+            bool excl_changed = g_config.file_exclude_count != old_excl_count ||
+                memcmp(old_excl, g_config.file_excludes, sizeof(old_excl)) != 0;
+
+            /* Both indexers read their folders once at start: restart them. */
+            if (g_config.content_search != old_content || excl_changed || asked.delete_index ||
+                g_config.content_root_count != old_croot_count ||
+                memcmp(old_croots, g_config.content_roots, sizeof(old_croots)) != 0) {
+                content_stop();
+                if (asked.delete_index) content_indexer_delete_index();
+                content_start();
+            }
+            if (asked.rebuild_index && g_config.content_search) content_indexer_rebuild();
+
+            bool files_changed = excl_changed || g_config.index_files != old_files ||
                 g_config.use_everything != old_everything ||
                 g_config.file_root_count != old_root_count ||
-                g_config.file_exclude_count != old_excl_count ||
-                memcmp(old_roots, g_config.file_roots, sizeof(old_roots)) != 0 ||
-                memcmp(old_excl, g_config.file_excludes, sizeof(old_excl)) != 0;
+                memcmp(old_roots, g_config.file_roots, sizeof(old_roots)) != 0;
             everything_set_enabled(g_config.use_everything);
             if (files_changed) {
                 file_indexer_stop();
@@ -245,6 +275,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     icon_loader_start(g_launcher.hwnd, WM_FREN_ICON_READY);
     file_search_worker_start(g_launcher.hwnd, WM_FREN_FILE_RESULTS, &g_usage);
     file_search_set_include_hidden(g_config.file_include_hidden);
+    content_start();
     g_launcher.usage = &g_usage;
     g_launcher.query_memory = &g_query_memory;
     g_launcher.aliases = &g_aliases;
@@ -299,6 +330,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     tray_destroy();
     icon_loader_stop();
     file_search_worker_stop();
+    content_stop();
     everything_stop();
     window_destroy(&g_launcher);
     file_indexer_stop();

@@ -160,6 +160,10 @@ static int test_labels(void)
     ASSERT(!wcscmp(s, L"\x00B7 indexing 7 of 1,234,567"), "large numbers");
     content_progress_text(0, 0, s, 64);
     ASSERT(!wcscmp(s, L"\x00B7 looking for documents"), "before the number is known");
+    content_stats_text(4812, 96, 41 * 1048576LL + 300000, s, 64);
+    ASSERT(!wcscmp(s, L"4,812 files indexed, 96 skipped, index 41 MB"), "statistics");
+    content_stats_text(1, 0, 20000, s, 64);
+    ASSERT(!wcscmp(s, L"1 file indexed, index under 1 MB"), "small statistics");
     return fails;
 }
 

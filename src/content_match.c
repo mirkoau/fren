@@ -175,6 +175,17 @@ void content_progress_text(int done, int total, wchar_t *out, size_t cch)
     else wcscpy_s(out, cch, L"\x00B7 looking for documents");
 }
 
+void content_stats_text(int indexed, int skipped, int64_t bytes, wchar_t *out, size_t cch)
+{
+    wchar_t a[16], b[16], c[16], skip[40] = L"", size[32] = L"under 1 MB";
+    number_text(indexed, a);
+    number_text(skipped, b);
+    number_text((int)(bytes >> 20), c);
+    if (skipped > 0) swprintf_s(skip, 40, L"%ls skipped, ", b);
+    if (bytes >> 20) swprintf_s(size, 32, L"%ls MB", c);
+    swprintf_s(out, cch, L"%ls file%ls indexed, %lsindex %ls", a, indexed == 1 ? L"" : L"s", skip, size);
+}
+
 /* ---- snippets ---------------------------------------------------------------- */
 
 /* The character at p; *n is its length. The text is valid UTF-8. */
