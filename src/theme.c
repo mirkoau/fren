@@ -1,6 +1,8 @@
 #include "theme.h"
 #include <string.h>
 
+#define HEX(v) RGB((v) >> 16 & 0xFF, (v) >> 8 & 0xFF, (v) & 0xFF)
+
 /*
  * One literal per palette, all three together so adding a ColorTheme field
  * visibly leaves a hole in any palette you forget to fill. Glass is the current
@@ -35,6 +37,21 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
         .chip_name_hot  = 0xFFFFFFFF,
         .chip_key_border= 0x4DFFFFFF,
         .chip_key_text  = 0x4DFFFFFF,
+        .folder_active  = HEX(0x8A8A8A),
+        .counter_active = HEX(0xDCDCDC), .counter = HEX(0x8C8C8C),
+        .snippet_active = HEX(0xBDBDBD), .snippet = HEX(0x8F8F8F),
+        .weak_active    = HEX(0xF5D58F), .weak    = HEX(0xC9AE76),
+        .match_text     = HEX(0x1A1408), .match_fill = 0xFFF2B84B,
+        .tag_text       = HEX(0xA0A0A0), .tag_bg     = 0x14FFFFFF,
+        .doc_glyph      = HEX(0xA0A0A0),
+        .status_text    = HEX(0x8C8C8C),
+        .group_divider  = 0x1AFFFFFF,
+        .pv_heading     = HEX(0xFFFFFF), .pv_body    = HEX(0xCFCFCF),
+        .pv_muted       = HEX(0x8C8C8C), .pv_line_no = HEX(0x5A5A5A),
+        .code           = { HEX(0xD4D4D4), HEX(0xC586C0), HEX(0xCE9178), HEX(0x6A9955),
+                            HEX(0xB5CEA8), HEX(0xDCDCAA), HEX(0x9CDCFE) },
+        .pv_grid        = 0x14FFFFFF, .pv_gutter = 0x0AFFFFFF, .pv_dim = 0x4D000000,
+        .pv_chip        = 0x14FFFFFF, .pv_wash   = 0x1FF2B84B,
         .opaque         = false,
     },
     [COLOR_THEME_CHARCOAL] = {
@@ -63,6 +80,21 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
         .chip_name_hot  = 0xFFFFFFFF,
         .chip_key_border= 0x4DFFFFFF,
         .chip_key_text  = 0x4DFFFFFF,
+        .folder_active  = HEX(0x8A8A8A),
+        .counter_active = HEX(0xDCDCDC), .counter = HEX(0x8C8C8C),
+        .snippet_active = HEX(0xBDBDBD), .snippet = HEX(0x8F8F8F),
+        .weak_active    = HEX(0xF5D58F), .weak    = HEX(0xC9AE76),
+        .match_text     = HEX(0x1A1408), .match_fill = 0xFFF2B84B,
+        .tag_text       = HEX(0xA0A0A0), .tag_bg     = 0x14FFFFFF,
+        .doc_glyph      = HEX(0xA0A0A0),
+        .status_text    = HEX(0x8C8C8C),
+        .group_divider  = 0x1AFFFFFF,
+        .pv_heading     = HEX(0xFFFFFF), .pv_body    = HEX(0xCFCFCF),
+        .pv_muted       = HEX(0x8C8C8C), .pv_line_no = HEX(0x5A5A5A),
+        .code           = { HEX(0xD4D4D4), HEX(0xC586C0), HEX(0xCE9178), HEX(0x6A9955),
+                            HEX(0xB5CEA8), HEX(0xDCDCAA), HEX(0x9CDCFE) },
+        .pv_grid        = 0x14FFFFFF, .pv_gutter = 0x0AFFFFFF, .pv_dim = 0x4D000000,
+        .pv_chip        = 0x14FFFFFF, .pv_wash   = 0x1FF2B84B,
         .opaque         = true,
     },
     [COLOR_THEME_CREAM] = {
@@ -88,8 +120,31 @@ static const ColorTheme COLOR_THEMES[COLOR_THEME_COUNT] = {
         .chip_name_hot  = 0xFF000000,
         .chip_key_border= 0x4D000000,
         .chip_key_text  = 0x4D000000,
+        .folder_active  = HEX(0x6E675A),
+        .counter_active = HEX(0x3C3730), .counter = HEX(0x827B6E),
+        .snippet_active = HEX(0x4A443A), .snippet = HEX(0x6B6457),
+        .weak_active    = HEX(0x7A4E00), .weak    = HEX(0x8A5A10),
+        .match_text     = HEX(0x1A1408), .match_fill = 0xFFF2B84B,
+        .tag_text       = HEX(0x6B6457), .tag_bg     = 0x14000000,
+        .doc_glyph      = HEX(0x827B6E),
+        .status_text    = HEX(0x6B6457),
+        .group_divider  = 0x1A000000,
+        .pv_heading     = HEX(0x14120F), .pv_body    = HEX(0x3C3730),
+        .pv_muted       = HEX(0x827B6E), .pv_line_no = HEX(0xA39B8A),
+        .code           = { HEX(0x2B2B2B), HEX(0xAF00DB), HEX(0xA31515), HEX(0x008000),
+                            HEX(0x098658), HEX(0x795E26), HEX(0x001080) },
+        .pv_grid        = 0x14000000, .pv_gutter = 0x0A000000, .pv_dim = 0x0A000000,
+        .pv_chip        = 0x14000000, .pv_wash   = 0x33F2B84B,
         .opaque         = true,
     },
+};
+
+static const PaperTheme PAPER_THEMES[PAPER_COUNT] = {
+    /*              bg             text           heading        muted          rule           weak */
+    [PAPER_WORD]  = { HEX(0xF4F2ED), HEX(0x2B2B2B), HEX(0x1E3A66), 0,             0,             HEX(0x7A4E00) },
+    [PAPER_BOOK]  = { HEX(0xF3EAD7), HEX(0x3A2F22), HEX(0x2E2418), HEX(0x8A7458), HEX(0xC9B48F), HEX(0x8A5200) },
+    [PAPER_PDF]   = { HEX(0xFFFFFF), HEX(0x1F1F1F), HEX(0x1F1F1F), 0,             0,             HEX(0x7A4E00) },
+    [PAPER_SLIDE] = { HEX(0xFFFFFF), HEX(0x3A3A3A), HEX(0x1F1F1F), 0,             HEX(0xC43E1C), HEX(0x9A5B00) },
 };
 
 static const ShapeTheme SHAPE_THEMES[SHAPE_THEME_COUNT] = {
@@ -119,6 +174,12 @@ SHAPE_TABLE[SHAPE_THEME_COUNT] = {
     [SHAPE_THEME_DEFAULT] = {"default", L"Default"},
     [SHAPE_THEME_SHARP]   = {"sharp",   L"Sharp"},
 };
+
+const PaperTheme *theme_paper(PaperId id)
+{
+    if (id < 0 || id >= PAPER_COUNT) id = PAPER_WORD;
+    return &PAPER_THEMES[id];
+}
 
 const ColorTheme *theme_color(ColorThemeId id)
 {

@@ -48,6 +48,15 @@ typedef struct {
      * chip_name/chip_key_* alphas blend normally. */
     DWORD    chip_bg, chip_bg_hot, chip_border;
     DWORD    chip_name, chip_name_hot, chip_key_border, chip_key_text;
+    /* Document rows. *_active is the selected row; "weak" are the matches other than the
+     * current one, which is match_text on match_fill. */
+    COLORREF folder_active, counter_active, counter, snippet_active, snippet;
+    COLORREF weak_active, weak, match_text, tag_text, doc_glyph, status_text;
+    DWORD    match_fill, tag_bg, group_divider;                          /* ARGB */
+    /* Document preview, for the kinds that aren't drawn on paper (PaperTheme). */
+    COLORREF pv_heading, pv_body, pv_muted, pv_line_no;
+    COLORREF code[7];               /* plain, keyword, string, comment, number, function, name */
+    DWORD    pv_grid, pv_gutter, pv_dim, pv_chip, pv_wash;               /* ARGB */
     bool     opaque;                /* render solid (no acrylic), with ClearType text.
                                      * Translucent themes draw text as light "ink" (see
                                      * gfx.h), so dark-on-light Cream must be opaque. Glass is the only
@@ -62,6 +71,11 @@ typedef struct {
     float pill_radius;
 } ShapeTheme;
 
+/* Previews that look like paper do so on every color theme. rule is 0 where unused. */
+typedef enum { PAPER_WORD, PAPER_BOOK, PAPER_PDF, PAPER_SLIDE, PAPER_COUNT } PaperId;
+typedef struct { COLORREF bg, text, heading, muted, rule, weak; } PaperTheme;
+
+const PaperTheme *theme_paper(PaperId id);
 const ColorTheme *theme_color(ColorThemeId id);
 const ShapeTheme *theme_shape(ShapeThemeId id);
 

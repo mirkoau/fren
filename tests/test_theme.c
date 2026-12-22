@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "theme.h"
@@ -83,6 +84,46 @@ static int test_glass_parity(void)
     return fails;
 }
 
+static double lum(COLORREF c)
+{
+    double v[3] = { GetRValue(c) / 255.0, GetGValue(c) / 255.0, GetBValue(c) / 255.0 };
+    for (int i = 0; i < 3; i++) v[i] = v[i] <= 0.03928 ? v[i] / 12.92 : pow((v[i] + 0.055) / 1.055, 2.4);
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+}
+
+static double contrast(COLORREF a, COLORREF b)
+{
+    double x = lum(a), y = lum(b);
+    return x > y ? (x + 0.05) / (y + 0.05) : (y + 0.05) / (x + 0.05);
+}
+
+static int test_document_colors(void)
+{
+    int fails = 0;
+    printf("  test_document_colors...\n");
+    for (int i = 0; i < COLOR_THEME_COUNT; i++) {
+        const ColorTheme *t = theme_color((ColorThemeId)i);
+        const DWORD all[] = { t->folder_active, t->counter_active, t->counter, t->snippet_active, t->snippet,
+            t->weak_active, t->weak, t->match_text, t->tag_text, t->doc_glyph, t->status_text, t->match_fill,
+            t->tag_bg, t->group_divider, t->pv_heading, t->pv_body, t->pv_muted, t->pv_line_no, t->pv_grid,
+            t->pv_gutter, t->pv_dim, t->pv_chip, t->pv_wash };
+        for (int k = 0; k < (int)ARRAYSIZE(all); k++) ASSERT(all[k] != 0, "every document color is set");
+        for (int k = 0; k < 7; k++) ASSERT(t->code[k] != 0, "every code color is set");
+        COLORREF fill = RGB(t->match_fill >> 16 & 0xFF, t->match_fill >> 8 & 0xFF, t->match_fill & 0xFF);
+        ASSERT(contrast(t->match_text, fill) >= 4.5, "the current match is readable");
+        if (!t->opaque) continue;
+        const COLORREF text[] = { t->snippet, t->counter, t->weak, t->pv_body };
+        for (int k = 0; k < 4; k++) ASSERT(contrast(text[k], t->prime) >= 3.0, "document text is readable");
+        for (int k = 0; k < 7; k++) ASSERT(contrast(t->code[k], t->prime) >= 3.0, "code is readable");
+    }
+    for (int i = 0; i < PAPER_COUNT; i++) {
+        const PaperTheme *p = theme_paper((PaperId)i);
+        ASSERT(contrast(p->text, p->bg) >= 4.5 && contrast(p->heading, p->bg) >= 4.5 &&
+               contrast(p->weak, p->bg) >= 4.5, "paper is readable");
+    }
+    return fails;
+}
+
 int test_theme_run(void)
 {
     int fails = 0;
@@ -90,6 +131,7 @@ int test_theme_run(void)
     fails += test_color_lookup();
     fails += test_shape_lookup();
     fails += test_glass_parity();
+    fails += test_document_colors();
     printf("[theme] %d failures\n\n", fails);
     return fails;
 }

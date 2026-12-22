@@ -26,10 +26,14 @@ extern "C" {
 
 typedef struct GfxSurface GfxSurface;
 
+typedef enum { GFX_SEGOE, GFX_MONO, GFX_GEORGIA, GFX_PALATINO, GFX_TIMES } GfxFamily;
+
 typedef struct {
     float px;       /* em size */
     int   weight;   /* FW_* */
-} GfxFont;          /* always Segoe UI, with system fallback */
+    GfxFamily family;
+    bool  italic;
+} GfxFont;          /* with system fallback */
 
 /* hwnd needs WS_EX_NOREDIRECTIONBITMAP. NULL creates an offscreen surface. */
 GfxSurface *gfx_surface_create(HWND hwnd);
@@ -56,8 +60,15 @@ void gfx_border(GfxSurface *s, float x, float y, float w, float h, float r,
                 DWORD argb, float pen);
 void gfx_line(GfxSurface *s, float x0, float y0, float x1, float y1, DWORD argb, float pen);
 
+/* An outline in SVG notation, only M L C Z in absolute coordinates, scaled and moved to x, y.
+ * Stroked `pen` px wide with round ends, or filled when pen is 0. */
+void gfx_path(GfxSurface *s, const char *svg_d, float x, float y, float scale, float pen, DWORD argb);
+
 void gfx_push_clip(GfxSurface *s, RECT r);
 void gfx_pop_clip(GfxSurface *s);
+/* What is drawn until the pop fades in as a whole. */
+void gfx_push_opacity(GfxSurface *s, RECT r, float alpha);
+void gfx_pop_opacity(GfxSurface *s);
 
 /* Text goes to the top left of the rect and is clipped to it. */
 #define GFX_CENTER    1

@@ -7,6 +7,7 @@
 #include <dcomp.h>
 #include <wincodec.h>
 #include <math.h>
+#include <stdlib.h>
 #include <new>
 
 template <class T> static void drop(T *&p)
@@ -44,7 +45,7 @@ static IDWriteTypography  *g_no_kerning;
 static IWICImagingFactory *g_wic;
 static GfxSurface         *g_surfaces;
 
-#define FONT_CAP 16
+#define FONT_CAP 32
 static struct {
     GfxFont            f;
     IDWriteTextFormat *fmt;
@@ -384,6 +385,55 @@ void gfx_line(GfxSurface *, float x0, float y0, float x1, float y1, DWORD argb, 
     gpu.ctx->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), gpu.brush, pen);
 }
 
+void gfx_path(GfxSurface *, const char *d, float x, float y, float scale, float pen, DWORD argb)
+{
+    ID2D1PathGeometry *geo = nullptr;
+    ID2D1GeometrySink *sink = nullptr;
+    ID2D1StrokeStyle *round = nullptr;
+    if (FAILED(g_d2d->CreatePathGeometry(&geo)) || FAILED(geo->Open(&sink))) {
+        drop(geo);
+        return;
+    }
+    bool open = false;
+    while (*d) {
+        char op = *d++;
+        D2D1_POINT_2F p[3] = {};
+        int n = op == 'M' || op == 'L' ? 1 : op == 'C' ? 3 : 0;
+        for (int i = 0; i < n; i++) {
+            char *end;
+            p[i].x = x + strtof(d, &end) * scale;
+            p[i].y = y + strtof(end, &end) * scale;
+            d = end;
+        }
+        if (op == 'M') {
+            if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink->BeginFigure(p[0], D2D1_FIGURE_BEGIN_FILLED);
+            open = true;
+        } else if (op == 'L' && open) {
+            sink->AddLine(p[0]);
+        } else if (op == 'C' && open) {
+            sink->AddBezier(D2D1::BezierSegment(p[0], p[1], p[2]));
+        } else if (op == 'Z' && open) {
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            open = false;
+        }
+    }
+    if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    if (SUCCEEDED(sink->Close())) {
+        gpu.brush->SetColor(color(argb));
+        if (pen > 0) {
+            g_d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, &round);
+            gpu.ctx->DrawGeometry(geo, gpu.brush, pen, round);
+        } else {
+            gpu.ctx->FillGeometry(geo, gpu.brush);
+        }
+    }
+    drop(round);
+    drop(sink);
+    drop(geo);
+}
+
 static D2D1_RECT_F rectf(const RECT &r)
 {
     return D2D1::RectF((float)r.left, (float)r.top, (float)r.right, (float)r.bottom);
@@ -396,7 +446,46 @@ void gfx_push_clip(GfxSurface *, RECT r)
 
 void gfx_pop_clip(GfxSurface *) { gpu.ctx->PopAxisAlignedClip(); }
 
+void gfx_push_opacity(GfxSurface *s, RECT r, float alpha)
+{
+    /* Starting from what is already there keeps ClearType, but needs an opaque surface. */
+    gpu.ctx->PushLayer(D2D1::LayerParameters1(rectf(r), nullptr, D2D1_ANTIALIAS_MODE_ALIASED,
+        D2D1::IdentityMatrix(), alpha, nullptr,
+        s->opaque ? D2D1_LAYER_OPTIONS1_INITIALIZE_FROM_BACKGROUND : D2D1_LAYER_OPTIONS1_NONE), nullptr);
+}
+
+void gfx_pop_opacity(GfxSurface *) { gpu.ctx->PopLayer(); }
+
 /* ---- text --------------------------------------------------------------- */
+
+static bool font_installed(const wchar_t *name)
+{
+    IDWriteFontCollection *fonts = nullptr;
+    UINT32 i;
+    BOOL found = FALSE;
+    if (SUCCEEDED(g_dwrite->GetSystemFontCollection(&fonts))) fonts->FindFamilyName(name, &i, &found);
+    drop(fonts);
+    return found != FALSE;
+}
+
+static const wchar_t *family_name(GfxFamily f)
+{
+    static const wchar_t *mono;
+    switch (f) {
+    case GFX_MONO:
+        if (!mono) mono = font_installed(L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas";
+        return mono;
+    case GFX_GEORGIA:  return L"Georgia";
+    case GFX_PALATINO: return L"Palatino Linotype";
+    case GFX_TIMES:    return L"Times New Roman";
+    default:           return L"Segoe UI";
+    }
+}
+
+static DWRITE_FONT_STYLE font_style(GfxFont f)
+{
+    return f.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+}
 
 /* Rounded the way GDI rounds TEXTMETRIC, so lines sit where they always did. */
 static void read_metrics(GfxFont f, int *ascent, int *descent)
@@ -409,10 +498,10 @@ static void read_metrics(GfxFont f, int *ascent, int *descent)
     BOOL found = FALSE;
     DWRITE_FONT_METRICS m = {};
     if (SUCCEEDED(g_dwrite->GetSystemFontCollection(&fonts)) &&
-        SUCCEEDED(fonts->FindFamilyName(L"Segoe UI", &i, &found)) && found &&
+        SUCCEEDED(fonts->FindFamilyName(family_name(f.family), &i, &found)) && found &&
         SUCCEEDED(fonts->GetFontFamily(i, &family)) &&
         SUCCEEDED(family->GetFirstMatchingFont((DWRITE_FONT_WEIGHT)f.weight,
-                  DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)) &&
+                  DWRITE_FONT_STRETCH_NORMAL, font_style(f), &font)) &&
         SUCCEEDED(font->CreateFontFace(&face)) &&
         SUCCEEDED(face->GetGdiCompatibleMetrics(f.px, 1.0f, nullptr, &m)) && m.designUnitsPerEm) {
         *ascent  = (int)floorf((float)m.ascent * f.px / m.designUnitsPerEm + 0.5f);
@@ -432,7 +521,8 @@ static int font_slot(GfxFont f)
 {
     if (!dwrite_ready()) return -1;
     for (int i = 0; i < g_font_count; i++)
-        if (g_fonts[i].f.px == f.px && g_fonts[i].f.weight == f.weight) return i;
+        if (g_fonts[i].f.px == f.px && g_fonts[i].f.weight == f.weight &&
+            g_fonts[i].f.family == f.family && g_fonts[i].f.italic == f.italic) return i;
     if (g_font_count == FONT_CAP) {   /* only after several DPI changes */
         for (int i = 0; i < FONT_CAP; i++) {
             drop(g_fonts[i].fmt);
@@ -443,8 +533,8 @@ static int font_slot(GfxFont f)
     auto *slot = &g_fonts[g_font_count];
     slot->f = f;
     slot->ellipsis = nullptr;
-    if (FAILED(g_dwrite->CreateTextFormat(L"Segoe UI", nullptr, (DWRITE_FONT_WEIGHT)f.weight,
-                   DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.px, L"",
+    if (FAILED(g_dwrite->CreateTextFormat(family_name(f.family), nullptr, (DWRITE_FONT_WEIGHT)f.weight,
+                   font_style(f), DWRITE_FONT_STRETCH_NORMAL, f.px, L"",
                    &slot->fmt)))
         return -1;
     read_metrics(f, &slot->ascent, &slot->descent);

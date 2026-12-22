@@ -23,6 +23,7 @@ static void test_launcher(void)
     CHECK(layout_window_height(0, 96) == 70);
     CHECK(layout_window_height(6, 96) == 70 + 9 + 6 * 62 + 9);
     CHECK(layout_row_top(0, 96) == 76);
+    CHECK(layout_status_height(96) == 110 && layout_status_height(144) == 165);
     for (int d = 0; d < 7; d++) {
         int dpi = dpis[d], h = dpi_px(RESULT_HEIGHT, dpi);
         CHECK(layout_row_at(layout_row_top(0, dpi) - 1, 6, dpi) == -1);

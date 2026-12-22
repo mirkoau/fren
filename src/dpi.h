@@ -41,6 +41,13 @@ static inline int layout_window_height(int rows, int dpi)
     return h + 2 * dpi_px(RESULT_ROW_TOP_PAD, dpi) + rows * dpi_px(RESULT_HEIGHT, dpi);
 }
 
+/* Height with one status line below the bar instead of rows. */
+#define STATUS_LINE_HEIGHT   40
+static inline int layout_status_height(int dpi)
+{
+    return dpi_px(WINDOW_HEIGHT_BASE + STATUS_LINE_HEIGHT, dpi);
+}
+
 /* Drawn top of result row i. Shared by the painter and hit-testing, so hover/click
  * bands line up exactly with the drawn rows. */
 static inline int layout_row_top(int i, int dpi)

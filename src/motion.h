@@ -11,6 +11,7 @@
 #define MOTION_CLOSE_MS      150   /* dropdown shrinks */
 #define MOTION_SELECT_MS     250   /* highlight slide */
 #define MOTION_ICON_SWAP_MS  250
+#define MOTION_BROWSE_MS     120   /* next/previous match */
 #define MOTION_HOVER_IN_MS   120
 #define MOTION_HOVER_OUT_MS  200
 #define MOTION_PRESS_MS       80
