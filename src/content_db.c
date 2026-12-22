@@ -5,7 +5,7 @@
 #include "miniz.h"
 #include "sqlite3.h"
 
-#define SCHEMA_VERSION 1
+#define SCHEMA_VERSION 2
 #define BUSY_MS 2000
 
 enum { Q_LOOKUP, Q_INSERT, Q_UPDATE, Q_FTS_INSERT, Q_FTS_DELETE, Q_DELETE, Q_TEXT_PUT, Q_TEXT_DELETE, Q_TEXT,
@@ -99,11 +99,12 @@ static const char SCHEMA[] =
     /* Apart from docs, so listing and counting documents doesn't read all their text. */
     "CREATE TABLE texts(id INTEGER PRIMARY KEY, text BLOB NOT NULL, marks BLOB);"
     "CREATE TRIGGER docs_gone AFTER DELETE ON docs BEGIN DELETE FROM texts WHERE id=old.id; END;"
-    "CREATE VIRTUAL TABLE fts USING fts5(body, content='', contentless_delete=1,"
+    /* prefix: without it a last word of one or two letters merges every word it starts. */
+    "CREATE VIRTUAL TABLE fts USING fts5(body, content='', contentless_delete=1, prefix='1 2',"
     " tokenize='unicode61 remove_diacritics 2');"
-    "PRAGMA user_version=1;"
+    "PRAGMA user_version=2;"
     "COMMIT;";
-_Static_assert(SCHEMA_VERSION == 1, "SCHEMA sets user_version");
+_Static_assert(SCHEMA_VERSION == 2, "SCHEMA sets user_version");
 
 static void close_raw(ContentDb *db)
 {
