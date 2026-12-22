@@ -8,7 +8,14 @@
 #define MAX_INDEXED_DIRS 64
 #define MAX_FILE_ROOTS 8
 #define MAX_FILE_EXCLUDES 32
+#define MAX_CONTENT_ROOTS 16
 #define FREQ_COUNT 6
+
+/* Characters of a text match's snippet before and after the match. */
+#define PREVIEW_CHARS_MIN      20
+#define PREVIEW_CHARS_MAX      300
+#define PREVIEW_BEFORE_DEFAULT 24    /* the row shows one line of about 75 */
+#define PREVIEW_AFTER_DEFAULT  120
 
 /* Rows the launcher shows at once (max_results). */
 #define SHOWN_RESULTS_MIN     3
@@ -48,6 +55,13 @@ typedef struct {
     int file_exclude_count;
     bool file_include_hidden;   /* hidden/system files are always stored, filtered at search time */
     bool use_everything;        /* delegate file search to a running Everything */
+
+    /* Text search inside documents. */
+    bool content_search;
+    bool content_mixed;         /* also in normal results, without the leading '?' */
+    wchar_t content_roots[MAX_CONTENT_ROOTS][MAX_PATH];   /* count 0 = nothing is indexed */
+    int content_root_count;
+    int content_preview_before, content_preview_after;
 } FrenConfig;
 
 bool config_get_path(wchar_t *buf, int buf_len);

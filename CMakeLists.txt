@@ -77,6 +77,7 @@ add_executable(fren WIN32
     src/svc_policy.c
     src/doc_text.c
     src/content_db.c
+    src/content_scan.c
     src/extract_proto.c
     src/extract_worker.c
     src/extract_client.c
@@ -185,11 +186,13 @@ add_executable(fren_tests
     tests/test_motion.c
     tests/test_dpi.c
     tests/test_content_db.c
+    tests/test_content_scan.c
     tests/test_extract_worker.c
     tests/test_extract_office.c
     tests/test_extract.c
     src/doc_text.c
     src/content_db.c
+    src/content_scan.c
     src/extract_proto.c
     src/extract_worker.c
     src/extract_client.c

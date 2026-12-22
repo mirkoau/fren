@@ -2,6 +2,7 @@
 #include "file_util.h"
 #include "json_io.h"
 #include "strconv.h"
+#include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -20,6 +21,20 @@ static const struct {
     {"every_4_hours",    L"Every 4 hours",    14400000},
     {"on_startup",       L"On start-up",      0},
 };
+
+/* The user's real folders, wherever OneDrive or they moved them. */
+static void default_content_roots(FrenConfig *cfg)
+{
+    const KNOWNFOLDERID *const IDS[] = { &FOLDERID_Documents, &FOLDERID_Desktop, &FOLDERID_Downloads };
+    memset(cfg->content_roots, 0, sizeof(cfg->content_roots));
+    cfg->content_root_count = 0;
+    for (int i = 0; i < 3; i++) {
+        wchar_t *p = NULL;
+        if (SUCCEEDED(SHGetKnownFolderPath(IDS[i], KF_FLAG_DONT_VERIFY, NULL, &p)) && *p && wcslen(p) < MAX_PATH)
+            wcscpy(cfg->content_roots[cfg->content_root_count++], p);
+        CoTaskMemFree(p);
+    }
+}
 
 void config_defaults(FrenConfig *cfg)
 {
@@ -44,6 +59,19 @@ void config_defaults(FrenConfig *cfg)
     memset(cfg->file_excludes, 0, sizeof(cfg->file_excludes));
     cfg->file_include_hidden = false;
     cfg->use_everything = true;
+    cfg->content_search = false;
+    cfg->content_mixed = false;
+    default_content_roots(cfg);
+    cfg->content_preview_before = PREVIEW_BEFORE_DEFAULT;
+    cfg->content_preview_after = PREVIEW_AFTER_DEFAULT;
+}
+
+static int preview_chars(cJSON *root, const char *key, int fallback)
+{
+    cJSON *item = cJSON_GetObjectItem(root, key);
+    if (!cJSON_IsNumber(item)) return fallback;
+    int v = item->valueint;
+    return v < PREVIEW_CHARS_MIN ? PREVIEW_CHARS_MIN : v > PREVIEW_CHARS_MAX ? PREVIEW_CHARS_MAX : v;
 }
 
 static void save_path_list(cJSON *root, const char *key, const wchar_t *paths, int count)
@@ -134,6 +162,11 @@ bool config_save(const FrenConfig *cfg)
     cJSON_AddBoolToObject(root, "index_files", cfg->index_files);
     save_path_list(root, "file_roots", cfg->file_roots[0], cfg->file_root_count);
     save_path_list(root, "file_excludes", cfg->file_excludes[0], cfg->file_exclude_count);
+    cJSON_AddBoolToObject(root, "content_search", cfg->content_search);
+    cJSON_AddBoolToObject(root, "content_mixed", cfg->content_mixed);
+    save_path_list(root, "content_roots", cfg->content_roots[0], cfg->content_root_count);
+    cJSON_AddNumberToObject(root, "content_preview_before", cfg->content_preview_before);
+    cJSON_AddNumberToObject(root, "content_preview_after", cfg->content_preview_after);
     cJSON_AddBoolToObject(root, "file_include_hidden", cfg->file_include_hidden);
     cJSON_AddBoolToObject(root, "use_everything", cfg->use_everything);
 
@@ -224,6 +257,15 @@ bool config_load(FrenConfig *cfg)
     if (n >= 0) cfg->file_root_count = n;
     n = load_path_list(root, "file_excludes", cfg->file_excludes[0], MAX_FILE_EXCLUDES);
     if (n >= 0) cfg->file_exclude_count = n;
+
+    item = cJSON_GetObjectItem(root, "content_search");
+    if (cJSON_IsBool(item)) cfg->content_search = cJSON_IsTrue(item);
+    item = cJSON_GetObjectItem(root, "content_mixed");
+    if (cJSON_IsBool(item)) cfg->content_mixed = cJSON_IsTrue(item);
+    n = load_path_list(root, "content_roots", cfg->content_roots[0], MAX_CONTENT_ROOTS);
+    if (n >= 0) cfg->content_root_count = n;   /* no key: the default folders */
+    cfg->content_preview_before = preview_chars(root, "content_preview_before", PREVIEW_BEFORE_DEFAULT);
+    cfg->content_preview_after = preview_chars(root, "content_preview_after", PREVIEW_AFTER_DEFAULT);
 
     cJSON_Delete(root);
     return true;

@@ -263,6 +263,46 @@ static int test_file_search_missing_keys_default(void)
     return fails;
 }
 
+static bool write_config(const char *json)
+{
+    wchar_t path[MAX_PATH];
+    config_get_path(path, MAX_PATH);
+    FILE *f = _wfopen(path, L"wb");
+    if (!f) return false;
+    fputs(json, f);
+    return fclose(f) == 0;
+}
+
+static int test_content_search(void)
+{
+    int fails = 0;
+    printf("  test_content_search...\n");
+    static FrenConfig cfg, loaded;
+    config_defaults(&cfg);
+    ASSERT(!cfg.content_search && !cfg.content_mixed, "off by default");
+    ASSERT(cfg.content_root_count == 3 && cfg.content_roots[0][1] == L':' && cfg.content_roots[1][0] && cfg.content_roots[2][0],
+           "Documents, Desktop and Downloads");
+    ASSERT(cfg.content_preview_before == 24 && cfg.content_preview_after == 120, "snippet size");
+
+    cfg.content_search = cfg.content_mixed = true;
+    cfg.content_root_count = 1;
+    wcscpy(cfg.content_roots[0], L"D:\\Papers");
+    cfg.content_preview_before = 50;
+    cfg.content_preview_after = 60;
+    ASSERT(config_save(&cfg) && config_load(&loaded), "save and load");
+    ASSERT(loaded.content_search && loaded.content_mixed && loaded.content_root_count == 1 &&
+           !wcscmp(loaded.content_roots[0], L"D:\\Papers") && loaded.content_preview_before == 50 &&
+           loaded.content_preview_after == 60, "round-trip");
+
+    ASSERT(write_config("{\"content_roots\": [], \"content_preview_before\": 5, \"content_preview_after\": 9999}") &&
+           config_load(&loaded), "load");
+    ASSERT(loaded.content_root_count == 0, "an empty list means no folders");
+    ASSERT(loaded.content_preview_before == 20 && loaded.content_preview_after == 300, "clamped");
+    ASSERT(write_config("{\"index_files\": true}") && config_load(&loaded) && loaded.content_root_count == 3 &&
+           !loaded.content_search, "missing keys keep the defaults");
+    return fails;
+}
+
 int test_config_run(void)
 {
     int fails = 0;
@@ -280,6 +320,7 @@ int test_config_run(void)
     fails += test_indexed_dirs_skip_invalid();
     fails += test_file_search_defaults_and_roundtrip();
     fails += test_file_search_missing_keys_default();
+    fails += test_content_search();
 
     printf("[config] %d failures\n\n", fails);
     return fails;
