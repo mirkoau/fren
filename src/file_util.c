@@ -67,14 +67,15 @@ void file_data_set_dir(const wchar_t *dir)
     if (wcscpy_s(g_data_dir, MAX_PATH, dir) != 0) g_data_dir[0] = L'\0';
 }
 
-static bool data_dir(wchar_t *out, size_t cch)
+static bool data_dir(int csidl, wchar_t *out, size_t cch)
 {
+    (void)csidl;
     return g_data_dir[0] && wcscpy_s(out, cch, g_data_dir) == 0;
 }
 #else
-static bool data_dir(wchar_t *out, size_t cch)
+static bool data_dir(int csidl, wchar_t *out, size_t cch)
 {
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, out)))
+    if (FAILED(SHGetFolderPathW(NULL, csidl, NULL, 0, out)))
         return false;
     if (wcsncat_s(out, cch, L"\\fren", _TRUNCATE) != 0) return false;
     CreateDirectoryW(out, NULL);   /* fails harmlessly if it exists */
@@ -82,12 +83,22 @@ static bool data_dir(wchar_t *out, size_t cch)
 }
 #endif
 
-bool file_data_path(const wchar_t *name, wchar_t *out, size_t cch)
+static bool path_in(int csidl, const wchar_t *name, wchar_t *out, size_t cch)
 {
     /* SHGetFolderPathW writes up to MAX_PATH chars regardless of cch. */
-    if (cch < MAX_PATH || !data_dir(out, cch)) return false;
+    if (cch < MAX_PATH || !data_dir(csidl, out, cch)) return false;
     /* A truncated name would save to the wrong file, so fail instead
      * (wcsncat_s returns STRUNCATE rather than 0 when it cuts). */
     return wcsncat_s(out, cch, L"\\", _TRUNCATE) == 0 &&
            wcsncat_s(out, cch, name, _TRUNCATE) == 0;
+}
+
+bool file_data_path(const wchar_t *name, wchar_t *out, size_t cch)
+{
+    return path_in(CSIDL_APPDATA, name, out, cch);
+}
+
+bool file_local_data_path(const wchar_t *name, wchar_t *out, size_t cch)
+{
+    return path_in(CSIDL_LOCAL_APPDATA, name, out, cch);
 }

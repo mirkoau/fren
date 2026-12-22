@@ -75,7 +75,11 @@ add_executable(fren WIN32
     src/svc_install.c
     src/sha256.c
     src/svc_policy.c
+    src/doc_text.c
+    src/content_db.c
     vendor/cJSON.c
+    vendor/sqlite3.c
+    vendor/miniz.c
     res/fren.rc
     res/fren.manifest
 )
@@ -167,6 +171,11 @@ add_executable(fren_tests
     tests/test_svc_policy.c
     tests/test_motion.c
     tests/test_dpi.c
+    tests/test_content_db.c
+    src/doc_text.c
+    src/content_db.c
+    vendor/sqlite3.c
+    vendor/miniz.c
     src/motion.c
     src/sha256.c
     src/svc_policy.c
@@ -247,11 +256,14 @@ add_dependencies(ui_harness fren_svc)   # generates svc_hash.h
 target_link_libraries(ui_harness PRIVATE $<TARGET_PROPERTY:fren,LINK_LIBRARIES>)
 target_compile_definitions(ui_harness PRIVATE FREN_TESTS $<TARGET_PROPERTY:fren,COMPILE_DEFINITIONS>)
 
+set_source_files_properties(vendor/sqlite3.c PROPERTIES COMPILE_DEFINITIONS
+    "SQLITE_ENABLE_FTS5;SQLITE_OMIT_LOAD_EXTENSION;SQLITE_DQS=0;SQLITE_THREADSAFE=2")
+
 if(MSVC)
     foreach(t fren fren_tests svc_xcheck ui_harness)
-        target_compile_options(${t} PRIVATE /W4)
+        target_compile_options(${t} PRIVATE /W4 /MP)
     endforeach()
-    set_source_files_properties(vendor/cJSON.c PROPERTIES COMPILE_OPTIONS /W3)
+    set_source_files_properties(vendor/cJSON.c vendor/sqlite3.c vendor/miniz.c PROPERTIES COMPILE_OPTIONS /W3)
     if(FREN_ASAN)
         fren_enable_asan(fren_tests)
     endif()

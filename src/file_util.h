@@ -19,8 +19,12 @@ char *file_read_all(const wchar_t *path, size_t *out_len);
  * it doesn't exist yet so callers can save straight to the result. */
 bool file_data_path(const wchar_t *name, wchar_t *out, size_t cch);
 
+/* Same for %LOCALAPPDATA%\fren\<name>: large, rebuildable files that shouldn't roam. */
+bool file_local_data_path(const wchar_t *name, wchar_t *out, size_t cch);
+
 #ifdef FREN_TESTS
-/* Test builds only (not compiled into fren.exe): file_data_path builds <dir>\<name>,
+/* Test builds only (not compiled into fren.exe): file_data_path and
+ * file_local_data_path build <dir>\<name>,
  * and fails until this has been called. It never resolves %APPDATA% there, so tests
  * can't reach the user's real data. `dir` must exist. */
 void file_data_set_dir(const wchar_t *dir);
