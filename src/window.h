@@ -48,6 +48,7 @@ typedef struct {
     wchar_t icon_src[MAX_PATH];   /* IndexEntry.icon_src (empty = use path) */
     int     type;
     int     doc;                  /* CONTENT_SENTINEL rows: index in LauncherWindow.content */
+    bool    named;                /* ...and the file name matches too */
 } ResultTarget;
 
 /* What the dropdown says in '?' mode while there are no rows. */

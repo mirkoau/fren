@@ -852,6 +852,7 @@ static void rebuild_rows(LauncherWindow *win)
             t->icon_src[0] = L'\0';
             t->type = INDEX_TYPE_FILE;
             t->doc = src;
+            t->named = rows[i].named;
         }
     }
     win->app_rows = m.apps;

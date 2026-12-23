@@ -11,6 +11,7 @@ typedef enum { MERGED_APP = 0, MERGED_FILE = 1, MERGED_CONTENT = 2 } MergedKind;
 typedef struct MergedRow {
     MergedKind kind;
     int        src;
+    bool       named;          /* MERGED_CONTENT: also found by its file name */
 } MergedRow;
 
 /* What the dedup rule compares: the launch path and icon source of an app row

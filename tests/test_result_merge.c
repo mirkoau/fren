@@ -142,6 +142,7 @@ static int test_sections(void)
     ASSERT(m.apps == 2 && row_is(&r[0], MERGED_APP, 0) && row_is(&r[1], MERGED_APP, 2), "apps in their order");
     ASSERT(m.files == 5 && row_is(&r[2], MERGED_APP, 1), "an indexed file is with the files");
     ASSERT(row_is(&r[3], MERGED_CONTENT, 0) && row_is(&r[5], MERGED_CONTENT, 2), "names and text take turns");
+    ASSERT(r[4].named && !r[3].named && !r[5].named, "and known to be found by name too");
     ASSERT(row_is(&r[4], MERGED_CONTENT, 1), "found both ways: once, as a text match, where the name ranked");
     ASSERT(row_is(&r[6], MERGED_FILE, 2) && m.best == 0, "then what is left");
 

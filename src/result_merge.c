@@ -73,7 +73,7 @@ MergedSections merge_sections(const SearchResult *apps, const MergeAppInfo *app_
         while (doc < n_docs && (listed[doc] || !path_eq(docs[doc], path))) doc++;
         if (doc < n_docs) listed[doc] = true;
         if (app) out[m.apps++] = *r;
-        else names[n_names++] = doc < n_docs ? (MergedRow){ MERGED_CONTENT, doc } : *r;
+        else names[n_names++] = doc < n_docs ? (MergedRow){ MERGED_CONTENT, doc, true } : *r;
     }
     if (n > 0 && !(ranked[0].kind == MERGED_APP && !(app_info && app_info[ranked[0].src].is_file)))
         m.best = m.apps;

@@ -191,8 +191,9 @@ const wchar_t *list_view_icon_key(const LauncherWindow *win, int row)
 {
     const ResultTarget *t = &win->result_targets[row];
     int index = win->results[row].index;
+    /* Found by name: the file's own icon. Found only by its text: our glyph for the format. */
     if (list_section(&win->list, row) == SECTION_FILES)
-        return doc_format_for_path(t->path) == DOC_NONE ? t->path : NULL;
+        return index == CONTENT_SENTINEL && !t->named && doc_format_for_path(t->path) != DOC_NONE ? NULL : t->path;
     return index == CALC_SENTINEL || index == SETTINGS_SENTINEL ? NULL : t->icon_src[0] ? t->icon_src : t->path;
 }
 
@@ -258,9 +259,8 @@ static void draw_file_row(LauncherWindow *win, GfxSurface *g, int i, int y, floa
     if (!profile[0]) GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH);
 
     gfx_fill_rrect(g, (float)bx, (float)by, (float)box, (float)box, win->shape->selection_radius > 0.0f ? PXF(FILE_ICON_RADIUS) : 0.0f, c->tag_bg);
-    DocFormat format = doc_format_for_path(t->path);
-    if (format != DOC_NONE) {
-        gfx_path(g, doc_glyph(format, t->path), (float)gx, (float)gy, PXF(1), PXF(1.2f), argb_from(c->doc_glyph, 0xFF));
+    if (!list_view_icon_key(win, i)) {
+        gfx_path(g, doc_glyph(doc_format_for_path(t->path), t->path), (float)gx, (float)gy, PXF(1), PXF(1.2f), argb_from(c->doc_glyph, 0xFF));
     } else {
         HICON icon = row_icon(win, i);
         if (icon) gfx_icon(g, icon, gx, gy, glyph, 1.0f);
