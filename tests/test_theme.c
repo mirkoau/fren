@@ -103,17 +103,17 @@ static int test_document_colors(void)
     printf("  test_document_colors...\n");
     for (int i = 0; i < COLOR_THEME_COUNT; i++) {
         const ColorTheme *t = theme_color((ColorThemeId)i);
-        const DWORD all[] = { t->folder_active, t->counter_active, t->counter, t->snippet_active, t->snippet,
-            t->weak_active, t->weak, t->match_text, t->tag_text, t->doc_glyph, t->status_text, t->match_fill,
-            t->tag_bg, t->group_divider, t->pv_heading, t->pv_body, t->pv_muted, t->pv_line_no, t->pv_grid,
+        const DWORD all[] = { t->folder_active, t->counter_active, t->counter, t->file_name, t->section_label,
+            t->section_action, t->selection_fill_file, t->scroll_thumb, t->weak_active, t->match_text, t->tag_text, t->doc_glyph, t->status_text, t->match_fill,
+            t->tag_bg, t->pv_heading, t->pv_body, t->pv_muted, t->pv_line_no, t->pv_grid,
             t->pv_gutter, t->pv_dim, t->pv_chip, t->pv_wash };
         for (int k = 0; k < (int)ARRAYSIZE(all); k++) ASSERT(all[k] != 0, "every document color is set");
         for (int k = 0; k < 7; k++) ASSERT(t->code[k] != 0, "every code color is set");
         COLORREF fill = RGB(t->match_fill >> 16 & 0xFF, t->match_fill >> 8 & 0xFF, t->match_fill & 0xFF);
         ASSERT(contrast(t->match_text, fill) >= 4.5, "the current match is readable");
         if (!t->opaque) continue;
-        const COLORREF text[] = { t->snippet, t->counter, t->weak, t->pv_body };
-        for (int k = 0; k < 4; k++) ASSERT(contrast(text[k], t->prime) >= 3.0, "document text is readable");
+        const COLORREF text[] = { t->file_name, t->counter, t->section_label, t->section_action, t->pv_body };
+        for (int k = 0; k < 5; k++) ASSERT(contrast(text[k], t->prime) >= 3.0, "document text is readable");
         for (int k = 0; k < 7; k++) ASSERT(contrast(t->code[k], t->prime) >= 3.0, "code is readable");
     }
     for (int i = 0; i < PAPER_COUNT; i++) {

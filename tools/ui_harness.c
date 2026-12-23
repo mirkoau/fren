@@ -67,6 +67,11 @@ static bool setup(void)
     add_entry(L"Visual Regression \xD83D\xDE80 Viewer", L"%SystemRoot%\\System32\\cmd.exe", 0);
     add_entry(L"An Application With A Very Long Name Indeed", L"%SystemRoot%\\regedit.exe", 5);
     add_entry(L"Paint", L"%SystemRoot%\\System32\\Taskmgr.exe", 3);
+    add_entry(L"Visitor Log", L"%SystemRoot%\\System32\\charmap.exe", 0);
+    add_entry(L"Visual Studio Installer", L"%SystemRoot%\\System32\\mstsc.exe", 0);
+    add_entry(L"Visio", L"%SystemRoot%\\System32\\magnify.exe", 0);
+    add_entry(L"Visual Diff", L"%SystemRoot%\\System32\\calc.exe", 0);
+    add_entry(L"VisualVM", L"%SystemRoot%\\System32\\perfmon.exe", 0);
     index_finalize(g_ix.index);
 
     aliases_add_user(&g_al, L"ff", L"Firefox");
@@ -170,12 +175,13 @@ static void set_state(const wchar_t *query, int row, bool files)
         wcscpy(fs->rows[0].path, L"C:\\Windows\\System32\\a folder\\another rather long folder name\\yet another one\\visual.txt");
         fs->rows[0].score = 500;
         g_win.file_set = fs;
-        merge_result_tiers(&g_win);
+        merge_late_rows(&g_win);
     }
     if (g_win.result_count > 0) set_dropdown_visible(&g_win, true);
     g_win.icon_anim_start_tick = 0;
     g_win.icon_shown = g_win.icon_anim_target = g_win.preview_entry_idx;
     g_win.selected = row;
+    g_win.view_tween = g_win.select_tween = (MotionTween){0};
     for (int i = 0; i < g_ix.index->count; i++)
         icon_cache_get(&g_win.icon_cache, entry_icon_key(&g_ix.index->entries[i]), dpi_px(ICON_SIZE, g_win.dpi));
 }
@@ -233,25 +239,65 @@ static void content_state(const wchar_t *query, int row, int first, int count)
     if (!set) return;
     set->gen = g_win.content_gen;
     for (; set->count < count; set->count++) fake_doc(&DOCS[first + set->count], &set->docs[set->count]);
-    on_content_results(&g_win, set);
     for (int i = 0; i < count; i++) {   /* counters larger than these texts */
-        ContentRow *r = &g_win.content_rows[i];
-        if (DOCS[first + i].count) { r->match_count = DOCS[first + i].count; r->match_capped = r->match_count == 1000; }
-        if (DOCS[first + i].count == 17) r->match = 2;
+        ContentDoc *d = &set->docs[i];
+        if (DOCS[first + i].count) { d->match_count = DOCS[first + i].count; d->capped = d->match_count == 1000; }
+        if (DOCS[first + i].count == 17) { d->current = 2; d->browsed = true; }
     }
+    on_content_results(&g_win, set);
     g_win.selected = row;
     g_win.tag_tween = (MotionTween){ 1.0f, 1.0f, 0, 0 };
 }
 
-/* Apps and a file by name, then text matches (design frame 04). */
-static void mixed_state(void)
+static void add_files(int count)
 {
-    set_state(L"visual", 0, true);
+    static const wchar_t *EXT[] = { L"docx", L"zip", L"md", L"xlsx", L"png" };
+    FileResultSet *fs = (FileResultSet *)calloc(1, sizeof(*fs));
+    if (!fs) return;
+    fs->gen = g_win.file_gen;
+    for (; fs->count < count; fs->count++) {
+        FileResult *f = &fs->rows[fs->count];
+        _snwprintf_s(f->name, 260, _TRUNCATE, L"visual report %d.%ls", fs->count + 1, EXT[fs->count % 5]);
+        _snwprintf_s(f->path, MAX_PATH, _TRUNCATE, L"D:\\Clients\\Reports\\%ls", f->name);
+        f->score = 700 - fs->count;
+    }
+    g_win.file_set = fs;
+    merge_late_rows(&g_win);
+}
+
+/* The given numbers of apps, files by name and text matches, at rest (design frames 04, 07). */
+static void split_state(const wchar_t *query, int files, int docs)
+{
+    g_win.open_section = SECTION_NONE;
+    set_state(query, 0, false);
+    if (files) add_files(files);
     ContentResultSet *set = (ContentResultSet *)calloc(1, sizeof(*set));
-    if (!set) return;
-    set->gen = g_win.content_gen;
-    for (; set->count < 2; set->count++) fake_doc(&DOCS[set->count], &set->docs[set->count]);
-    on_content_results(&g_win, set);
+    if (docs && set) {
+        set->gen = g_win.content_gen;
+        for (; set->count < docs; set->count++) fake_doc(&DOCS[set->count], &set->docs[set->count]);
+        on_content_results(&g_win, set);
+    } else {
+        free(set);
+    }
+    set_dropdown_visible(&g_win, true);
+    g_win.selected = 0;
+    g_win.view_tween = g_win.select_tween = g_win.scroll_tween = (MotionTween){0};
+}
+
+/* Everything that moves in the list, stopped at t (0..1) of its time. */
+static void freeze(float t)
+{
+    DWORD now = GetTickCount(), dur = 1000000;
+    g_win.view_tween = (MotionTween){ 0.0f, 1.0f, now - (DWORD)(t * (float)dur), dur };
+    g_win.select_tween = (MotionTween){ 1.0f, 0.0f, now - (DWORD)(t * (float)dur), dur };
+    g_win.bar_tween = (MotionTween){ 1.0f, 1.0f, 0, 0 };
+}
+
+static void rest(void)
+{
+    g_win.view_tween = g_win.select_tween = (MotionTween){0};
+    g_win.bar_tween = (MotionTween){0};
+    if (g_win.list.scrolls != SECTION_NONE) g_win.bar_tween.to = 1.0f;
 }
 
 static void status_state(const wchar_t *query, ContentLine line)
@@ -262,25 +308,6 @@ static void status_state(const wchar_t *query, ContentLine line)
     g_win.content_total = 5000;
     g_win.line_tween = (MotionTween){0};
     g_win.progress_tween = (MotionTween){ 0.248f, 0.248f, 0, 0 };
-}
-
-/* A full list of files, opened and at rest at the top. */
-static void long_state(void)
-{
-    set_state(L"visual", 0, false);
-    FileResultSet *fs = (FileResultSet *)calloc(1, sizeof(*fs));
-    if (!fs) return;
-    fs->gen = g_win.file_gen;
-    for (; fs->count < FILE_RESULT_MAX; fs->count++) {
-        FileResult *f = &fs->rows[fs->count];
-        _snwprintf_s(f->name, 260, _TRUNCATE, L"visual report %d.txt", fs->count + 1);
-        _snwprintf_s(f->path, MAX_PATH, _TRUNCATE, L"C:\\Reports\\visual report %d.txt", fs->count + 1);
-        f->score = 700 - fs->count;
-    }
-    g_win.file_set = fs;
-    merge_result_tiers(&g_win);
-    set_dropdown_visible(&g_win, true);
-    g_win.bar_tween = (MotionTween){ 1.0f, 1.0f, 0, 0 };
 }
 
 static void name_shot(wchar_t *out, int dpi, const wchar_t *what, int c, int s);
@@ -351,7 +378,7 @@ static void shot_launcher(int dpi, const wchar_t *what, int c, int s)
 {
     RECT r;
     wchar_t name[MAX_PATH];
-    int h = layout_window_height(VISIBLE_RESULTS, dpi);
+    int h = list_max_height(dpi);
     GetClientRect(g_win.hwnd, &r);
     if (!gfx_begin(g_off, r.right, h, window_bg(&g_win))) return;
     draw_launcher(&g_win, g_off);
@@ -409,12 +436,26 @@ static void shots(int dpi)
             status_state(L"?i", CONTENT_LINE_SHORT);          shot_launcher(dpi, L"status_short", c, s);
             status_state(L"?invoice", CONTENT_LINE_INDEXING); shot_launcher(dpi, L"status_indexing", c, s);
             status_state(L"?zzqx", CONTENT_LINE_NONE);        shot_launcher(dpi, L"status_none", c, s);
-            mixed_state(); shot_launcher(dpi, L"mixed", c, s);
-            long_state(); shot_launcher(dpi, L"long", c, s);
-            g_win.selected = 9;
-            settle_scroll(&g_win); shot_launcher(dpi, L"long_scrolled", c, s);
-            g_win.scroll_tween = (MotionTween){ 6.4f, 6.4f, 0, 0 };   /* between two rows */
-            shot_launcher(dpi, L"long_moving", c, s);
+            g_cfg.content_mixed = true;
+            split_state(L"code", 2, 1);   shot_launcher(dpi, L"04_mixed", c, s);
+            split_state(L"vis", 7, 2);    shot_launcher(dpi, L"07_split", c, s);
+            highlight_row(&g_win, g_win.app_rows + 1); rest();
+            g_win.head_hover[SECTION_FILES] = (MotionTween){ 1.0f, 1.0f, 0, 0 };
+            shot_launcher(dpi, L"07_split_file", c, s);
+            open_list_section(&g_win, SECTION_FILES);
+            for (int i = 1; i < 6; i += 2) {
+                wchar_t what[24];
+                freeze(0.1f * (float)i);
+                _snwprintf_s(what, 24, _TRUNCATE, L"08_opening_%d", i);
+                shot_launcher(dpi, what, c, s);
+            }
+            rest(); shot_launcher(dpi, L"08_files_hover", c, s);
+            g_win.head_hover[SECTION_FILES] = (MotionTween){0};
+            shot_launcher(dpi, L"08_files", c, s);
+            open_list_section(&g_win, SECTION_APPS); freeze(0.1f); shot_launcher(dpi, L"08_switching", c, s);
+            rest(); shot_launcher(dpi, L"08b_apps", c, s);
+            open_list_section(&g_win, SECTION_NONE); rest();
+            g_cfg.content_mixed = false;
             for (int i = 0; i < (int)ARRAYSIZE(PREVIEWS); i++) shot_preview(dpi, i, c, s);
             g_cfg.content_search = false;
             set_state(L"", 0, false);
@@ -720,6 +761,10 @@ static void type_text(const wchar_t *s)
     for (; *s; s++) SendMessageW(g_win.hwnd, WM_CHAR, *s, 0);
 }
 
+static void key(WPARAM vk) { SendMessageW(g_win.hwnd, WM_KEYDOWN, vk, 0); }
+
+static void mouse(UINT msg, int y) { SendMessageW(g_win.hwnd, msg, 0, MAKELPARAM(100, dpi_px(y, g_win.dpi))); }
+
 static HWND own_window(const wchar_t *cls)
 {
     HWND h = NULL;
@@ -777,6 +822,13 @@ static void live(void)
         pump(500);
         _snwprintf(n, 64, L"live_%hs_4_results", theme_color_key(c));  grab(n);
         if (c == COLOR_THEME_GLASS) {
+            add_files(9); pump(50); grab(L"live_glass_4a_files_arrive");
+            pump(400);              grab(L"live_glass_4b_split");
+            mouse(WM_LBUTTONDOWN, 291 + 17);
+            pump(40);               grab(L"live_glass_4c_opening");
+            pump(500);              grab(L"live_glass_4d_files");
+            key(VK_ESCAPE); pump(30); grab(L"live_glass_4e_closing");
+            pump(400);
             gfx_test_lose_device();
             InvalidateRect(g_win.hwnd, NULL, FALSE);
             pump(150);
@@ -823,47 +875,79 @@ static bool press(SettingsState *st, SettingsItemKind kind, int index, float at_
     return false;
 }
 
-static void key(WPARAM vk) { SendMessageW(g_win.hwnd, WM_KEYDOWN, vk, 0); }
 
-/* Turns the wheel over list row `slot` of the ones showing, or off the list (-1). */
-static void wheel(int notches, WORD keys, int slot)
+/* Turns the wheel over y (logical px). */
+static void wheel(int notches, int y)
 {
-    POINT p = { 100, slot < 0 ? 5 : layout_row_top(slot, g_win.dpi) + 5 };
+    POINT p = { 100, dpi_px(y, g_win.dpi) };
     ClientToScreen(g_win.hwnd, &p);
-    SendMessageW(g_win.hwnd, WM_MOUSEWHEEL, MAKEWPARAM(keys, notches * WHEEL_DELTA), MAKELPARAM(p.x, p.y));
+    SendMessageW(g_win.hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, notches * WHEEL_DELTA), MAKELPARAM(p.x, p.y));
 }
 
-/* Keys, wheel and mouse on a list longer than the dropdown. */
+
+static void ctrl_key(WPARAM vk)
+{
+    BYTE keys[256], held[256];
+    GetKeyboardState(keys);
+    memcpy(held, keys, sizeof(held));
+    held[VK_CONTROL] = 0x80;
+    SetKeyboardState(held);
+    key(vk);
+    SetKeyboardState(keys);
+}
+
+/* Keys, wheel and mouse on both sections, and on one that is open. */
 static void scroll_checks(void)
 {
-    const int last = MAX_RESULTS - 1, end = MAX_RESULTS - VISIBLE_RESULTS;
-    #define AT(sel, top) EXPECT(g_win.selected == (sel) && scroll_target(&g_win) == (top))
-    long_state();
-    EXPECT(g_win.result_count == MAX_RESULTS && dropdown_height(&g_win) == layout_window_height(VISIBLE_RESULTS, g_win.dpi));
-    AT(0, 0);
-    key(VK_DOWN); key(VK_DOWN); key(VK_DOWN); AT(3, 0);
-    key(VK_DOWN); AT(4, 1);
-    key(VK_TAB);  AT(5, 2);
-    key(VK_UP);   AT(4, 2);
-    key(VK_UP); key(VK_UP); key(VK_UP); AT(1, 1);
-    key(VK_UP); key(VK_UP); AT(last, end);              /* wraps */
-    key(VK_TAB);  AT(0, 0);
-    wheel(-1, 0, 2);  AT(3, 1);                         /* the highlight stays under the mouse */
-    wheel(-1, 0, -1); AT(3, 2);
-    wheel(-3, 0, -1); AT(5, 5);                         /* or at least on screen */
-    wheel(-99, 0, 3); AT(last, end);
-    wheel(99, 0, 0);  AT(0, 0);
-    LPARAM third = MAKELPARAM(100, layout_row_top(2, g_win.dpi) + 5);
-    SendMessageW(g_win.hwnd, WM_MOUSEMOVE, 0, third); AT(2, 0);
-    key(VK_DOWN); key(VK_DOWN); AT(4, 1);
-    SendMessageW(g_win.hwnd, WM_MOUSEMOVE, 0, third); AT(4, 1);   /* it didn't really move */
-    key(VK_DOWN); AT(5, 2);
-    update_results(&g_win);                             /* new results start at the top again */
-    AT(0, 0);
+    #define AT(sel, px) EXPECT(g_win.selected == (sel) && scroll_target(&g_win) == dpi_px(1, g_win.dpi) * (px))
+    #define OPEN(s) EXPECT(g_win.list.open == (s) && dropdown_height(&g_win) == list_max_height(g_win.dpi))
+    launcher_set_dpi(&g_win, 96);
+    split_state(L"vis", 26, 0);
+    int apps = g_win.app_rows, last = g_win.result_count - 1;
+    EXPECT(apps == 8 && last == 33);
+    OPEN(SECTION_NONE); AT(0, 0);
+    key(VK_DOWN); key(VK_DOWN); AT(2, 0);
+    key(VK_DOWN); AT(apps, 0);                          /* over the header */
+    key(VK_TAB); key(VK_TAB); AT(apps + 2, 0);
+    key(VK_DOWN); AT(0, 0);                             /* wraps */
+    key(VK_UP); AT(apps + 2, 0);
+
+    ctrl_key(VK_DOWN); OPEN(SECTION_FILES); AT(apps + 2, 0);
+    key(VK_UP); key(VK_UP); key(VK_UP); AT(last, 26 * 44 - 318);
+    key(VK_DOWN); AT(apps, 0);
+    wheel(-1, 139 + 50); AT(apps + 2, 44);              /* the highlight stays under the mouse */
+    wheel(-3, 5); AT(apps + 4, 4 * 44);                 /* or at least on screen */
+    wheel(-99, 5); AT(apps + 19, 26 * 44 - 318);
+    wheel(99, 5); AT(apps + 6, 0);
+    ctrl_key(VK_DOWN); OPEN(SECTION_APPS); AT(0, 0);    /* the other one */
+    key(VK_UP); AT(apps - 1, 8 * 62 - 318);
+    key(VK_ESCAPE); OPEN(SECTION_NONE); AT(2, 0);       /* back, and still open */
+    ctrl_key(VK_DOWN); ctrl_key(VK_UP); OPEN(SECTION_NONE);
+
+    mouse(WM_LBUTTONDOWN, 291 + 17); g_win.view_tween = (MotionTween){0};
+    OPEN(SECTION_FILES); AT(apps, 0);
+    mouse(WM_MOUSEMOVE, 105 + 17); EXPECT(g_win.head_hot == SECTION_FILES && g_win.selected == apps);
+    mouse(WM_MOUSEMOVE, 139 + 100); AT(apps + 2, 0); EXPECT(g_win.head_hot == SECTION_NONE);
+    key(VK_DOWN); AT(apps + 3, 0);
+    mouse(WM_MOUSEMOVE, 139 + 100); AT(apps + 3, 0);    /* it didn't really move */
+    mouse(WM_LBUTTONDOWN, 105 + 17); g_win.view_tween = (MotionTween){0};
+    OPEN(SECTION_NONE); AT(apps + 2, 0);
+
+    /* The files of the last query stay until the answer; the highlight is on an app meanwhile. */
+    g_cfg.index_files = true;
+    wcscpy(g_win.query, L"visu"); g_win.query_len = 4;
+    update_results(&g_win);
+    EXPECT(g_win.app_rows > 0 && g_win.result_count == g_win.app_rows + 26 && row_is_stale(&g_win, g_win.app_rows));
+    EXPECT(g_win.selected == 0 && !row_is_stale(&g_win, 0));
+    add_files(0);
+    EXPECT(g_win.result_count == g_win.app_rows);
+    g_cfg.index_files = false;
+
     set_dropdown_visible(&g_win, false);
     key(VK_DOWN);
     EXPECT(g_win.dropdown_visible && g_win.selected == 1);
     #undef AT
+    #undef OPEN
 }
 
 static void CALLBACK click_tick(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)

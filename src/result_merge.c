@@ -28,7 +28,7 @@ int merge_results(const SearchResult *apps, const MergeAppInfo *app_info, int n_
     bool file_used[FILE_RESULT_MAX] = { false };
     int n = 0;
 
-    if (max_rows > MAX_RESULTS) max_rows = MAX_RESULTS;
+    if (max_rows > MERGE_MAX) max_rows = MERGE_MAX;
     if (n_apps > MAX_RESULTS) n_apps = MAX_RESULTS;
     if (n_files > FILE_RESULT_MAX) n_files = FILE_RESULT_MAX;
     for (int i = 0; i < n_files; i++) file_ok[i] = !duplicates_app(&files[i], app_info, n_apps);
@@ -55,29 +55,43 @@ int merge_results(const SearchResult *apps, const MergeAppInfo *app_info, int n_
     return n;
 }
 
-int merge_content(MergedRow *rows, int n, const bool *keep, const wchar_t *const *paths,
-                  const wchar_t *const *content_paths, int n_content, int max_rows)
+MergedSections merge_sections(const SearchResult *apps, const MergeAppInfo *app_info, int n_apps,
+                              const FileResult *files, int n_files,
+                              const wchar_t *const *docs, int n_docs, MergedRow *out)
 {
-    const int listed = n;
-    if (max_rows > MAX_RESULTS) max_rows = MAX_RESULTS;
-    for (int c = 0; c < n_content; c++) {
-        bool dup = false;
-        for (int i = 0; i < listed && !dup; i++) dup = path_eq(content_paths[c], paths[i]);
-        if (dup) continue;
-        if (n < max_rows) {
-            rows[n++] = (MergedRow){ MERGED_CONTENT, c };
-            continue;
-        }
-        if (n == listed && n > 0 && !keep[n - 1]) rows[n - 1] = (MergedRow){ MERGED_CONTENT, c };
-        break;
+    MergedRow ranked[MERGE_MAX], names[MERGE_MAX];
+    bool listed[MAX_RESULTS] = { false };
+    MergedSections m = { 0 };
+    int n_names = 0, n = merge_results(apps, app_info, n_apps, files, n_files, MERGE_MAX, ranked);
+
+    if (n_docs > MAX_RESULTS) n_docs = MAX_RESULTS;
+    for (int i = 0; i < n; i++) {
+        const MergedRow *r = &ranked[i];
+        bool app = r->kind == MERGED_APP && !(app_info && app_info[r->src].is_file);
+        const wchar_t *path = r->kind == MERGED_FILE ? files[r->src].path : app_info ? app_info[r->src].path : NULL;
+        int doc = 0;
+        while (doc < n_docs && (listed[doc] || !path_eq(docs[doc], path))) doc++;
+        if (doc < n_docs) listed[doc] = true;
+        if (app) out[m.apps++] = *r;
+        else names[n_names++] = doc < n_docs ? (MergedRow){ MERGED_CONTENT, doc } : *r;
     }
-    return n;
+    if (n > 0 && !(ranked[0].kind == MERGED_APP && !(app_info && app_info[ranked[0].src].is_file)))
+        m.best = m.apps;
+
+    MergedRow *to = out + m.apps;
+    for (int i = 0, d = 0; ; ) {
+        while (d < n_docs && listed[d]) d++;
+        if (i >= n_names && d >= n_docs) break;
+        if (i < n_names) to[m.files++] = names[i++];
+        if (d < n_docs) to[m.files++] = (MergedRow){ MERGED_CONTENT, d++ };
+    }
+    return m;
 }
 
-int merge_selection_after(bool touched, int found_index, int old_selected, int n_rows)
+int merge_selection_after(bool touched, int best, int found_index, int old_selected, int n_rows)
 {
     if (n_rows <= 0) return 0;
-    if (!touched) return 0;
+    if (!touched) return best;
     if (found_index >= 0 && found_index < n_rows) return found_index;
     if (old_selected < 0) return 0;
     return old_selected < n_rows ? old_selected : n_rows - 1;

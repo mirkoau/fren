@@ -9,6 +9,8 @@
 #define MOTION_FADE_OUT_MS   100
 #define MOTION_OPEN_MS       250   /* dropdown grows */
 #define MOTION_CLOSE_MS      150   /* dropdown shrinks */
+#define MOTION_SECTION_OPEN_MS  300   /* a section of the list unfolds, the other one folds */
+#define MOTION_SECTION_CLOSE_MS 200   /* back to both */
 #define MOTION_SELECT_MS     250   /* highlight slide */
 #define MOTION_PAGE_MS       250   /* a settings page slides in */
 #define MOTION_ICON_SWAP_MS  250

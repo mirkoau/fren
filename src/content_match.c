@@ -149,10 +149,12 @@ int content_browse(int current, int count, int steps)
     return count > 0 ? ((current + steps) % count + count) % count : 0;
 }
 
-void content_counter_text(const ContentRow *r, wchar_t *out, size_t cch)
+void content_counter_text(const ContentDoc *d, wchar_t *out, size_t cch)
 {
-    if (r->match_count == 1) swprintf_s(out, cch, L"1 match");
-    else swprintf_s(out, cch, L"%d / %d%ls", r->match + 1, r->match_count, r->match_capped ? L"+" : L"");
+    const wchar_t *more = d->capped ? L"+" : L"";
+    if (d->match_count == 1) swprintf_s(out, cch, L"1 match");
+    else if (d->browsed) swprintf_s(out, cch, L"%d / %d%ls", d->current + 1, d->match_count, more);
+    else swprintf_s(out, cch, L"%d%ls matches", d->match_count, more);
 }
 
 void content_number_text(int n, wchar_t out[16])
@@ -184,123 +186,4 @@ void content_stats_text(int indexed, int skipped, int64_t bytes, wchar_t *out, s
     if (skipped > 0) swprintf_s(skip, 40, L"%ls skipped, ", b);
     if (bytes >> 20) swprintf_s(size, 32, L"%ls MB", c);
     swprintf_s(out, cch, L"%ls file%ls indexed, %lsindex %ls", a, indexed == 1 ? L"" : L"s", skip, size);
-}
-
-/* ---- snippets ---------------------------------------------------------------- */
-
-/* The character at p; *n is its length. The text is valid UTF-8. */
-static uint32_t char_at(const char *p, const char *end, int *n)
-{
-    const unsigned char *s = (const unsigned char *)p;
-    *n = s[0] < 0x80 ? 1 : s[0] < 0xE0 ? 2 : s[0] < 0xF0 ? 3 : 4;
-    if (*n == 1 || end - p < *n) { *n = 1; return s[0]; }
-    uint32_t c = s[0] & (0xFFu >> (*n + 1));
-    for (int i = 1; i < *n; i++) c = c << 6 | (s[i] & 0x3F);
-    return c;
-}
-
-static bool is_space(uint32_t c) { return c == ' ' || c == '\n' || c == '\t' || c == 0xA0 || c == 0x2028 || c == 0x2029; }
-static bool is_combining(uint32_t c) { return (c >= 0x300 && c < 0x370) || c == 0x200D || (c >= 0xFE00 && c < 0xFE10); }
-
-/* Where the snippet starts: up to `chars` UTF-16 units before `at`, then forward to a word. */
-static const char *snippet_start(const char *text, const char *at, const char *end, int chars)
-{
-    const char *p = at;
-    bool space = false;
-    int n;
-    while (p > text) {
-        const char *q = p - 1;
-        while (q > text && ((unsigned char)*q & 0xC0) == 0x80) q--;
-        bool sp = is_space(char_at(q, end, &n));
-        int cost = sp && space ? 0 : n == 4 ? 2 : 1;   /* a run of spaces shows as one */
-        if (cost > chars) break;
-        chars -= cost;
-        space = sp;
-        p = q;
-    }
-    if (p == text || is_space(char_at(p, end, &n))) return p;
-    const char *before = p - 1;
-    while (before > text && ((unsigned char)*before & 0xC0) == 0x80) before--;
-    if (is_space(char_at(before, end, &n))) return p;
-    for (const char *q = p; q < at; q += n) if (is_space(char_at(q, end, &n))) return q;
-    while (p < at && is_combining(char_at(p, end, &n))) p += n;
-    return p;
-}
-
-static const char *snippet_end(const char *at, const char *end, int chars)
-{
-    const char *p = at, *word = NULL;
-    bool space = false;
-    int n;
-    while (p < end) {
-        bool sp = is_space(char_at(p, end, &n));
-        if (sp && !space) word = p;
-        int cost = sp && space ? 0 : n == 4 ? 2 : 1;
-        if (cost > chars) break;
-        chars -= cost;
-        space = sp;
-        p += n;
-    }
-    if (p == end) return p;
-    if (is_space(char_at(p, end, &n)) || !word) {
-        while (p < end && is_combining(char_at(p, end, &n))) p += n;
-        return p;
-    }
-    return word;
-}
-
-static bool only_space(const char *p, const char *end)
-{
-    int n;
-    for (; p < end; p += n) if (!is_space(char_at(p, end, &n))) return false;
-    return true;
-}
-
-void content_row_build(const ContentDoc *d, int before, int after, ContentRow *out)
-{
-    enum { CAP = ARRAYSIZE(out->preview), HL_CAP = ARRAYSIZE(out->hl) };
-    memset(out, 0, sizeof(*out));
-    wcscpy_s(out->path, MAX_PATH, d->path);
-    wcscpy_s(out->name, ARRAYSIZE(out->name), d->name);
-    out->match = d->current;
-    out->match_count = d->match_count;
-    out->match_capped = d->capped;
-    if (d->current < 0 || d->current >= d->match_count) return;
-
-    const char *text = d->doc.text, *end = text + d->doc.len;
-    const ContentMatch *cur = &d->matches[d->current];
-    const char *from = snippet_start(text, text + cur->off, end, before);
-    const char *to = snippet_end(text + cur->off + cur->len, end, after);
-
-    int k = d->current, n = 0, start = -1;
-    while (k > 0 && text + d->matches[k - 1].off >= from) k--;
-    if (d->current - k >= HL_CAP) k = d->current - HL_CAP + 1;
-
-    bool space = false;
-    if (from > text && !only_space(text, from)) out->preview[n++] = 0x2026;
-    int first = n, size;
-    for (const char *p = from; p < to && n < CAP - 4; p += size) {
-        uint32_t c = char_at(p, end, &size);
-        if (is_space(c)) { space = n > first; }
-        else {
-            if (space) { out->preview[n++] = L' '; space = false; }
-            if (start < 0 && k < d->match_count && p >= text + d->matches[k].off) start = n;
-            if (c >= 0x10000) {
-                out->preview[n++] = (wchar_t)(0xD7C0 + (c >> 10));
-                out->preview[n++] = (wchar_t)(0xDC00 | (c & 0x3FF));
-            } else {
-                out->preview[n++] = (wchar_t)c;
-            }
-        }
-        if (start >= 0 && (p + size >= text + d->matches[k].off + d->matches[k].len || p + size >= to || n >= CAP - 4)) {
-            if (out->hl_count < HL_CAP) {
-                out->hl[out->hl_count].start = start;
-                out->hl[out->hl_count].len = n - start;
-                out->hl[out->hl_count++].current = k == d->current;
-            }
-            start = -1;
-            k++;
-        }
-    }
-    if (to < end && !only_space(to, end)) out->preview[n++] = 0x2026;
 }

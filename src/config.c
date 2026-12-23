@@ -60,16 +60,6 @@ void config_defaults(FrenConfig *cfg)
     cfg->content_search = false;
     cfg->content_mixed = false;
     default_content_roots(cfg);
-    cfg->content_preview_before = PREVIEW_BEFORE_DEFAULT;
-    cfg->content_preview_after = PREVIEW_AFTER_DEFAULT;
-}
-
-static int preview_chars(cJSON *root, const char *key, int fallback)
-{
-    cJSON *item = cJSON_GetObjectItem(root, key);
-    if (!cJSON_IsNumber(item)) return fallback;
-    int v = item->valueint;
-    return v < PREVIEW_CHARS_MIN ? PREVIEW_CHARS_MIN : v > PREVIEW_CHARS_MAX ? PREVIEW_CHARS_MAX : v;
 }
 
 static void save_path_list(cJSON *root, const char *key, const wchar_t *paths, int count)
@@ -162,8 +152,6 @@ bool config_save(const FrenConfig *cfg)
     cJSON_AddBoolToObject(root, "content_search", cfg->content_search);
     cJSON_AddBoolToObject(root, "content_mixed", cfg->content_mixed);
     save_path_list(root, "content_roots", cfg->content_roots[0], cfg->content_root_count);
-    cJSON_AddNumberToObject(root, "content_preview_before", cfg->content_preview_before);
-    cJSON_AddNumberToObject(root, "content_preview_after", cfg->content_preview_after);
     cJSON_AddBoolToObject(root, "file_include_hidden", cfg->file_include_hidden);
 
     return json_write_file(root, path, true);
@@ -253,8 +241,6 @@ bool config_load(FrenConfig *cfg)
     if (cJSON_IsBool(item)) cfg->content_mixed = cJSON_IsTrue(item);
     n = load_path_list(root, "content_roots", cfg->content_roots[0], MAX_CONTENT_ROOTS);
     if (n >= 0) cfg->content_root_count = n;   /* no key: the default folders */
-    cfg->content_preview_before = preview_chars(root, "content_preview_before", PREVIEW_BEFORE_DEFAULT);
-    cfg->content_preview_after = preview_chars(root, "content_preview_after", PREVIEW_AFTER_DEFAULT);
 
     cJSON_Delete(root);
     return true;

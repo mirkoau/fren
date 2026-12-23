@@ -12,6 +12,8 @@
 #include "file_result.h"
 #include "content_result.h"
 #include "dpi.h"
+#include "list_layout.h"
+#include "result_merge.h"
 #include "gfx.h"
 
 typedef struct AliasData AliasData;
@@ -23,6 +25,18 @@ typedef struct BlockList BlockList;
 typedef struct LauncherWindow LauncherWindow;
 
 #include "motion.h"
+
+/* The highlight's top, height and how much it looks like a file row's (0..1). */
+typedef struct { float y, h, file; } Highlight;
+
+/* A section header at some moment. */
+#define HEAD_TEXT_CAP 32
+typedef struct {
+    HeadKind kind;
+    wchar_t  detail[HEAD_TEXT_CAP];    /* after the name */
+    wchar_t  action[HEAD_TEXT_CAP];    /* at the right */
+    float    alpha, up, offer;         /* of it all; chevron 0 down .. 1 up; of the action */
+} HeadLook;
 
 /* What a result row launches/blocks, copied at search time. results[].index is
  * a position in the live index, which a background swap can reassign to a
@@ -68,10 +82,9 @@ struct LauncherWindow {
 
     wchar_t    query[MAX_QUERY_LEN];
     int        query_len;
-    SearchResult results[MAX_RESULTS];
-    ResultTarget result_targets[MAX_RESULTS];   /* parallel to results[] */
-    int        result_count;
-    int        fit_rows;      /* rows that fit on the current monitor (0 = not placed yet) */
+    SearchResult results[MERGE_ROWS_MAX];       /* the apps, then the files */
+    ResultTarget result_targets[MERGE_ROWS_MAX];   /* parallel to results[] */
+    int        result_count, app_rows;
     int        selected;
 
     wchar_t    preview[MAX_QUERY_LEN];
@@ -82,12 +95,13 @@ struct LauncherWindow {
     wchar_t    calc_text[64];   /* formatted math result for the calc row + clipboard */
 
     /* File tier: update_results snapshots the app rows here; when the file worker's
-     * FileResultSet for file_gen arrives, merge_result_tiers rebuilds results[] from
-     * these plus the file rows (result_merge.h). */
+     * FileResultSet for file_gen arrives, rebuild_rows makes results[] from these plus the
+     * file rows (result_merge.h). Until then the previous query's files stay, so the list
+     * doesn't collapse at every keystroke. */
     SearchResult  app_results[MAX_RESULTS];
     ResultTarget  app_targets[MAX_RESULTS];
     int           app_count;
-    FileResultSet *file_set;         /* owned; NULL until the worker answers file_gen */
+    FileResultSet *file_set;         /* owned; stale while its gen isn't file_gen */
     uint32_t      file_gen;          /* bumped per keystroke; stale replies are dropped */
     bool          selection_touched; /* the user moved the highlight since the keystroke */
 
@@ -97,10 +111,9 @@ struct LauncherWindow {
     int           content_done, content_total;   /* indexing progress */
     uint32_t      content_gen;       /* bumped per question; other answers are dropped */
     ContentResultSet *content;       /* owned */
-    ContentRow    content_rows[MAX_RESULTS];     /* per document of content */
-    ContentRow    content_prev;      /* what browse_doc showed before the last step */
-    int           browse_doc;
-    MotionTween   browse_tween;      /* 0 (content_prev) .. 1 */
+    int           browse_doc;        /* its match count turns into a position: */
+    wchar_t       browse_prev[HEAD_TEXT_CAP];
+    MotionTween   browse_tween;      /* 0 (browse_prev) .. 1 */
     int           wheel_accum;
     ContentLine   line_prev;         /* what the status line said before */
     MotionTween   line_tween;        /* 0 (line_prev) .. 1 */
@@ -120,10 +133,23 @@ struct LauncherWindow {
 
     MotionTween height_tween;      /* dropdown grow/shrink, px */
     UINT_PTR    height_timer;
-    MotionTween select_tween;      /* highlight position, in rows */
-    MotionTween scroll_tween;      /* first visible row; .to is always a whole row */
-    MotionTween bar_tween;         /* scroll thumb fade-in, 0..1 */
-    int         scroll_y;          /* px scrolled in the frame being drawn (or last drawn) */
+
+    /* The list (list_layout.h, drawn by list_view.c). */
+    ListLayout  list;              /* where it is, or is going */
+    ListSection open_section;      /* the one to show whole, if it has more rows */
+    int         list_max_h;        /* window height the monitor has room for (0 = not placed yet) */
+    bool        capped[SECTION_COUNT];         /* there may be more than was looked up */
+    MotionTween view_tween;        /* 0 (view_from, head_from) .. 1 (list) */
+    SectionBox  view_from[SECTION_COUNT];
+    HeadLook    head_from[SECTION_COUNT];
+    MotionTween head_hover[SECTION_COUNT];     /* mouse on the header, 0..1 */
+    ListSection head_hot;
+    bool        mouse_inside;
+    Highlight   select_from;       /* what the highlight is still off its row by... */
+    MotionTween select_tween;      /* ...times this, 1 .. 0 */
+    MotionTween scroll_tween;      /* px, of the section that scrolls */
+    MotionTween bar_tween;         /* scroll thumb, 0..1 */
+    ListSection thumb_section;
     POINT       mouse_at;          /* screen; moves without a new position are ignored */
     MotionTween chip_tween;        /* chip row fade-in, 0..255 */
     UINT_PTR    chip_timer;

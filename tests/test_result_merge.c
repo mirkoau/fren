@@ -40,7 +40,7 @@ static int test_top_group_and_ordering(void)
         file(L"C:\\a\\exact.txt", 1000),
         file(L"C:\\a\\noext", 950),
     };
-    MergedRow out[MAX_RESULTS];
+    MergedRow out[MERGE_MAX];
     int n = merge_results(apps, NULL, 4, files, 3, 6, out);
 
     ASSERT(n == 6, "capped at max_rows");
@@ -63,7 +63,7 @@ static int test_remaining_order_and_cap(void)
     for (int i = 0; i < 6; i++) files[i] = file(L"C:\\f", 400 - i);
     files[0] = file(L"C:\\f0", 400); files[1] = file(L"C:\\f1", 399); files[2] = file(L"C:\\f2", 398);
     files[3] = file(L"C:\\f3", 397); files[4] = file(L"C:\\f4", 396); files[5] = file(L"C:\\f5", 395);
-    MergedRow out[MAX_RESULTS];
+    MergedRow out[MERGE_MAX];
     int n = merge_results(apps, NULL, 2, files, 6, 6, out);
 
     ASSERT(n == 6, "fills exactly max_rows");
@@ -99,7 +99,7 @@ static int test_dedup(void)
         file(L"C:\\program files\\foo\\FOO.exe", 800),          /* same as app icon_src */
         file(L"C:\\other\\file.txt", 700),
     };
-    MergedRow out[MAX_RESULTS];
+    MergedRow out[MERGE_MAX];
     int n = merge_results(apps, info, 2, files, 3, MAX_RESULTS, out);
     ASSERT(n == 3, "two duplicate files dropped");
     ASSERT(out[2].kind == MERGED_FILE && out[2].src == 2, "unrelated file kept");
@@ -118,42 +118,41 @@ static int test_selection(void)
     int fails = 0;
     printf("  test_selection...\n");
 
-    ASSERT(merge_selection_after(false, 3, 2, 6) == 0, "untouched: stays on the top row");
-    ASSERT(merge_selection_after(true, 3, 1, 6) == 3, "touched: follows its item");
-    ASSERT(merge_selection_after(true, -1, 4, 6) == 4, "touched, item gone: keeps index");
-    ASSERT(merge_selection_after(true, -1, 5, 3) == 2, "touched, item gone: clamped");
-    ASSERT(merge_selection_after(true, 0, 0, 0) == 0, "empty list");
+    ASSERT(merge_selection_after(false, 0, 3, 2, 6) == 0 && merge_selection_after(false, 4, 3, 2, 6) == 4, "untouched: on the best row");
+    ASSERT(merge_selection_after(true, 0, 3, 1, 6) == 3, "touched: follows its item");
+    ASSERT(merge_selection_after(true, 0, -1, 4, 6) == 4, "touched, item gone: keeps index");
+    ASSERT(merge_selection_after(true, 0, -1, 5, 3) == 2, "touched, item gone: clamped");
+    ASSERT(merge_selection_after(true, 0, 0, 0, 0) == 0, "empty list");
     return fails;
 }
 
-static int test_content(void)
+static bool row_is(const MergedRow *r, MergedKind kind, int src) { return r->kind == kind && r->src == src; }
+
+static int test_sections(void)
 {
     int fails = 0;
-    printf("  test_content...\n");
-    const wchar_t *paths[4] = { L"C:\\a.lnk", NULL, L"C:\\docs\\Tax.md", L"C:\\z.txt" };
-    const wchar_t *docs[3] = { L"c:\\DOCS\\tax.md", L"C:\\docs\\one.txt", L"C:\\docs\\two.txt" };
-    const bool none[4] = { false }, last[4] = { false, false, false, true };
-    const MergedRow start[4] = { { MERGED_APP, 0 }, { MERGED_APP, 1 }, { MERGED_FILE, 0 }, { MERGED_FILE, 1 } };
-    MergedRow r[MAX_RESULTS];
+    printf("  test_sections...\n");
+    SearchResult apps[3] = { app(1, 900, false), app(2, 850, false), app(3, 300, false) };
+    MergeAppInfo info[3] = { { L"C:\\a.lnk", L"" }, { L"C:\\docs\\plan.txt", L"", true }, { L"C:\\c.lnk", L"" } };
+    FileResult files[3] = { file(L"C:\\docs\\Tax.md", 700), file(L"c:\\A.lnk", 690), file(L"C:\\z.txt", 600) };
+    const wchar_t *docs[4] = { L"C:\\docs\\one.txt", L"c:\\DOCS\\tax.md", L"C:\\docs\\two.txt", L"C:\\c.lnk" };
+    MergedRow r[MERGE_ROWS_MAX];
 
-    memcpy(r, start, sizeof(start));
-    ASSERT(merge_content(r, 4, none, paths, docs, 3, 6) == 6 && !memcmp(r, start, sizeof(start)), "listed rows stay as they are");
-    ASSERT(r[4].kind == MERGED_CONTENT && r[4].src == 1 && r[5].src == 2, "free rows are filled, without a file listed by name");
+    MergedSections m = merge_sections(apps, info, 3, files, 3, docs, 4, r);
+    ASSERT(m.apps == 2 && row_is(&r[0], MERGED_APP, 0) && row_is(&r[1], MERGED_APP, 2), "apps in their order");
+    ASSERT(m.files == 5 && row_is(&r[2], MERGED_APP, 1), "an indexed file is with the files");
+    ASSERT(row_is(&r[3], MERGED_CONTENT, 0) && row_is(&r[5], MERGED_CONTENT, 2), "names and text take turns");
+    ASSERT(row_is(&r[4], MERGED_CONTENT, 1), "found both ways: once, as a text match, where the name ranked");
+    ASSERT(row_is(&r[6], MERGED_FILE, 2) && m.best == 0, "then what is left");
 
-    memcpy(r, start, sizeof(start));
-    ASSERT(merge_content(r, 4, none, paths, docs, 3, 4) == 4 && r[3].kind == MERGED_CONTENT && r[3].src == 1 &&
-           !memcmp(r, start, 3 * sizeof(*r)), "a full list gives its last row to the best new text match");
-    memcpy(r, start, sizeof(start));
-    ASSERT(merge_content(r, 4, last, paths, docs, 3, 4) == 4 && !memcmp(r, start, sizeof(start)), "but not a pinned one or the calculator's");
-    ASSERT(merge_content(r, 4, none, paths, docs, 1, 4) == 4 && !memcmp(r, start, sizeof(start)), "nor for a file that is listed");
-    ASSERT(merge_content(r, 4, none, paths, docs, 0, 6) == 4 && !memcmp(r, start, sizeof(start)), "nothing found: nothing changes");
-    ASSERT(merge_content(r, 0, none, paths, docs, 3, 2) == 2 && r[0].src == 0 && r[1].src == 1, "text matches alone");
-    ASSERT(merge_content(r, 0, none, paths, docs, 3, 0) == 0, "no room at all");
-
-    const wchar_t *twice[2] = { L"C:\\z.txt", L"C:\\docs\\one.txt" };
-    memcpy(r, start, sizeof(start));
-    ASSERT(merge_content(r, 4, none, paths, twice, 2, 4) == 4 && r[3].src == 1, "the row given up still counts as listed");
-    ASSERT(merge_selection_after(false, -1, 0, 4) == 0 && merge_selection_after(true, 2, 2, 6) == 2, "the highlight stays");
+    m = merge_sections(apps + 2, info + 2, 1, files, 1, NULL, 0, r);
+    ASSERT(m.apps == 1 && m.files == 1 && m.best == 1, "a better file is the best row, below the app");
+    m = merge_sections(NULL, NULL, 0, NULL, 0, docs, 4, r);
+    ASSERT(m.apps == 0 && m.files == 4 && m.best == 0 && row_is(&r[3], MERGED_CONTENT, 3), "text matches alone");
+    m = merge_sections(apps, NULL, 3, NULL, 0, NULL, 0, r);
+    ASSERT(m.apps == 3 && m.files == 0 && m.best == 0, "apps alone");
+    m = merge_sections(NULL, NULL, 0, NULL, 0, NULL, 0, r);
+    ASSERT(m.apps == 0 && m.files == 0 && m.best == 0, "nothing");
     return fails;
 }
 
@@ -165,7 +164,7 @@ int test_result_merge_run(void)
     fails += test_remaining_order_and_cap();
     fails += test_dedup();
     fails += test_selection();
-    fails += test_content();
+    fails += test_sections();
     printf("[result_merge] %d failures\n\n", fails);
     return fails;
 }

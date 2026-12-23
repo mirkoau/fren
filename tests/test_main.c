@@ -37,6 +37,7 @@ int test_svc_proto_run(void);
 int test_svc_policy_run(void);
 int test_motion_run(void);
 int test_dpi_run(void);
+int test_list_layout_run(void);
 int test_content_db_run(void);
 int test_code_tint_run(void);
 int test_preview_layout_run(void);
@@ -144,6 +145,7 @@ int main(void)
     failures += test_svc_policy_run();
     failures += test_motion_run();
     failures += test_dpi_run();
+    failures += test_list_layout_run();
     failures += test_content_db_run();
     failures += test_code_tint_run();
     failures += test_preview_layout_run();

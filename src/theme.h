@@ -48,11 +48,14 @@ typedef struct {
      * chip_name/chip_key_* alphas blend normally. */
     DWORD    chip_bg, chip_bg_hot, chip_border;
     DWORD    chip_name, chip_name_hot, chip_key_border, chip_key_text;
-    /* Document rows. *_active is the selected row (folder_active: app rows' type label too); "weak" are the matches other than the
-     * current one, which is match_text on match_fill. */
-    COLORREF folder_active, counter_active, counter, snippet_active, snippet;
-    COLORREF weak_active, weak, match_text, tag_text, doc_glyph, status_text;
-    DWORD    match_fill, tag_bg, group_divider, scroll_thumb;            /* ARGB */
+    /* File rows (type_label is their folder) and section headers. *_active is the selected
+     * row; folder_active: app rows' type label too. */
+    COLORREF file_name, folder_active, counter_active, counter, doc_glyph;
+    COLORREF section_label, section_action;
+    /* In previews: weak_active are the matches other than the current one, which is
+     * match_text on match_fill. */
+    COLORREF weak_active, match_text, tag_text, status_text;
+    DWORD    selection_fill_file, match_fill, tag_bg, scroll_thumb;      /* ARGB; tag_bg: file icons too */
     /* Document preview, for the kinds that aren't drawn on paper (PaperTheme). */
     COLORREF pv_heading, pv_body, pv_muted, pv_line_no;
     COLORREF code[7];               /* plain, keyword, string, comment, number, function, name */

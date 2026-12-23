@@ -19,12 +19,6 @@
 #define TEXT_LEFT_MARGIN    73
 #define SEPARATOR_INSET     20
 
-/* Top of result row i as the list is scrolled in this frame. */
-static inline int row_top(const LauncherWindow *win, int i)
-{
-    return layout_row_top(i, win->dpi) - win->scroll_y;
-}
-
 /* COLORREF (0x00BBGGRR) -> ARGB with the given alpha. */
 static inline DWORD argb_from(COLORREF c, DWORD alpha)
 {
@@ -38,9 +32,14 @@ static inline DWORD ink(const LauncherWindow *win, COLORREF c)
     return argb_from(c, win->color->opaque ? 0xFF : 0);
 }
 
-/* Parent folder of `path` (a drive root keeps its backslash), shortened in the
- * middle with an ellipsis to fit max_px; empty when there is no room. */
-void folder_label(GfxFont font, const wchar_t *path, int max_px, int min_px, wchar_t *out, int cap);
+static inline COLORREF color_mix(COLORREF a, COLORREF b, float k)
+{
+    #define MIX(get) (int)((float)get(a) + (float)(get(b) - get(a)) * k + 0.5f)
+    return RGB(MIX(GetRValue), MIX(GetGValue), MIX(GetBValue));
+    #undef MIX
+}
+
+#define ICON_SIZE           48    /* app icons are extracted at this size */
 
 /* The launcher's acrylic (or none) and corners, for windows shown beside it. */
 void window_apply_visual(const LauncherWindow *win, HWND hwnd);

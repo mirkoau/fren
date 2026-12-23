@@ -19,46 +19,18 @@ static void test_scale(void)
 
 static void test_launcher(void)
 {
-    static const int dpis[] = { 96, 120, 144, 168, 192, 240, 288 };
-    CHECK(layout_window_height(0, 96) == 70);
-    CHECK(layout_window_height(6, 96) == 70 + 9 + 6 * 62 + 9);
-    CHECK(layout_row_top(0, 96) == 76);
     CHECK(layout_status_height(96) == 110 && layout_status_height(144) == 165);
-    for (int d = 0; d < 7; d++) {
-        int dpi = dpis[d], h = dpi_px(RESULT_HEIGHT, dpi);
-        CHECK(layout_row_at(layout_row_top(0, dpi) - 1, 6, 6, 0, dpi) == -1);
-        CHECK(layout_row_at(layout_row_top(6, dpi), 6, 6, 0, dpi) == -1);
-        CHECK(layout_row_top(5, dpi) + h <= layout_window_height(6, dpi));
-        for (int i = 0; i < 6; i++) {      /* click bands are exactly the drawn rows */
-            CHECK(layout_row_at(layout_row_top(i, dpi), 6, 6, 0, dpi) == i);
-            CHECK(layout_row_at(layout_row_top(i, dpi) + h - 1, 6, 6, 0, dpi) == i);
-        }
-    }
-    /* a scrolled list: 4 of 20 rows showing */
-    CHECK(layout_row_at(layout_row_top(0, 96), 20, 4, 16 * 62, 96) == 16);
-    CHECK(layout_row_at(layout_row_top(4, 96) - 1, 20, 4, 16 * 62, 96) == 19);
-    CHECK(layout_row_at(layout_row_top(4, 96), 20, 4, 0, 96) == -1);       /* below the list */
-    CHECK(layout_row_at(layout_row_top(0, 96), 20, 4, 31, 96) == 0 && layout_row_at(layout_row_top(0, 96) + 31, 20, 4, 31, 96) == 1);
-    CHECK(layout_scroll_to(0, 3, 20, 4) == 0 && layout_scroll_to(0, 4, 20, 4) == 1);
-    CHECK(layout_scroll_to(5, 4, 20, 4) == 4 && layout_scroll_to(5, 6, 20, 4) == 5);
-    CHECK(layout_scroll_to(0, 19, 20, 4) == 16 && layout_scroll_to(16, 0, 20, 4) == 0);   /* wrapping */
-    CHECK(layout_scroll_to(9, 2, 3, 3) == 0 && layout_scroll_to(3, 0, 0, 0) == 0);        /* the list got shorter */
-    RECT hd = { 0, 0, 1920, 1080 }, left = { -2560, 0, 0, 1440 };
-    /* the row limit and position keep the full dropdown on screen */
-    RECT work = { 0, 0, 1920, 1032 };
-    CHECK(layout_fit_rows(10, 1032, 96) == 10);
-    CHECK(layout_fit_rows(10, layout_window_height(7, 168), 168) == 7);
-    CHECK(layout_fit_rows(3, 10, 96) == 1);
-    CHECK(layout_lift_y(388, layout_window_height(3, 96), &work) == 388);
-    CHECK(layout_lift_y(388, layout_window_height(10, 96), &work) == 1032 - 708);
-    CHECK(layout_lift_y(388, 2000, &work) == 0);
+    RECT hd = { 0, 0, 1920, 1080 }, left = { -2560, 0, 0, 1440 }, work = { 0, 0, 1920, 1032 };
+    CHECK(layout_lift_y(243, 465, &work) == 243);
+    CHECK(layout_lift_y(600, 465, &work) == 1032 - 465);
+    CHECK(layout_lift_y(243, 2000, &work) == 0);
 
     POINT p = layout_launcher_pos(&hd, 96);
-    CHECK(p.x == 660 && p.y == 388);
+    CHECK(p.x == 660 && p.y == 243);
     p = layout_launcher_pos(&hd, 120);
-    CHECK(p.x == 585 && p.y == 388);
+    CHECK(p.x == 585 && p.y == 243);
     p = layout_launcher_pos(&left, 144);
-    CHECK(p.x == -1730 && p.y == 518);
+    CHECK(p.x == -1730 && p.y == 324);
 }
 
 static void test_overlay(void)

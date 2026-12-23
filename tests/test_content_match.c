@@ -61,83 +61,6 @@ static int test_find(void)
     return fails;
 }
 
-/* The snippet with [current] and (other) matches. */
-static bool shows(const wchar_t *query, const char *text, int current, int before, int after, const wchar_t *want)
-{
-    static ContentRow r;
-    ContentDoc d = { .path = L"C:\\d\\a.txt", .name = L"a.txt", .current = current };
-    d.doc.text = (char *)text;
-    d.doc.len = strlen(text);
-    d.match_count = find_n(query, text, d.doc.len);
-    d.matches = g_m;
-    if (d.match_count < 0) return false;
-    content_row_build(&d, before, after, &r);
-    wchar_t got[1200] = L"";
-    int n = 0, len = (int)wcslen(r.preview);
-    for (int i = 0; i <= len; i++) {
-        for (int k = 0; k < r.hl_count; k++) if (r.hl[k].start + r.hl[k].len == i) got[n++] = r.hl[k].current ? L']' : L')';
-        for (int k = 0; k < r.hl_count; k++) if (r.hl[k].start == i) got[n++] = r.hl[k].current ? L'[' : L'(';
-        got[n++] = r.preview[i];
-    }
-    if (!wcscmp(got, want) && r.match == current && r.match_count == d.match_count && !wcscmp(r.name, L"a.txt")) return true;
-    printf("    got ");
-    for (int i = 0; got[i]; i++) printf(got[i] < 127 ? "%c" : "<%x>", got[i]);
-    printf("\n");
-    return false;
-}
-
-static int test_snippets(void)
-{
-    int fails = 0;
-    printf("  test_snippets...\n");
-    static const char T[] = "The quick brown fox jumps over the lazy dog near the river";
-    ASSERT(shows(L"fox", T, 0, 10, 12, L"\x2026" L"brown [fox] jumps over\x2026"), "cut at words");
-    ASSERT(shows(L"fox", T, 0, 100, 100, L"The quick brown [fox] jumps over the lazy dog near the river"), "the whole text");
-    ASSERT(shows(L"the", T, 0, 10, 15, L"[The] quick brown\x2026"), "at the start");
-    ASSERT(shows(L"river", T, 0, 9, 10, L"\x2026near the [river]"), "at the end");
-    ASSERT(shows(L"the", T, 1, 6, 28, L"\x2026" L"over [the] lazy dog near (the) river"), "other matches nearby are weak");
-    ASSERT(shows(L"\"b c\"", "a\n\n\tb \n c   d", 0, 9, 9, L"a [b c] d"), "whitespace collapses");
-    ASSERT(shows(L"xx", "aaaaaaaaaaaaaaaaaaaa-xx-bbbbbbbbbbbbbbbbbbbb", 0, 5, 5, L"\x2026" L"aaaa-[xx]-bbbb\x2026"), "no spaces to cut at");
-    ASSERT(shows(L"xx", "\xF0\x9F\x98\x80\xF0\x9F\x98\x80\xF0\x9F\x98\x80xx\xF0\x9F\x98\x80\xF0\x9F\x98\x80\xF0\x9F\x98\x80", 0, 3, 3,
-                 L"\x2026\xD83D\xDE00[xx]\xD83D\xDE00\x2026"), "surrogate pairs stay whole");
-    ASSERT(shows(L"xx", "aae\xCC\x81-xx", 0, 2, 9, L"\x2026-[xx]"), "a cut doesn't strand an accent");
-
-    size_t n = 4u << 20;
-    char *line = (char *)malloc(n + 1);
-    if (!line) return fails + 1;
-    memset(line, 'y', n);
-    line[n] = 0;
-    memcpy(line + n / 2, " needle ", 8);
-    LARGE_INTEGER f, a, b;
-    static ContentRow r;
-    ContentDoc d = { .doc.text = line, .doc.len = n };
-    d.match_count = find_n(L"needle", line, n);
-    d.matches = g_m;
-    ASSERT(d.match_count == 1 && g_m[0].off == n / 2 + 1, "found in one 4 MB line");
-    QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&a);
-    content_row_build(&d, 300, 300, &r);
-    QueryPerformanceCounter(&b);
-    ASSERT((b.QuadPart - a.QuadPart) * 1000 / f.QuadPart < 5, "its snippet is quick");
-    ASSERT(r.hl_count == 1 && !wcsncmp(r.preview + r.hl[0].start, L"needle", 6), "and right");
-    free(line);
-
-    char *dense = (char *)malloc(2001);
-    if (!dense) return fails + 1;
-    for (int i = 0; i < 1000; i++) memcpy(dense + i * 2, "x ", 2);
-    dense[2000] = 0;
-    d.doc.text = dense;
-    d.doc.len = 2000;
-    d.match_count = find_n(L"x", dense, 2000);
-    d.current = 500;
-    content_row_build(&d, 300, 300, &r);
-    int cur = 0;
-    for (int i = 0; i < r.hl_count; i++) cur += r.hl[i].current;
-    ASSERT(r.hl_count == 32 && cur == 1, "the current match is among the 32 highlights");
-    free(dense);
-    return fails;
-}
-
 static int test_labels(void)
 {
     int fails = 0;
@@ -145,15 +68,21 @@ static int test_labels(void)
     printf("  test_labels...\n");
     ASSERT(content_browse(0, 3, 1) == 1 && content_browse(2, 3, 1) == 0 && content_browse(0, 3, -1) == 2, "browsing wraps");
     ASSERT(content_browse(1, 3, -5) == 2 && content_browse(0, 1, 1) == 0 && content_browse(0, 0, 1) == 0, "by any number");
-    ContentRow r = { .match = 2, .match_count = 17 };
+    ContentDoc r = { .current = 2, .match_count = 17 };
+    content_counter_text(&r, s, 64);
+    ASSERT(!wcscmp(s, L"17 matches"), "how many");
+    r.browsed = true;
     content_counter_text(&r, s, 64);
     ASSERT(!wcscmp(s, L"3 / 17"), "counter");
-    r.match = 0; r.match_count = 1;
+    r.current = 0; r.match_count = 1;
     content_counter_text(&r, s, 64);
     ASSERT(!wcscmp(s, L"1 match"), "one match");
-    r.match_count = 1000; r.match_capped = true;
+    r.match_count = 1000; r.capped = true;
     content_counter_text(&r, s, 64);
     ASSERT(!wcscmp(s, L"1 / 1000+"), "capped");
+    r.browsed = false;
+    content_counter_text(&r, s, 64);
+    ASSERT(!wcscmp(s, L"1000+ matches"), "how many, capped");
     content_progress_text(1240, 5000, s, 64);
     ASSERT(!wcscmp(s, L"\x00B7 indexing 1,240 of 5,000"), "progress");
     content_progress_text(7, 1234567, s, 64);
@@ -173,7 +102,6 @@ int test_content_match_run(void)
     printf("[content_match]\n");
     ASSERT(sqlite3_open(":memory:", &g_db) == SQLITE_OK, "sqlite");
     fails += test_find();
-    fails += test_snippets();
     fails += test_labels();
     sqlite3_close(g_db);
     printf("[content_match] %d failures\n\n", fails);

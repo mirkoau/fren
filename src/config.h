@@ -11,12 +11,6 @@
 #define MAX_CONTENT_ROOTS 16
 #define FREQ_COUNT 6
 
-/* Characters of a text match's snippet before and after the match. */
-#define PREVIEW_CHARS_MIN      20
-#define PREVIEW_CHARS_MAX      300
-#define PREVIEW_BEFORE_DEFAULT 24    /* the row shows one line of about 75 */
-#define PREVIEW_AFTER_DEFAULT  120
-
 typedef enum {
     FREQ_EVERY_5_MIN = 0,   /* those under an hour only exist in old configs: loaded as every hour */
     FREQ_EVERY_15_MIN,
@@ -54,7 +48,6 @@ typedef struct {
     bool content_mixed;         /* also in normal results, without the leading '?' */
     wchar_t content_roots[MAX_CONTENT_ROOTS][MAX_PATH];   /* count 0 = nothing is indexed */
     int content_root_count;
-    int content_preview_before, content_preview_after;
 } FrenConfig;
 
 bool config_get_path(wchar_t *buf, int buf_len);
