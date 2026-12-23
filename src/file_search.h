@@ -22,6 +22,8 @@
 #define FILE_SCORE_HIDDEN_PENALTY 100
 #define FILE_SCORE_DEPTH_PENALTY    2  /* per ancestor, capped at FILE_SCORE_DEPTH_CAP */
 #define FILE_SCORE_DEPTH_CAP       60
+#define FILE_SCORE_SYSTEM_PCT      65  /* % of the score kept inside a system folder: an exact name
+                                        * there ranks below a prefix match elsewhere */
 
 typedef struct FileHit {
     uint32_t rec;

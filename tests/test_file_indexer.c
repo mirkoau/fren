@@ -20,6 +20,23 @@ static void touch(const wchar_t *dir, const wchar_t *name)
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
 }
 
+/* tie_00 .. tie_29 score the same; the higher the number, the newer the file. */
+#define TIES 30
+static void tie_files(const wchar_t *dir, bool create)
+{
+    for (int i = 0; i < TIES; i++) {
+        wchar_t p[MAX_PATH];
+        swprintf(p, MAX_PATH, L"%ls\\tie_%02d.txt", dir, i);
+        if (!create) { DeleteFileW(p); continue; }
+        HANDLE h = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        ULONGLONG t = 132000000000000000ULL + (ULONGLONG)i * 864000000000ULL;
+        FILETIME ft = { (DWORD)t, (DWORD)(t >> 32) };
+        SetFileTime(h, NULL, NULL, &ft);
+        CloseHandle(h);
+    }
+}
+
 /* Best hit path for query, empty if none. */
 static bool top_path(const wchar_t *q, wchar_t *out)
 {
@@ -80,6 +97,7 @@ static int test_indexer_and_worker(void)
     CreateDirectoryW(sub, NULL);
     touch(dir, L"alpha_report.txt");
     touch(sub, L"beta_notes.txt");
+    tie_files(dir, true);
 
     FileIndexerOpts *o = (FileIndexerOpts *)calloc(1, sizeof(FileIndexerOpts));
     if (!o) return 1;
@@ -117,6 +135,12 @@ static int test_indexer_and_worker(void)
     file_search_submit(L"alpha_rx", 9);
     ASSERT(pump_for_gen(9, 5000) && g_got->count == 0, "refinement to nothing is empty");
 
+    file_search_submit(L"tie_", 10);
+    ASSERT(pump_for_gen(10, 5000) && g_got->count == FILE_RESULT_MAX, "ties fill the rows");
+    ASSERT(g_got && wcscmp(g_got->rows[0].name, L"tie_29.txt") == 0 &&
+           wcscmp(g_got->rows[FILE_RESULT_MAX - 1].name, L"tie_04.txt") == 0,
+           "ties are newest first, also those past the last row");
+
     file_search_worker_stop();
     free(g_got);
     g_got = NULL;
@@ -127,6 +151,7 @@ static int test_indexer_and_worker(void)
     ASSERT(GetFileAttributesW(state) != INVALID_FILE_ATTRIBUTES, "files.bin written on stop");
 
     DeleteFileW(state);
+    tie_files(dir, false);
     swprintf(p, MAX_PATH, L"%ls\\alpha_report.txt", dir);
     DeleteFileW(p);
     swprintf(p, MAX_PATH, L"%ls\\beta_notes.txt", sub);

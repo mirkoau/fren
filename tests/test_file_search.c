@@ -103,6 +103,33 @@ static int test_name_tiers(void)
     return fails;
 }
 
+static int test_system_folders(void)
+{
+    int fails = 0;
+    printf("  test_system_folders...\n");
+    FileStore fs;
+    FileHit h[8];
+    fs_init(&fs);
+    uint32_t c = add(&fs, FS_NONE, L"C:\\", FILE_REC_DIR);
+    uint32_t pd = add(&fs, c, L"ProgramData", FILE_REC_DIR);
+    uint32_t sys = add(&fs, pd, L"notes.dat", 0);
+    uint32_t mine = add(&fs, add(&fs, c, L"Users", FILE_REC_DIR), L"notesold.pdf", 0);
+    uint32_t nested = add(&fs, add(&fs, add(&fs, c, L"src", FILE_REC_DIR), L"Windows", FILE_REC_DIR), L"notes.c", 0);
+    uint32_t root = add(&fs, FS_NONE, L"D:\\x", FILE_REC_DIR);
+    uint32_t chosen = add(&fs, add(&fs, root, L"Windows", FILE_REC_DIR), L"notes.h", 0);
+
+    int n = file_search_run(&fs, L"notes", h, 8, NULL);
+    ASSERT(n == 4 && h[3].rec == sys && h[2].rec == mine, "exact name in ProgramData ranks below a prefix match");
+    ASSERT(n == 4 && h[3].score == (FILE_SCORE_EXACT_NOEXT - 4) * FILE_SCORE_SYSTEM_PCT / 100, "system folder score");
+    int i = find_hit(h, n, nested), j = find_hit(h, n, chosen);
+    ASSERT(i >= 0 && h[i].score == FILE_SCORE_EXACT_NOEXT - 6, "a deeper folder called Windows is not demoted");
+    ASSERT(j >= 0 && h[j].score == FILE_SCORE_EXACT_NOEXT - 4, "nor one under a chosen folder");
+    n = file_search_run(&fs, L"programdata", h, 8, NULL);
+    ASSERT(n == 1 && h[0].rec == pd && h[0].score > FILE_SCORE_EXACT, "the folder itself is not demoted");
+    fs_free(&fs);
+    return fails;
+}
+
 static int test_multi_term_and_path(void)
 {
     int fails = 0;
@@ -290,6 +317,7 @@ int test_file_search_run(void)
     int fails = 0;
     printf("[file_search]\n");
     fails += test_name_tiers();
+    fails += test_system_folders();
     fails += test_multi_term_and_path();
     fails += test_hooks_and_cancel();
     fails += test_refine_equivalence();

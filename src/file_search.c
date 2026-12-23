@@ -83,6 +83,17 @@ static int name_term_score(const wchar_t *f, int n, uint16_t flags, const wchar_
     return best;
 }
 
+/* Folded names of the folders at the top of a drive that hold Windows' own files. */
+static bool is_system_folder(const wchar_t *f, int n)
+{
+    static const wchar_t *const names[] = {
+        L"windows", L"windows.old", L"programdata", L"$recycle.bin", L"system volume information"
+    };
+    for (int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++)
+        if ((int)wcslen(names[i]) == n && wmemcmp(f, names[i], (size_t)n) == 0) return true;
+    return false;
+}
+
 /* Returns the final score, or NO_MATCH. */
 static int eval_rec(const FileStore *fs, uint32_t rec, const Query *q, wchar_t *pathbuf)
 {
@@ -116,12 +127,21 @@ static int eval_rec(const FileStore *fs, uint32_t rec, const Query *q, wchar_t *
     }
 
     int depth = 0;
-    for (uint32_t p = r->parent; p != FS_NONE; p = fs->recs[p].parent) depth++;
+    uint32_t root = rec, top = rec;   /* top: the ancestor (or rec) directly under the root */
+    for (uint32_t p = r->parent; p != FS_NONE; p = fs->recs[p].parent) {
+        depth++;
+        top = root;
+        root = p;
+    }
     int pen = depth * FILE_SCORE_DEPTH_PENALTY;
     if (pen > FILE_SCORE_DEPTH_CAP) pen = FILE_SCORE_DEPTH_CAP;
     int score = min_score - pen;
     if ((r->flags & FILE_REC_DIR) && min_name == FILE_SCORE_EXACT) score += FILE_SCORE_DIR_BONUS;
     if (r->flags & (FILE_REC_HIDDEN | FILE_REC_SYSTEM)) score -= FILE_SCORE_HIDDEN_PENALTY;
+    /* Only under a drive root: a folder the user chose to index is never demoted. */
+    if (top != rec && fs->recs[root].name_len == 3 && fs_name(fs, root)[1] == L':' &&
+        is_system_folder(fs_folded_name(fs, top), fs->recs[top].name_len))
+        score = score * FILE_SCORE_SYSTEM_PCT / 100;
     return score;
 }
 

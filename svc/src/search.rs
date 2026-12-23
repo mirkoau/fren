@@ -23,6 +23,10 @@ const DIR_BONUS: i32 = 50;
 const HIDDEN_PENALTY: i32 = 100;
 const DEPTH_PENALTY: i32 = 2;
 const DEPTH_CAP: i32 = 60;
+/// Percentage of the score kept inside one of `SYSTEM_FOLDERS`.
+const SYSTEM_PCT: i32 = 65;
+/// Folded names of the folders at the top of a drive that hold Windows' own files.
+const SYSTEM_FOLDERS: [&str; 5] = ["windows", "windows.old", "programdata", "$recycle.bin", "system volume information"];
 
 const SPACE: u16 = b' ' as u16;
 const TAB: u16 = b'\t' as u16;
@@ -100,6 +104,10 @@ fn name_score(f: &[u16], is_dir: bool, t: &[u16], alnum: &Alnum) -> Option<i32> 
     best
 }
 
+fn is_system_folder(f: &[u16]) -> bool {
+    SYSTEM_FOLDERS.iter().any(|n| n.encode_utf16().eq(f.iter().copied()))
+}
+
 fn eval(s: &Store, rec: u32, r: &store::Rec, q: &Query, alnum: &Alnum, path: &mut Vec<u16>) -> Option<i32> {
     if r.flags & store::DELETED != 0 {
         return None;
@@ -123,9 +131,12 @@ fn eval(s: &Store, rec: u32, r: &store::Rec, q: &Query, alnum: &Alnum, path: &mu
         }
     }
     let mut penalty = 0;
+    // `top` is the ancestor (or the record itself) directly under the root.
+    let (mut root, mut top) = (rec, rec);
     let mut p = r.parent;
-    while p != NONE && penalty < DEPTH_CAP {
-        penalty += DEPTH_PENALTY;
+    while p != NONE {
+        penalty = DEPTH_CAP.min(penalty + DEPTH_PENALTY);
+        (top, root) = (root, p);
         p = s.recs()[p as usize].parent;
     }
     score -= penalty;
@@ -134,6 +145,15 @@ fn eval(s: &Store, rec: u32, r: &store::Rec, q: &Query, alnum: &Alnum, path: &mu
     }
     if r.flags & (store::HIDDEN | store::SYSTEM) != 0 {
         score -= HIDDEN_PENALTY;
+    }
+    // Only under a drive root ("C:\\"), as in file_search.c.
+    let root_name = s.folded(&s.recs()[root as usize]);
+    if top != rec
+        && root_name.len() == 3
+        && root_name[1] == u16::from(b':')
+        && is_system_folder(s.folded(&s.recs()[top as usize]))
+    {
+        score = score * SYSTEM_PCT / 100;
     }
     Some(score)
 }

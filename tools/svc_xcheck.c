@@ -150,6 +150,11 @@ static void gen_search(const wchar_t *dir)
         fs_add(&fs, FS_NONE, root, (int)wcslen(root), FILE_REC_DIR);
         uint32_t dirs[4000], nd = 1;
         dirs[0] = 0;
+        if (s < 2) {   /* system folders: demoted under C:\, not under a chosen root */
+            dirs[nd++] = fs_add(&fs, 0, L"Windows", 7, FILE_REC_DIR);
+            dirs[nd++] = fs_add(&fs, 0, L"ProgramData", 11, FILE_REC_DIR);
+            dirs[nd++] = fs_add(&fs, 1, L"Windows", 7, FILE_REC_DIR);
+        }
         while (fs.count < sizes[s]) {
             wchar_t nm[300];
             int len = make_name(nm);

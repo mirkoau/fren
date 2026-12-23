@@ -12,6 +12,8 @@
 #define CHUNK_K          FILE_SEARCH_ADJUST_TOP
 #define PARALLEL_MIN_DEFAULT 100000   /* records; below this a single scan beats the dispatch */
 #define HIDDEN_SCORE     (-1000000)
+#define TIE_ROWS_MAX     100          /* candidates kept when a tie runs past the last row */
+#define TIE_BUDGET_MS    40           /* for reading dates; later ties keep index order */
 
 volatile LONG g_file_query_gen = 0;
 
@@ -161,13 +163,21 @@ static int scan(const FileStore *fs, const wchar_t *q, LONG internal, uint32_t e
     return na;
 }
 
-/* Result rows for scored hits (best first); hidden-penalty sentinels are dropped. */
-static FileResultSet *make_set(const FileStore *fs, const FileHit *hits, int n)
+typedef struct Candidates {
+    int        n;
+    FileResult rows[TIE_ROWS_MAX];
+} Candidates;
+
+/* Rows for scored hits (best first), plus those tied with the last one that fits;
+ * hidden-penalty sentinels are dropped. */
+static Candidates *collect_rows(const FileStore *fs, const FileHit *hits, int n)
 {
-    FileResultSet *set = (FileResultSet *)calloc(1, sizeof(FileResultSet));
-    for (int i = 0; set && i < n && set->count < FILE_RESULT_MAX; i++) {
+    Candidates *c = (Candidates *)malloc(sizeof(Candidates));
+    if (c) c->n = 0;
+    for (int i = 0; c && i < n && c->n < TIE_ROWS_MAX; i++) {
         if (hits[i].score <= HIDDEN_SCORE / 2) continue;
-        FileResult *r = &set->rows[set->count];
+        if (c->n >= FILE_RESULT_MAX && hits[i].score != c->rows[FILE_RESULT_MAX - 1].score) break;
+        FileResult *r = &c->rows[c->n];
         const FileRec *fr = &fs->recs[hits[i].rec];
         if (fs_full_path(fs, hits[i].rec, r->path, MAX_PATH) < 0) continue;
         int nl = fr->name_len < 259 ? fr->name_len : 259;
@@ -175,8 +185,45 @@ static FileResultSet *make_set(const FileStore *fs, const FileHit *hits, int n)
         r->name[nl] = L'\0';
         r->score = hits[i].score;
         r->is_dir = (fr->flags & FILE_REC_DIR) != 0;
-        set->count++;
+        c->n++;
     }
+    return c;
+}
+
+static ULONGLONG modified_time(const wchar_t *path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &d)) return 0;
+    return ((ULONGLONG)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime;
+}
+
+/* Orders rows with equal scores by most recently modified and frees c. Reads the disk,
+ * so never call it under the index lock. */
+static FileResultSet *make_set(Candidates *c, LONG internal)
+{
+    FileResultSet *set = c ? (FileResultSet *)calloc(1, sizeof(FileResultSet)) : NULL;
+    ULONGLONG start = GetTickCount64();
+    bool in_time = true;
+
+    for (int a = 0, b; set && a < c->n && set->count < FILE_RESULT_MAX; a = b) {
+        ULONGLONG when[TIE_ROWS_MAX];
+        int order[TIE_ROWS_MAX];
+        for (b = a + 1; b < c->n && c->rows[b].score == c->rows[a].score; b++) { }
+        int n = b - a;
+        for (int i = 0; i < n; i++) order[i] = a + i;
+        for (int i = 0; n > 1 && in_time && i < n; i++) {
+            when[i] = modified_time(c->rows[a + i].path);
+            in_time = internal == g_file_query_gen && GetTickCount64() - start < TIE_BUDGET_MS;
+        }
+        for (int i = 1; in_time && i < n; i++) {
+            int o = order[i], j = i;
+            while (j > 0 && when[order[j - 1] - a] < when[o - a]) { order[j] = order[j - 1]; j--; }
+            order[j] = o;
+        }
+        for (int i = 0; i < n && set->count < FILE_RESULT_MAX; i++)
+            set->rows[set->count++] = c->rows[order[i]];
+    }
+    free(c);
     return set;
 }
 
@@ -245,9 +292,9 @@ static void rescore_rows(const wchar_t *q, const SvcRow *rows, int n,
     }
     AdjustCtx ctx = { w.usage, w.include_hidden != 0 };
     na = file_search_adjust(&sc, all, na, SVC_MAX_ROWS, adjust_score, &ctx);
-    FileResultSet *set = make_set(&sc, all, na);
+    Candidates *rows_out = collect_rows(&sc, all, na);
     fs_free(&sc);
-    post_set(set, ui_gen, internal);
+    post_set(make_set(rows_out, internal), ui_gen, internal);
 }
 
 #ifndef FREN_TESTS
@@ -286,14 +333,14 @@ static void run_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
     const FileStore *fs = file_indexer_lock_read(&epoch);
     FileHit hits[CHUNK_K];
     FileMatchList list = { 0 };
-    FileResultSet *set = NULL;
+    Candidates *cand = NULL;
     uint32_t store_gen = fs->generation;
 
     int n = scan(fs, q, internal, epoch, hits, &list);
     if (n >= 0) {
         AdjustCtx ctx = { w.usage, w.include_hidden != 0 };
         n = file_search_adjust(fs, hits, n, CHUNK_K, adjust_score, &ctx);
-        set = make_set(fs, hits, n);
+        cand = collect_rows(fs, hits, n);
     }
     file_indexer_unlock_read();
 
@@ -305,7 +352,7 @@ static void run_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
     prev_set(q, &list, epoch, store_gen);
     file_match_list_free(&list);
 
-    post_set(set, ui_gen, internal);
+    post_set(make_set(cand, internal), ui_gen, internal);
 }
 
 static DWORD WINAPI worker_proc(LPVOID unused)
