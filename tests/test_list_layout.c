@@ -94,7 +94,8 @@ static void test_location(void)
     CHECK(located(L"C:\\Users\\Sam\\Documents\\Finance\\a.docx", L"Documents\\Finance"));
     CHECK(located(L"c:\\users\\sam\\Downloads\\a.pdf", L"Downloads"));
     CHECK(located(L"C:\\Users\\Sam\\repos\\ledger\\src\\a.py", L"ledger\\src"));
-    CHECK(located(L"C:\\Users\\Sam\\a.txt", L"C:\\Users\\Sam"));
+    CHECK(located(L"C:\\Users\\Sam\\a.txt", L"Users\\Sam"));
+    CHECK(located(L"C:\\Windows\\Fonts\\a.ttf", L"Windows\\Fonts"));
     CHECK(located(L"C:\\Users\\Samuel\\x\\a.txt", L"Samuel\\x"));
     CHECK(located(L"D:\\a.txt", L"D:\\"));
     CHECK(located(L"D:\\Work\\a.txt", L"D:\\Work"));

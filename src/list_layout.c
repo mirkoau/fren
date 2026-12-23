@@ -171,8 +171,7 @@ void list_location(const wchar_t *path, const wchar_t *profile, wchar_t *out, si
     int names = 0;
     for (const wchar_t *p = end; p > from; p--)
         if (p[-1] == L'\\' && ++names == 2) {
-            /* What is left of a drive's or share's top folder is worth its few characters. */
-            if (p - from > 3 || from != path) from = p;
+            from = p;
             break;
         }
     size_t len = (size_t)(end - from);
