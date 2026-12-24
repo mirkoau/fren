@@ -17,7 +17,7 @@ It's a native Windows program written in C, and the whole app is about 2.6 MB. E
 | Program Files | Apps that forgot to add themselves to the Start menu |
 | Steam | Your installed games |
 | Windows tools | Settings pages, Control Panel, Task Manager and similar |
-| Files and folders | Names on all fixed drives, or only the folders you choose. `node_modules` is skipped |
+| Files and folders | Names on all fixed drives, or only the folders you choose |
 | Document text | Word, Excel, PowerPoint, PDF, EPUB, HTML, Markdown, CSV, plain text and source code |
 
 Can't remember what a file was called? Start with a `?` and type something you remember from the text, like `?invoice 2024`. fren shows you the documents and a preview of each match. To do this it keeps a copy of the text in your Windows profile, and that copy is not encrypted.
