@@ -17,7 +17,7 @@ It's a native Windows program written in C, and the whole app is about 2.6 MB. E
 | Program Files | Apps that forgot to add themselves to the Start menu |
 | Steam | Your installed games |
 | Windows tools | Settings pages, Control Panel, Task Manager and similar |
-| Files and folders | Names on all fixed drives, or only the folders you choose |
+| Files and folders | Names on all fixed drives, or only the folders you choose. `node_modules` is skipped |
 | Document text | Word, Excel, PowerPoint, PDF, EPUB, HTML, Markdown, CSV, plain text and source code |
 
 Can't remember what a file was called? Start with a `?` and type something you remember from the text, like `?invoice 2024`. fren shows you the documents and a preview of each match. To do this it keeps a copy of the text in your Windows profile, and that copy is not encrypted.
@@ -65,21 +65,31 @@ Corners can be round or sharp. Here are both in Charcoal:
 
 fren spends most of its time asleep. Windows wakes it up when an app or a file changes, and then it only looks at what changed. It also saves its list to disk, so you can search right after a restart.
 
-Each file on the list takes up about 120 bytes of memory. Icons are loaded when you first see them, and the text of your documents stays on disk.
+The list of your files lives on disk too. Windows loads the parts a search needs and can take that memory back whenever something else wants it. Icons are loaded when you first see them, and the text of your documents stays on disk.
 
-This was measured on one PC with about 750,000 files and folders, with document search on:
+This is how fren compares with other launchers on the same PC, all sitting idle:
+
+| | RAM in use | Memory reserved |
+|---|---|---|
+| **fren** | **15 MB** | **30 MB** |
+| Command Palette 0.14 (PowerToys) | 49 to 135 MB | 159 MB |
+| Flow Launcher 2.1.4 | 18 to 61 MB | 83 MB |
+| **fren with the search service** | **about 153 MB** | **about 300 MB** |
+| Raycast 2.18.1 | 280 to 390 MB | 430 to 564 MB |
+
+RAM in use is the memory only that app uses. It drops when Windows moves an idle app out of the way, so some apps have a range. For fren, up to about 25 MB of the file list can be in RAM on top of this after a search.
+
+fren had about 760,000 files and folders on its list, with document search on. Flow Launcher and Command Palette use the Windows Search index, which had about 10,500 files. Raycast had about 21,000 entries and was not fully set up. The numbers were taken at different times on one day in December 2026, so yours will differ.
+
+The search service is optional and makes file search faster. It keeps its own list in memory, which is where the extra goes.
+
+Some other numbers from the same PC:
 
 | | |
 |---|---|
 | CPU when idle | under 0.1% (12-thread processor, over 50 seconds) |
-| RAM in use (working set) | about 165 MB |
-| Memory reserved (private) | about 263 MB, of which about 90 MB is the file list |
-| Drawing the launcher | about 1 ms |
+| Opening the launcher | about 16 ms |
 | Key press to document results | 24 ms or less for 95% of key presses, with 10,000 test documents |
-
-There is also an optional service that makes file search faster. It keeps its own list and used about 145 MB more on the same PC.
-
-If you want fren to use less memory, give it fewer folders to search or turn file search off.
 
 ## Keys
 
