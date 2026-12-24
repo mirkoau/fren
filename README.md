@@ -1,6 +1,6 @@
 <p align="center"><img src="res/fren.png" width="96" alt=""></p>
 <h1 align="center">fren</h1>
-<p align="center">Your friendly launcher for Windows.</p>
+<p align="center">A small, fast launcher for Windows. Press <b>Alt+Space</b>, type, press <b>Enter</b>.</p>
 
 ![fren searching inside documents](assets/glass_default.png)
 
