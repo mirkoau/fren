@@ -71,17 +71,17 @@ This is how fren compares with other launchers on the same PC, all sitting idle:
 
 | | RAM in use | Memory reserved |
 |---|---|---|
-| **fren** | **15 MB** | **30 MB** |
+| **fren**, searching file names and inside documents | **15 MB** | **30 MB** |
 | Command Palette 0.14 (PowerToys) | 49 to 135 MB | 159 MB |
 | Flow Launcher 2.1.4 | 18 to 61 MB | 83 MB |
-| **fren with the search service** | **about 153 MB** | **about 300 MB** |
+| **fren** with the optional file name service | **about 153 MB** | **about 300 MB** |
 | Raycast 2.18.1 | 280 to 390 MB | 430 to 564 MB |
 
 RAM in use is the memory only that app uses. It drops when Windows moves an idle app out of the way, so some apps have a range. For fren, up to about 25 MB of the file list can be in RAM on top of this after a search.
 
-fren had about 760,000 files and folders on its list, with document search on. Flow Launcher and Command Palette use the Windows Search index, which had about 10,500 files. Raycast had about 21,000 entries and was not fully set up. The numbers were taken at different times on one day in December 2026, so yours will differ.
+fren had about 760,000 files and folders on its list. Flow Launcher and Command Palette use the Windows Search index, which had about 10,500 files. Raycast had about 21,000 entries and was not fully set up. The numbers were taken at different times on one day in December 2026, so yours will differ.
 
-The search service is optional and makes file search faster. It keeps its own list in memory, which is where the extra goes.
+You don't need the service to search inside documents: fren does that itself, and it was on in both rows. The service only looks up file names, using the list Windows keeps of every change on a drive. It holds its own copy of the file names in memory, which is where the extra goes.
 
 Some other numbers from the same PC:
 
@@ -124,7 +124,7 @@ cmake --build build --config Release --target fren_tests
 ./build/Release/fren_tests.exe
 ```
 
-If you have Rust 1.90 or later, the build also makes `fren_svc.exe`, the optional file search service.
+If you have Rust 1.90 or later, the build also makes `fren_svc.exe`, the optional file name service.
 
 ## Thanks to
 
