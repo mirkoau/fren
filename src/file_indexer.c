@@ -8,6 +8,7 @@
 
 #define FLUSH_MS       250
 #define SAVE_MS        (10 * 60 * 1000)
+#define COMPACT_MS     (30 * 1000)   /* sooner when many records are deleted, but not in a loop */
 #define EVENT_CAP      200000
 #define MAX_DIR_JOBS   64
 
@@ -49,6 +50,7 @@ typedef struct DirJob {
 
 static struct {
     FileStore         store;
+    FileImage         image;          /* the files.bin the store is mapped from */
     SRWLOCK           lock;
     volatile LONG     epoch;
     FileIndexerOpts   opts;
@@ -149,19 +151,17 @@ static void evl_free(EvList *l)
 static void refind_roots(void)
 {
     for (int i = 0; i < g.n_roots; i++) g.roots[i].rec = FS_NONE;
-    size_t plen[FILE_INDEXER_MAX_ROOTS];
-    for (int i = 0; i < g.n_roots; i++) plen[i] = wcslen(g.roots[i].path);
     for (uint32_t r = 0; r < g.store.count; r++) {
-        const FileRec *fr = &g.store.recs[r];
-        if (fr->parent != FS_NONE || (fr->flags & FILE_REC_DELETED)) continue;
+        if (fs_rec(&g.store, r)->parent != FS_NONE || fs_deleted(&g.store, r)) continue;
+        wchar_t name[FS_NAME_MAX];
+        fs_name(&g.store, r, name, FS_NAME_MAX);
         for (int i = 0; i < g.n_roots; i++) {
-            if (fr->name_len == plen[i] &&
-                _wcsnicmp(fs_name(&g.store, r), g.roots[i].path, plen[i]) == 0)
-                g.roots[i].rec = r;
+            if (_wcsicmp(name, g.roots[i].path) == 0) g.roots[i].rec = r;
         }
     }
 }
 
+/* Without a working files.bin only; normally do_save drops the deleted records. */
 static void compact_if_needed(void)
 {
     if (!fs_needs_compact(&g.store)) return;
@@ -181,42 +181,48 @@ static bool state_path(wchar_t *out)
     return file_data_path(L"files.bin", out, MAX_PATH);
 }
 
+/* Folds the recent changes into a new files.bin and continues from that: it saves, drops
+ * deleted records and empties the heap part in one go. This thread is the only one that
+ * changes the store, so it can be read and written out without holding the lock. */
 static void do_save(void)
 {
-    FileRootMeta metas[FILE_INDEXER_MAX_ROOTS];
+    static FileRootMeta metas[FILE_PERSIST_MAX_ROOTS];
     int nm = 0;
-    FileStore snap = { 0 };
+    wchar_t path[MAX_PATH];
+    FileStore fresh;
 
-    /* Copy under the shared lock (memory only); serialize and write outside it. */
-    AcquireSRWLockShared(&g.lock);
-    snap.count = g.store.count;
-    snap.names_len = g.store.names_len;
-    snap.recs = (FileRec *)malloc((size_t)(snap.count ? snap.count : 1) * sizeof(FileRec));
-    snap.names = (wchar_t *)malloc((size_t)(snap.names_len ? snap.names_len : 1) * sizeof(wchar_t));
-    if (snap.recs && snap.names) {
-        memcpy(snap.recs, g.store.recs, (size_t)snap.count * sizeof(FileRec));
-        memcpy(snap.names, g.store.names, (size_t)snap.names_len * sizeof(wchar_t));
-        for (int i = 0; i < g.n_roots; i++) {
-            if (g.roots[i].rec == FS_NONE) continue;
-            memset(&metas[nm], 0, sizeof(metas[nm]));
-            wcsncpy(metas[nm].path, g.roots[i].path, FILE_ROOT_PATH_MAX - 1);
-            metas[nm].last_crawl = g.roots[i].last_crawl;
-            metas[nm].root_rec = g.roots[i].rec;
-            nm++;
-        }
+    for (int i = 0; i < g.n_roots; i++) {
+        if (g.roots[i].rec == FS_NONE) continue;
+        FileRootMeta *m = &metas[nm++];
+        memset(m, 0, sizeof(*m));
+        wcsncpy(m->path, g.roots[i].path, FILE_ROOT_PATH_MAX - 1);
+        m->last_crawl = g.roots[i].last_crawl;
+        m->root_rec = g.roots[i].rec;
+        m->volume_serial = file_persist_volume_serial(m->path);
     }
-    ReleaseSRWLockShared(&g.lock);
-
-    if (snap.recs && snap.names && nm > 0) {
-        wchar_t path[MAX_PATH];
-        for (int i = 0; i < nm; i++) metas[i].volume_serial = file_persist_volume_serial(metas[i].path);
-        if (state_path(path))
-            file_persist_save(path, &snap, metas, nm);
-    }
-    free(snap.recs);
-    free(snap.names);
     g.dirty = false;
     g.last_save = GetTickCount64();
+    if (nm == 0) return;
+
+    if (state_path(path) && file_persist_rewrite(path, &g.store, metas, &nm, &g.image, &fresh)) {
+        AcquireSRWLockExclusive(&g.lock);
+        FileStore old = g.store;
+        g.store = fresh;
+        for (int i = 0; i < g.n_roots; i++) {
+            g.roots[i].rec = FS_NONE;
+            for (int m = 0; m < nm; m++)
+                if (_wcsicmp(metas[m].path, g.roots[i].path) == 0) g.roots[i].rec = metas[m].root_rec;
+        }
+        InterlockedIncrement(&g.epoch);
+        ReleaseSRWLockExclusive(&g.lock);
+        fs_free(&old);
+        file_persist_drop_others(path, &g.image);
+    } else {
+        AcquireSRWLockExclusive(&g.lock);
+        compact_if_needed();
+        InterlockedIncrement(&g.epoch);
+        ReleaseSRWLockExclusive(&g.lock);
+    }
 }
 
 static void load_saved(void)
@@ -228,7 +234,7 @@ static void load_saved(void)
 
     fs_init(&loaded);
     if (!state_path(path) ||
-        !file_persist_load(path, &loaded, metas, FILE_PERSIST_MAX_ROOTS, &nm, NULL)) {
+        !file_persist_load(path, &loaded, metas, FILE_PERSIST_MAX_ROOTS, &nm, &g.image, NULL)) {
         fs_free(&loaded);
         return;
     }
@@ -246,6 +252,7 @@ static void load_saved(void)
     }
     if (!usable) {
         fs_free(&loaded);
+        g.image.slot = -1;
         return;
     }
     for (int m = 0; m < nm; m++) {
@@ -276,12 +283,14 @@ static void graft(FileStore *dst, uint32_t dir, const FileStore *src)
     if (!map) return;
     map[0] = dir;
     for (uint32_t i = 1; i < src->count; i++) {
-        const FileRec *r = &src->recs[i];
+        const FileRec *r = fs_rec(src, i);
+        wchar_t name[FS_NAME_MAX + 1];
+        int n = fs_name(src, i, name, FS_NAME_MAX + 1);
         uint32_t p = map[r->parent];
         map[i] = FS_NONE;
         if (p == FS_NONE || (r->flags & FILE_REC_DELETED)) continue;
-        uint32_t ex = fs_find_child(dst, p, fs_name(src, i), r->name_len);
-        map[i] = ex != FS_NONE ? ex : fs_add(dst, p, fs_name(src, i), r->name_len, r->flags);
+        uint32_t ex = fs_find_child(dst, p, name, n);
+        map[i] = ex != FS_NONE ? ex : fs_add(dst, p, name, n, r->flags);
     }
     free(map);
 }
@@ -360,7 +369,6 @@ static void flush_events(EvList *l)
         if (changed) {
             InterlockedIncrement(&g.epoch);
             g.dirty = true;
-            compact_if_needed();
         }
         ReleaseSRWLockExclusive(&g.lock);
     }
@@ -478,9 +486,9 @@ static void finish_crawl(void)
             r->rec = nr;
             g.store.generation++;   /* outstanding search results refer to old ids */
             InterlockedIncrement(&g.epoch);
-            compact_if_needed();
         }
         ReleaseSRWLockExclusive(&g.lock);
+        fs_free(&j->scratch);   /* before the image is written: that needs memory too */
         r->last_crawl = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
         replay = r->replay;
         memset(&r->replay, 0, sizeof(r->replay));
@@ -491,9 +499,10 @@ static void finish_crawl(void)
     fs_free(&j->scratch);
     free(j);
 
+    /* First the image, so that the replayed events are looked up in its table. */
+    if (g.dirty) do_save();
     if (replay.n) flush_events(&replay);
     evl_free(&replay);
-    if (g.dirty) do_save();
 }
 
 /* ---------- thread ---------- */
@@ -532,8 +541,8 @@ static DWORD WINAPI indexer_proc(LPVOID unused)
             ULONGLONG due = g.pending_since + FLUSH_MS;
             timeout = due > now ? (DWORD)(due - now) : 0;
         }
-        if (g.dirty) {
-            ULONGLONG due = g.last_save + SAVE_MS;
+        if (g.dirty && !g.job) {
+            ULONGLONG due = g.last_save + (fs_needs_compact(&g.store) ? COMPACT_MS : SAVE_MS);
             DWORD t = due > now ? (DWORD)(due - now) : 0;
             if (t < timeout) timeout = t;
         }
@@ -547,7 +556,8 @@ static DWORD WINAPI indexer_proc(LPVOID unused)
 
         now = GetTickCount64();
         if (g.pending.n && now >= g.pending_since + FLUSH_MS) flush_pending();
-        if (g.dirty && !g.job && now >= g.last_save + SAVE_MS) do_save();
+        if (g.dirty && !g.job && (now >= g.last_save + SAVE_MS ||
+                                  (fs_needs_compact(&g.store) && now >= g.last_save + COMPACT_MS))) do_save();
     }
 
     InterlockedExchange(&g.cancel, 1);
@@ -594,6 +604,7 @@ void file_indexer_start(const FileIndexerOpts *opts)
     InterlockedIncrement(&g.epoch);
     ReleaseSRWLockExclusive(&g.lock);
 
+    g.image = (FileImage){ -1, 0 };
     memset(&g.pending, 0, sizeof(g.pending));
     g.job = NULL;
     g.dirty = false;

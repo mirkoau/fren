@@ -109,9 +109,10 @@ static void make_query(const FileStore *fs, wchar_t *q)
             if (b - a > 60) w[60] = 0;
             if (rnd(2)) for (wchar_t *p = w; *p; p++) if (*p == L'\\') *p = L'/';
         } else {
-            int len = fs->recs[rec].name_len, a = rnd(2) ? 0 : (int)rnd((uint32_t)len);
+            wchar_t nm[300];
+            int len = fs_name(fs, rec, nm, 300), a = rnd(2) ? 0 : (int)rnd((uint32_t)len);
             int n = 1 + (int)rnd((uint32_t)(len - a));
-            memcpy(w, fs_name(fs, rec) + a, (size_t)n * sizeof(wchar_t));
+            memcpy(w, nm + a, (size_t)n * sizeof(wchar_t));
             w[n] = 0;
             if (kind == 9 && n > 2) {             /* typo: swap or drop */
                 int i = (int)rnd((uint32_t)(n - 1));
@@ -166,15 +167,17 @@ static void gen_search(const wchar_t *dir)
             /* s == 2 is one long chain, for the depth cap */
             uint32_t parent = s == 2 ? dirs[nd - 1] : dirs[rnd(nd)];
             uint32_t id = fs_add(&fs, parent, nm, len, (uint16_t)(s == 2 ? fl | FILE_REC_DIR : fl));
-            if (fs.recs[id].flags & FILE_REC_DIR) dirs[nd++] = id;
+            if (fs_flags(&fs, id) & FILE_REC_DIR) dirs[nd++] = id;
         }
         for (uint32_t i = 1; i < fs.count; i++) if (rnd(25) == 0) fs_mark_deleted(&fs, i);
 
         w32(f, fs.count);
         for (uint32_t i = 0; i < fs.count; i++) {
-            w32(f, fs.recs[i].parent);
-            w16(f, fs.recs[i].flags);
-            wstr(f, fs_name(&fs, i), fs.recs[i].name_len);
+            wchar_t nm[300];
+            int len = fs_name(&fs, i, nm, 300);
+            w32(f, fs_rec(&fs, i)->parent);
+            w16(f, fs_flags(&fs, i));
+            wstr(f, nm, len);
         }
         w32(f, (uint32_t)nq);
         for (int i = 0; i < nq; i++) {

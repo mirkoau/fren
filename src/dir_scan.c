@@ -31,6 +31,7 @@ void dir_scan_recursive(const wchar_t *dir, int max_depth,
         if (!join_path(full_path, dir, fd.cFileName)) continue;
 
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (_wcsicmp(fd.cFileName, L"node_modules") == 0) continue;   /* packages, not the user's files */
             /* Don't follow junctions/symlinks: a link back up the tree would
                recurse until the path overflows. Other reparse directories
                (OneDrive/cloud placeholders) are real folders, so keep those. */

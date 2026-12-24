@@ -29,7 +29,7 @@ static int split_rel(const wchar_t *rel, Comp *out, int max)
         if (!*p) break;
         const wchar_t *start = p;
         while (*p && *p != L'\\') p++;
-        if (n == max || p - start > 0xFFFF) return -1;
+        if (n == max || p - start > FS_NAME_MAX) return -1;
         out[n].s = start;
         out[n].len = (int)(p - start);
         n++;

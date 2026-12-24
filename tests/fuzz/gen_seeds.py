@@ -69,15 +69,18 @@ seed("index_cache", "empty", b"FRNI" + u32(4, 0) + b"\0" * 8)
 # --- file_persist (the target recomputes the checksum; serial 111 = root on C:)
 NONE = 0xFFFFFFFF
 def store(roots, recs):
-    names, table = "", b""
+    names, table = b"", b""
     for parent, name, flags in recs:
-        table += u32(parent, len(names)) + u16(len(name), flags) + u32(0)
-        names += name
-    b = u32(0x464E5246, 1, len(roots), len(recs), len(names))
+        n = name.encode()
+        table += u32(parent, len(names)) + u16(len(n), flags) + u32(0)
+        names += n
+    b = u32(0x464E5246, 2, 1, 0, len(roots), len(recs), len(names), 64)
     for path, serial, r in roots:
-        b += u32(len(path)) + w(path + ("\0" if len(path) % 2 else "")) + u32(serial, r) + b"\0" * 8
-    b += b"\0" * (-len(b) % 8)
-    return b + table + w(names) + b"\0" * 4
+        b += u32(len(path), serial, 0, 0, r, 0) + w(path)
+        b += b"\0" * (-len(b) % 8)
+    slots = [i + 1 for i in range(len(recs))] + [0] * (64 - len(recs))   # lookup table: any order will do
+    b += table + u32(*slots) + names
+    return b + b"\0" * (-len(b) % 8) + b"\0" * 8
 seed("file_persist", "two_roots", store([("C:\\", 111, 0), ("D:\\data", 5, 3)],
      [(NONE, "C:\\", 1), (0, "Users", 1), (1, "a.txt", 4), (NONE, "D:\\data", 1), (3, "b.bin", 2)]))
 seed("file_persist", "one_root", store([("C:\\", 111, 0)], [(NONE, "C:\\", 1), (0, "dup", 0), (0, "DUP", 0)]))

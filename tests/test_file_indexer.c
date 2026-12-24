@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "file_indexer.h"
 #include "file_search.h"
+#include "file_persist.h"
 #include "file_search_worker.h"
 #include "resource.h"
 
@@ -148,9 +149,15 @@ static int test_indexer_and_worker(void)
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
 
     file_indexer_stop();
-    ASSERT(GetFileAttributesW(state) != INVALID_FILE_ATTRIBUTES, "files.bin written on stop");
+    wchar_t slot[2][MAX_PATH];
+    int files = 0;
+    for (int i = 0; i < 2; i++) {
+        file_persist_slot_path(state, i, slot[i], MAX_PATH);
+        files += GetFileAttributesW(slot[i]) != INVALID_FILE_ATTRIBUTES;
+    }
+    ASSERT(files == 1, "one index file left on stop");
 
-    DeleteFileW(state);
+    for (int i = 0; i < 2; i++) DeleteFileW(slot[i]);
     tie_files(dir, false);
     swprintf(p, MAX_PATH, L"%ls\\alpha_report.txt", dir);
     DeleteFileW(p);

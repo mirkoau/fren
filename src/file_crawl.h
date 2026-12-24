@@ -27,7 +27,9 @@ bool file_crawl_subtree(FileStore *store, uint32_t dir_rec, const wchar_t *dir_p
                         const FileCrawlOpts *opts);
 
 /* True for directory names that are never indexed ($Recycle.Bin, System Volume
- * Information, Windows\WinSxS, Windows\Installer). parent_name may be NULL. */
+ * Information, node_modules, Windows\WinSxS, Windows\Installer). parent_name may be NULL. */
 bool file_crawl_skip_name(const wchar_t *name, const wchar_t *parent_name);
+/* True if any part of a full path is node_modules. */
+bool file_crawl_skip_path(const wchar_t *path);
 
 #endif

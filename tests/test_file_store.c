@@ -3,6 +3,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "file_store.h"
+#include "fold.h"
 
 #define ASSERT(cond, msg) do { \
     if (!(cond)) { printf("  FAIL: %s (line %d)\n", msg, __LINE__); fails++; } \
@@ -32,7 +33,6 @@ static int test_tree_and_paths(void)
     ASSERT(fs_full_path(&fs, root, p, 260) == 3 && wcscmp(p, L"C:\\") == 0, "root path itself");
     ASSERT(fs.live == 5 && fs.count == 5, "live count");
     _Static_assert(sizeof(FileRec) == 16, "FileRec is 16 bytes");
-    ASSERT(fs.recs[doc].ext_hash != 0 && fs.recs[users].ext_hash == 0, "ext hash set for files only");
 
     ASSERT(fs_find_child(&fs, users, L"report.txt", 10) == doc, "find_child is case-insensitive");
     ASSERT(fs_find_child(&fs, root, L"Users", 5) == users, "find_child finds dir");
@@ -79,9 +79,9 @@ static int test_delete_and_find(void)
     ASSERT(fs_find_child(&fs, root, L"other", 5) == again, "re-add after delete is findable");
 
     fs_mark_subtree_deleted(&fs, d);
-    ASSERT((fs.recs[ff].flags & FILE_REC_DELETED) && (fs.recs[dd].flags & FILE_REC_DELETED),
+    ASSERT((fs_deleted(&fs, ff)) && (fs_deleted(&fs, dd)),
            "subtree deleted");
-    ASSERT(!(fs.recs[again].flags & FILE_REC_DELETED) && !(fs.recs[root].flags & FILE_REC_DELETED),
+    ASSERT(!(fs_deleted(&fs, again)) && !(fs_deleted(&fs, root)),
            "siblings and parent untouched");
     ASSERT(fs.live == 2, "live after subtree delete");
     fs_free(&fs);
@@ -180,8 +180,43 @@ static int test_many_records(void)
     fs_compact(&fs);
     ASSERT(fs.cap == fs.count && fs.names_cap == fs.names_len, "compaction leaves no slack");
     ASSERT(fs_find_child(&fs, root, L"file_99999.dat", 14) != FS_NONE, "store intact after compaction");
-    size_t bytes = (size_t)fs.cap * sizeof(FileRec) + (size_t)fs.names_cap * 4 + (size_t)fs.map_cap * 4;
+    size_t bytes = (size_t)fs.cap * sizeof(FileRec) + (size_t)fs.names_cap + (size_t)fs.map_cap * 4;
     printf("    (%.1f bytes/file for ~13-char names)\n", (double)bytes / 100000.0);
+    fs_free(&fs);
+    return fails;
+}
+
+static int test_name_encoding(void)
+{
+    int fails = 0;
+    printf("  test_name_encoding...\n");
+    static wchar_t name[FS_NAME_MAX], back[FS_NAME_BYTES], want[FS_NAME_MAX];
+    static uint8_t enc[FS_NAME_BYTES + 8];
+    int bad = 0;
+    /* Every UTF-16 unit, unpaired surrogates included: NTFS allows them all. */
+    for (int base = 1; base < 0x10000; base += FS_NAME_MAX) {
+        int n = 0;
+        for (; n < FS_NAME_MAX && base + n < 0x10000; n++) name[n] = (wchar_t)(base + n);
+        int bytes = fs_encode_name(name, n, enc);
+        if (bytes > 3 * n || fs_decode_name(enc, bytes, back) != n || wmemcmp(back, name, (size_t)n) != 0) bad++;
+        fold_chars(want, name, n);
+        if (fs_decode_folded(enc, bytes, back) != n || wmemcmp(back, want, (size_t)n) != 0) bad++;
+    }
+    ASSERT(bad == 0, "every character survives, and folds as fold.c does");
+
+    uint8_t junk[7] = { 0xE1, 0x80, 0xFF, 0xC3, 0x80, 0x41, 0xE2 };   /* ends inside a character */
+    ASSERT(fs_decode_name(junk, 7, back) <= 7 && fs_decode_folded(junk, 7, back) <= 7, "damaged bytes stay in bounds");
+
+    FileStore fs;
+    fs_init(&fs);
+    static wchar_t longest[FS_NAME_MAX + 2];
+    for (int i = 0; i <= FS_NAME_MAX; i++) longest[i] = 0x4E2D;
+    uint32_t r = add(&fs, FS_NONE, L"C:\\", FILE_REC_DIR);
+    ASSERT(fs_add(&fs, r, longest, FS_NAME_MAX + 1, 0) == FS_NONE, "over-long name rejected");
+    uint32_t l = fs_add(&fs, r, longest, FS_NAME_MAX, 0);
+    ASSERT(l != FS_NONE && fs_find_child(&fs, r, longest, FS_NAME_MAX) == l, "longest name works");
+    wchar_t shortened[5];
+    ASSERT(fs_name(&fs, l, shortened, 5) == 4 && shortened[4] == 0, "fs_name cuts to fit");
     fs_free(&fs);
     return fails;
 }
@@ -196,6 +231,7 @@ int test_file_store_run(void)
     fails += test_compact();
     fails += test_append_store();
     fails += test_many_records();
+    fails += test_name_encoding();
     printf("[file_store] %d failures\n\n", fails);
     return fails;
 }

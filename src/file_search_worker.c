@@ -1,5 +1,6 @@
 #include "file_search_worker.h"
 #include "file_indexer.h"
+#include "file_crawl.h"
 #include "svc_client.h"
 #include "file_search.h"
 #include "usage.h"
@@ -74,7 +75,7 @@ typedef struct AdjustCtx {
 static int adjust_score(void *vctx, const FileStore *fs, uint32_t rec, int score)
 {
     AdjustCtx *c = (AdjustCtx *)vctx;
-    if (!c->include_hidden && (fs->recs[rec].flags & (FILE_REC_HIDDEN | FILE_REC_SYSTEM)))
+    if (!c->include_hidden && (fs_rec(fs, rec)->flags & (FILE_REC_HIDDEN | FILE_REC_SYSTEM)))
         return HIDDEN_SCORE;
     if (c->usage && score > 0) {
         wchar_t path[MAX_PATH];
@@ -178,13 +179,10 @@ static Candidates *collect_rows(const FileStore *fs, const FileHit *hits, int n)
         if (hits[i].score <= HIDDEN_SCORE / 2) continue;
         if (c->n >= FILE_RESULT_MAX && hits[i].score != c->rows[FILE_RESULT_MAX - 1].score) break;
         FileResult *r = &c->rows[c->n];
-        const FileRec *fr = &fs->recs[hits[i].rec];
         if (fs_full_path(fs, hits[i].rec, r->path, MAX_PATH) < 0) continue;
-        int nl = fr->name_len < 259 ? fr->name_len : 259;
-        memcpy(r->name, fs_name(fs, hits[i].rec), (size_t)nl * sizeof(wchar_t));
-        r->name[nl] = L'\0';
+        fs_name(fs, hits[i].rec, r->name, ARRAYSIZE(r->name));
         r->score = hits[i].score;
-        r->is_dir = (fr->flags & FILE_REC_DIR) != 0;
+        r->is_dir = (fs_rec(fs, hits[i].rec)->flags & FILE_REC_DIR) != 0;
         c->n++;
     }
     return c;
@@ -257,8 +255,7 @@ static void rescore_rows(const wchar_t *q, const SvcRow *rows, int n,
 
         wchar_t rootname[4] = { p[0], L':', L'\\', L'\0' };
         uint32_t cur = FS_NONE;
-        for (uint32_t r = 0; r < sc.count; r++)
-            if (sc.recs[r].parent == FS_NONE && _wcsnicmp(fs_name(&sc, r), rootname, 3) == 0) cur = r;
+        cur = fs_find_child(&sc, FS_NONE, rootname, 3);
         if (cur == FS_NONE) cur = fs_add(&sc, FS_NONE, rootname, 3, FILE_REC_DIR);
 
         const wchar_t *c = p + 2;
@@ -298,6 +295,15 @@ static void rescore_rows(const wchar_t *q, const SvcRow *rows, int n,
 }
 
 #ifndef FREN_TESTS
+/* A service installed by an older fren still lists what this one leaves out. */
+static int drop_skipped(SvcRow *rows, int n)
+{
+    int kept = 0;
+    for (int i = 0; i < n; i++)
+        if (!file_crawl_skip_path(rows[i].path)) rows[kept++] = rows[i];
+    return n < 0 ? n : kept;
+}
+
 /* Optional fren service (USN-journal index, rows already filtered to what this user may
  * open). Returns true when it answered with rows or the query was superseded while
  * waiting; false means "nothing usable" and the caller falls back to the local index. */
@@ -308,6 +314,7 @@ static bool run_service_query(const wchar_t *q, uint32_t ui_gen, LONG internal)
     bool handled = false;
     if (rows) {
         int n = svc_client_query(q, ui_gen, rows, SVC_MAX_ROWS, &g_file_query_gen, internal);
+        n = drop_skipped(rows, n);
         /* 0 rows (still enumerating, journal absent, nothing the user may see, or a
          * non-NTFS drive) falls through to the local index rather than showing nothing. */
         if (n > 0) {

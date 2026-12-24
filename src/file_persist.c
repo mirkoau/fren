@@ -3,44 +3,44 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Image: header, roots, records, lookup table, names, each padded to 8 bytes, then a
+ * checksum. The records and the table are used in place. */
 #define MAGIC 0x464E5246u   /* "FRNF" little-endian */
-#define VERSION 1u
-#define MIN_FILE_BYTES 28            /* header, padding, checksum */
+#define VERSION 2u
 #define MAX_FILE_BYTES (3ull << 30)
+#define WRITE_BUF (256 * 1024)   /* a multiple of 8, so the checksum sees whole words */
 
-typedef struct Writer {
-    FILE    *f;
-    uint32_t hash;
-    uint64_t pos;
-    bool     ok;
-} Writer;
+typedef struct Header {
+    uint32_t magic, version;
+    uint64_t seq;
+    uint32_t roots, count;
+    uint32_t names_len, map_cap;
+} Header;
 
-static uint32_t fnv_update(uint32_t h, const void *data, size_t n)
+typedef struct RootHead {        /* followed by the path, padded to 8 bytes */
+    uint32_t path_len, volume_serial;
+    uint64_t last_crawl;
+    uint32_t root_rec, zero;
+} RootHead;
+
+static size_t pad8(size_t n) { return (n + 7) & ~(size_t)7; }
+
+#define HASH_START 0xCBF29CE484222325ull
+
+static uint64_t hash_words(uint64_t h, const uint8_t *p, size_t n)
 {
-    const uint8_t *p = (const uint8_t *)data;
-    for (size_t i = 0; i < n; i++) {
-        h ^= p[i];
-        h *= 16777619u;
+    for (size_t i = 0; i + 8 <= n; i += 8) {
+        uint64_t w;
+        memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 32;
     }
     return h;
 }
 
-static void wr(Writer *w, const void *data, size_t n)
+uint64_t file_persist_checksum(const uint8_t *data, size_t len)
 {
-    if (!w->ok || n == 0) return;
-    if (fwrite(data, 1, n, w->f) != n) { w->ok = false; return; }
-    w->hash = fnv_update(w->hash, data, n);
-    w->pos += n;
-}
-
-static void wr_u32(Writer *w, uint32_t v) { wr(w, &v, 4); }
-static void wr_u64(Writer *w, uint64_t v) { wr(w, &v, 8); }
-
-static void wr_pad(Writer *w, int align)
-{
-    static const uint8_t zeros[8] = { 0 };
-    size_t pad = (size_t)((align - (int)(w->pos % (uint64_t)align)) % align);
-    wr(w, zeros, pad);
+    return hash_words(HASH_START, data, len);
 }
 
 uint32_t file_persist_volume_serial(const wchar_t *root_path)
@@ -60,283 +60,317 @@ uint32_t file_persist_volume_serial(const wchar_t *root_path)
     return serial;
 }
 
-/* drop[i] = deleted, or its parent is dropped. Parents always precede children. */
-static void compute_drop(const FileRec *recs, uint32_t count, uint8_t *drop)
+void file_persist_slot_path(const wchar_t *path, int slot, wchar_t *out, int cap)
 {
-    for (uint32_t i = 0; i < count; i++) {
-        bool d = (recs[i].flags & FILE_REC_DELETED) != 0;
-        if (recs[i].parent != FS_NONE && drop[recs[i].parent]) d = true;
-        if (d) drop[i] = 1;
+    _snwprintf(out, (size_t)cap, L"%ls.%d", path, slot);
+    out[cap - 1] = L'\0';
+}
+
+/* ---------- writing ---------- */
+
+typedef struct Writer {
+    HANDLE   f;
+    uint8_t *buf;
+    size_t   n;
+    uint64_t hash;
+    bool     ok;
+} Writer;
+
+static void flush(Writer *w)
+{
+    DWORD done = 0;
+    if (!w->ok || !w->n) return;
+    w->hash = hash_words(w->hash, w->buf, w->n);
+    if (!WriteFile(w->f, w->buf, (DWORD)w->n, &done, NULL) || done != w->n) w->ok = false;
+    w->n = 0;
+}
+
+static void put(Writer *w, const void *data, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    while (len) {
+        size_t take = WRITE_BUF - w->n;
+        if (take > len) take = len;
+        memcpy(w->buf + w->n, p, take);
+        w->n += take;
+        p += take;
+        len -= take;
+        if (w->n == WRITE_BUF) flush(w);
     }
 }
 
-/* Builds the filtered/remapped record array. Returns NULL on OOM. */
-static FileRec *filter_recs(const FileRec *recs, uint32_t count, const uint8_t *drop,
-                            uint32_t *remap, uint32_t *kept_out)
+static void put_pad(Writer *w)
 {
-    uint32_t kept = 0;
-    for (uint32_t i = 0; i < count; i++)
-        if (!drop[i]) kept++;
-    FileRec *out = (FileRec *)malloc((size_t)(kept ? kept : 1) * sizeof(FileRec));
-    if (!out) return NULL;
-    uint32_t k = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        remap[i] = FS_NONE;
-        if (drop[i]) continue;
-        out[k] = recs[i];
-        if (out[k].parent != FS_NONE) out[k].parent = remap[out[k].parent];
-        remap[i] = k++;
-    }
-    *kept_out = kept;
-    return out;
+    static const uint8_t zeros[8] = { 0 };
+    put(w, zeros, pad8(w->n) - w->n);
 }
 
-bool file_persist_save(const wchar_t *path, const FileStore *fs, const FileRootMeta *roots,
-                       int n_roots)
+/* Everything but the opening of the file. remap[old id] = id in the image, FS_NONE = gone. */
+static bool write_image(Writer *w, const FileStore *fs, const FileRootMeta *roots, int n_roots, uint64_t seq,
+                        uint32_t *remap)
 {
-    bool ok = false;
-    uint8_t *drop = NULL;
-    uint32_t *remap = NULL;
-    FileRec *filtered = NULL;
-    const FileRec *out_recs = fs->recs;
-    uint32_t out_count = fs->count;
-    wchar_t tmp[MAX_PATH + 8];
-    Writer w = { 0 };
-    int kept_roots = 0;
-
-    if (n_roots < 0 || n_roots > FILE_PERSIST_MAX_ROOTS) return false;
-    if (wcslen(path) >= MAX_PATH) return false;
-    swprintf(tmp, MAX_PATH + 8, L"%ls.tmp", path);
-
-    drop = (uint8_t *)calloc(fs->count ? fs->count : 1, 1);
-    remap = (uint32_t *)malloc((size_t)(fs->count ? fs->count : 1) * sizeof(uint32_t));
-    if (!drop || !remap) goto cleanup;
-    compute_drop(fs->recs, fs->count, drop);
-    {
-        bool any = false;
-        for (uint32_t i = 0; i < fs->count; i++) if (drop[i]) { any = true; break; }
-        if (any) {
-            filtered = filter_recs(fs->recs, fs->count, drop, remap, &out_count);
-            if (!filtered) goto cleanup;
-            out_recs = filtered;
-        } else {
-            for (uint32_t i = 0; i < fs->count; i++) remap[i] = i;
-        }
+    Header h = { MAGIC, VERSION, seq, 0, 0, 0, 0 };
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < fs->count; i++) {
+        const FileRec *r = fs_rec(fs, i);
+        bool gone = fs_deleted(fs, i) || (r->parent != FS_NONE && remap[r->parent] == FS_NONE);
+        remap[i] = gone ? FS_NONE : h.count++;
+        if (!gone) bytes += r->name_len;
     }
+    if (bytes > UINT32_MAX) return false;
+    h.names_len = (uint32_t)bytes;
+    h.map_cap = fs_map_size(h.count);
+    for (int i = 0; i < n_roots; i++)
+        if (roots[i].root_rec < fs->count && remap[roots[i].root_rec] != FS_NONE) h.roots++;
 
-    for (int i = 0; i < n_roots; i++) {
-        if (wcslen(roots[i].path) >= FILE_ROOT_PATH_MAX) goto cleanup;
-        if (roots[i].root_rec < fs->count && !drop[roots[i].root_rec]) kept_roots++;
-    }
+    uint32_t *map = (uint32_t *)calloc(h.map_cap, sizeof(uint32_t));
+    if (!map) return false;
 
-    w.f = _wfopen(tmp, L"wb");
-    if (!w.f) goto cleanup;
-    w.hash = 2166136261u;
-    w.ok = true;
-
-    wr_u32(&w, MAGIC);
-    wr_u32(&w, VERSION);
-    wr_u32(&w, (uint32_t)kept_roots);
-    wr_u32(&w, out_count);
-    wr_u32(&w, fs->names_len);
+    put(w, &h, sizeof(h));
     for (int i = 0; i < n_roots; i++) {
         const FileRootMeta *r = &roots[i];
-        if (r->root_rec >= fs->count || drop[r->root_rec]) continue;
-        uint32_t plen = (uint32_t)wcslen(r->path);
-        uint32_t padded = (plen + 1) & ~1u;   /* keep entries 4-byte multiples */
-        wchar_t pbuf[FILE_ROOT_PATH_MAX + 2] = { 0 };
-        memcpy(pbuf, r->path, plen * sizeof(wchar_t));
-        wr_u32(&w, plen);
-        wr(&w, pbuf, padded * sizeof(wchar_t));
-        wr_u32(&w, r->volume_serial);
-        wr_u32(&w, remap[r->root_rec]);
-        wr_u64(&w, r->last_crawl);
+        if (r->root_rec >= fs->count || remap[r->root_rec] == FS_NONE) continue;
+        RootHead rh = { (uint32_t)wcslen(r->path), r->volume_serial, r->last_crawl, remap[r->root_rec], 0 };
+        put(w, &rh, sizeof(rh));
+        put(w, r->path, rh.path_len * sizeof(wchar_t));
+        put_pad(w);
     }
-    wr_pad(&w, 8);
-    wr(&w, out_recs, (size_t)out_count * sizeof(FileRec));
-    wr(&w, fs->names, (size_t)fs->names_len * sizeof(wchar_t));
-    uint32_t sum = w.hash;
-    if (w.ok && fwrite(&sum, 4, 1, w.f) != 1) w.ok = false;
-    if (fclose(w.f) != 0) w.ok = false;
-    w.f = NULL;
-    if (!w.ok) { DeleteFileW(tmp); goto cleanup; }
-    ok = MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-    if (!ok) DeleteFileW(tmp);
-
-cleanup:
-    if (w.f) { fclose(w.f); DeleteFileW(tmp); }
-    free(filtered);
-    free(remap);
-    free(drop);
-    return ok;
+    uint32_t off = 0;
+    for (uint32_t i = 0; i < fs->count; i++) {
+        if (remap[i] == FS_NONE) continue;
+        FileRec r = *fs_rec(fs, i);
+        r.parent = r.parent == FS_NONE ? FS_NONE : remap[r.parent];
+        r.name_off = off;
+        off += r.name_len;
+        put(w, &r, sizeof(r));
+        fs_map_insert(map, h.map_cap, r.parent, fs_name_bytes(fs, i), r.name_len, remap[i]);
+    }
+    put(w, map, (size_t)h.map_cap * sizeof(uint32_t));
+    free(map);
+    for (uint32_t i = 0; i < fs->count; i++)
+        if (remap[i] != FS_NONE) put(w, fs_name_bytes(fs, i), fs_rec(fs, i)->name_len);
+    put_pad(w);
+    flush(w);
+    uint64_t sum = w->hash;
+    put(w, &sum, sizeof(sum));
+    flush(w);
+    return w->ok && FlushFileBuffers(w->f);
 }
 
-typedef struct Cur {
-    const uint8_t *p;
-    size_t         pos, end;
-    bool           bad;
-} Cur;
+/* ---------- opening ---------- */
 
-static const void *cur_take(Cur *c, size_t n)
+typedef struct Image {
+    uint8_t *p;
+    size_t   len;
+    bool     mapped;
+} Image;
+
+static void image_close(Image *im)
 {
-    if (c->bad || c->pos > c->end || n > c->end - c->pos) { c->bad = true; return NULL; }
-    const void *r = c->p + c->pos;
-    c->pos += n;
-    return r;
+    if (im->mapped) UnmapViewOfFile(im->p);
+    else free(im->p);
+    memset(im, 0, sizeof(*im));
 }
 
-static uint32_t cur_u32(Cur *c)
+/* Mapped from a local disk. From anywhere else it is read into memory: a mapped file on a
+ * network drive that goes away would crash whoever touches it. */
+static bool image_open(const wchar_t *file, Image *im)
 {
-    const void *p = cur_take(c, 4);
-    uint32_t v = 0;
-    if (p) memcpy(&v, p, 4);
-    return v;
+    memset(im, 0, sizeof(*im));
+    HANDLE f = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz;
+    if (GetFileSizeEx(f, &sz) && sz.QuadPart >= (LONGLONG)sizeof(Header) + 8 &&
+        (uint64_t)sz.QuadPart <= MAX_FILE_BYTES) {
+        wchar_t vol[MAX_PATH];
+        im->len = (size_t)sz.QuadPart;
+        if (GetVolumePathNameW(file, vol, MAX_PATH) && GetDriveTypeW(vol) == DRIVE_FIXED) {
+            HANDLE m = CreateFileMappingW(f, NULL, PAGE_READONLY, 0, 0, NULL);
+            if (m) {
+                im->p = (uint8_t *)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+                im->mapped = im->p != NULL;
+                CloseHandle(m);
+            }
+        }
+        if (!im->p) {
+            DWORD got = 0;
+            im->p = (uint8_t *)malloc(im->len);
+            if (im->p && (!ReadFile(f, im->p, (DWORD)im->len, &got, NULL) || got != im->len)) image_close(im);
+        }
+    }
+    CloseHandle(f);   /* a view keeps the file open, and unwritable, by itself */
+    return im->p != NULL;
 }
 
-static uint64_t cur_u64(Cur *c)
+/* Finds the parts of an image; everything they claim is checked against len. */
+static bool parse(const uint8_t *buf, size_t len, Header *h, FileStore *fs, FileRootMeta *roots, int max_roots)
 {
-    const void *p = cur_take(c, 8);
-    uint64_t v = 0;
-    if (p) memcpy(&v, p, 8);
-    return v;
-}
+    if (len < sizeof(Header) + 8 || len % 8) return false;
+    size_t end = len - 8, pos = sizeof(Header);
+    memcpy(h, buf, sizeof(*h));
+    if (h->magic != MAGIC || h->version != VERSION) return false;
+    if (h->roots > FILE_PERSIST_MAX_ROOTS || (int)h->roots > max_roots) return false;
+    if (h->map_cap != fs_map_size(h->count)) return false;
 
-static uint8_t *read_whole(const wchar_t *path, size_t *len_out)
-{
-    FILE *f = _wfopen(path, L"rb");
-    if (!f) return NULL;
-    uint8_t *buf = NULL;
-    if (_fseeki64(f, 0, SEEK_END) != 0) goto fail;
-    __int64 sz = _ftelli64(f);
-    if (sz < MIN_FILE_BYTES || (unsigned __int64)sz > MAX_FILE_BYTES) goto fail;
-    if (_fseeki64(f, 0, SEEK_SET) != 0) goto fail;
-    buf = (uint8_t *)malloc((size_t)sz);
-    if (!buf || fread(buf, 1, (size_t)sz, f) != (size_t)sz) { free(buf); buf = NULL; goto fail; }
-    fclose(f);
-    *len_out = (size_t)sz;
-    return buf;
-fail:
-    fclose(f);
-    return buf;
+    for (uint32_t i = 0; i < h->roots; i++) {
+        RootHead rh;
+        if (end - pos < sizeof(rh)) return false;
+        memcpy(&rh, buf + pos, sizeof(rh));
+        pos += sizeof(rh);
+        if (rh.path_len == 0 || rh.path_len >= FILE_ROOT_PATH_MAX) return false;
+        size_t bytes = rh.path_len * sizeof(wchar_t);
+        if (end - pos < pad8(bytes)) return false;
+        memset(&roots[i], 0, sizeof(roots[i]));
+        memcpy(roots[i].path, buf + pos, bytes);
+        pos += pad8(bytes);
+        roots[i].volume_serial = rh.volume_serial;
+        roots[i].last_crawl = rh.last_crawl;
+        roots[i].root_rec = rh.root_rec;
+    }
+
+    size_t recs = (size_t)h->count * sizeof(FileRec), map = (size_t)h->map_cap * sizeof(uint32_t);
+    if (end - pos != recs + map + pad8(h->names_len)) return false;
+    fs->base = (const FileRec *)(buf + pos);
+    fs->base_map = (const uint32_t *)(buf + pos + recs);
+    fs->base_map_cap = h->map_cap;
+    fs->base_names = buf + pos + recs + map;
+    fs->base_count = fs->count = fs->live = h->count;
+    fs->base_dead = (uint8_t *)calloc((size_t)h->count / 8 + 1, 1);
+    return fs->base_dead != NULL;
 }
 
 bool file_persist_load_buffer(const uint8_t *buf, size_t len, FileStore *fs, FileRootMeta *roots,
-                              int max_roots, int *n_roots, FileSerialFn serial_fn)
+                              int max_roots, int *n_roots, uint64_t *seq, FileSerialFn serial_fn)
 {
-    bool ok = false;
-    FileRec *rec_copy = NULL;
-    uint8_t *drop = NULL;
-    uint32_t *remap = NULL;
-    const FileRec *use_recs;
-    uint32_t use_count;
+    Header h;
+    uint64_t stored;
     int nr = 0;
 
     fs_init(fs);
     if (n_roots) *n_roots = 0;
     if (!serial_fn) serial_fn = file_persist_volume_serial;
+    if (len < sizeof(Header) + 8 || len % 8) return false;
+    memcpy(&stored, buf + len - 8, 8);
+    if (file_persist_checksum(buf, len - 8) != stored) return false;
+    if (!parse(buf, len, &h, fs, roots, max_roots)) goto fail;
 
-    if (len < MIN_FILE_BYTES) return false;
-    uint32_t stored;
-    memcpy(&stored, buf + len - 4, 4);
-    if (fnv_update(2166136261u, buf, len - 4) != stored) goto cleanup;
-
-    Cur c = { buf, 0, len - 4, false };
-    if (cur_u32(&c) != MAGIC || cur_u32(&c) != VERSION) goto cleanup;
-    uint32_t file_roots = cur_u32(&c);
-    uint32_t count = cur_u32(&c);
-    uint32_t names_len = cur_u32(&c);
-    if (c.bad || file_roots > FILE_PERSIST_MAX_ROOTS || (int)file_roots > max_roots) goto cleanup;
-
-    FileRootMeta *tmp_roots = (FileRootMeta *)calloc(file_roots ? file_roots : 1, sizeof(FileRootMeta));
-    if (!tmp_roots) goto cleanup;
-    for (uint32_t i = 0; i < file_roots && !c.bad; i++) {
-        uint32_t plen = cur_u32(&c);
-        if (plen == 0 || plen >= FILE_ROOT_PATH_MAX) { c.bad = true; break; }
-        uint32_t padded = (plen + 1) & ~1u;
-        const wchar_t *pp = (const wchar_t *)cur_take(&c, (size_t)padded * sizeof(wchar_t));
-        if (!pp) break;
-        memcpy(tmp_roots[i].path, pp, plen * sizeof(wchar_t));
-        tmp_roots[i].volume_serial = cur_u32(&c);
-        tmp_roots[i].root_rec = cur_u32(&c);
-        tmp_roots[i].last_crawl = cur_u64(&c);
+    for (uint32_t i = 0; i < h.count; i++) {
+        const FileRec *r = &fs->base[i];
+        if (r->parent != FS_NONE && r->parent >= i) goto fail;
+        if (r->name_len == 0 || r->name_len > FS_NAME_BYTES || (r->flags & FILE_REC_DELETED) ||
+            (uint64_t)r->name_off + r->name_len > h.names_len) goto fail;
     }
-    if (c.bad) { free(tmp_roots); goto cleanup; }
-    c.pos = (c.pos + 7) & ~(size_t)7;
+    for (uint32_t i = 0; i < h.roots; i++)
+        if (roots[i].root_rec >= h.count || fs->base[roots[i].root_rec].parent != FS_NONE) goto fail;
 
-    size_t recs_bytes = (size_t)count * sizeof(FileRec);
-    size_t names_bytes = (size_t)names_len * sizeof(wchar_t);
-    const FileRec *recs = (const FileRec *)cur_take(&c, recs_bytes);
-    const wchar_t *names = (const wchar_t *)cur_take(&c, names_bytes);
-    if (c.bad || c.pos != c.end) { free(tmp_roots); goto cleanup; }
-    if (!recs && count) { free(tmp_roots); goto cleanup; }
-
-    for (uint32_t i = 0; i < file_roots; i++) {
-        if (tmp_roots[i].root_rec >= count || recs[tmp_roots[i].root_rec].parent != FS_NONE) {
-            free(tmp_roots);
-            goto cleanup;
-        }
+    for (uint32_t i = 0; i < h.roots; i++) {
+        uint32_t cur = serial_fn(roots[i].path);
+        if (cur == 0 || cur != roots[i].volume_serial) fs_mark_subtree_deleted(fs, roots[i].root_rec);
+        else roots[nr++] = roots[i];
     }
+    if (n_roots) *n_roots = nr;
+    if (seq) *seq = h.seq;
+    return true;
 
-    drop = (uint8_t *)calloc(count ? count : 1, 1);
-    remap = (uint32_t *)malloc((size_t)(count ? count : 1) * sizeof(uint32_t));
-    if (!drop || !remap) { free(tmp_roots); goto cleanup; }
+fail:
+    fs_free(fs);
+    fs_init(fs);
+    return false;
+}
 
-    /* Structural validation first so the forward pass below can trust parents. */
-    for (uint32_t i = 0; i < count; i++) {
-        if (recs[i].parent != FS_NONE && recs[i].parent >= i) { free(tmp_roots); goto cleanup; }
-    }
-
-    bool any_drop = false;
-    for (uint32_t i = 0; i < file_roots; i++) {
-        uint32_t cur = serial_fn(tmp_roots[i].path);
-        if (cur == 0 || cur != tmp_roots[i].volume_serial) {
-            drop[tmp_roots[i].root_rec] = 1;
-            any_drop = true;
-        }
-    }
-    use_recs = recs;
-    use_count = count;
-    if (any_drop) {
-        compute_drop(recs, count, drop);
-        rec_copy = filter_recs(recs, count, drop, remap, &use_count);
-        if (!rec_copy) { free(tmp_roots); goto cleanup; }
-        use_recs = rec_copy;
-    } else {
-        for (uint32_t i = 0; i < count; i++) remap[i] = i;
-    }
-
-    for (uint32_t i = 0; i < file_roots; i++) {
-        if (drop[tmp_roots[i].root_rec]) continue;
-        tmp_roots[i].root_rec = remap[tmp_roots[i].root_rec];
-        roots[nr++] = tmp_roots[i];
-    }
-    free(tmp_roots);
-
-    if (!fs_init_from_raw(fs, use_recs, use_count, names, names_len)) {
-        nr = 0;
-        goto cleanup;
-    }
-    ok = true;
-
-cleanup:
-    if (!ok) fs_init(fs);
-    else if (fs->count) fs_trim(fs);
-    if (n_roots) *n_roots = ok ? nr : 0;
-    free(rec_copy);
-    free(remap);
-    free(drop);
+static bool read_seq(const wchar_t *file, uint64_t *seq)
+{
+    Header h;
+    DWORD got = 0;
+    HANDLE f = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    bool ok = ReadFile(f, &h, sizeof(h), &got, NULL) && got == sizeof(h) && h.magic == MAGIC && h.version == VERSION;
+    CloseHandle(f);
+    *seq = h.seq;
     return ok;
 }
 
 bool file_persist_load(const wchar_t *path, FileStore *fs, FileRootMeta *roots, int max_roots,
-                       int *n_roots, FileSerialFn serial_fn)
+                       int *n_roots, FileImage *img, FileSerialFn serial_fn)
 {
-    size_t len = 0;
+    wchar_t file[2][MAX_PATH + 8];
+    uint64_t seq[2] = { 0 };
+    bool have[2];
+
     fs_init(fs);
     if (n_roots) *n_roots = 0;
-    uint8_t *buf = read_whole(path, &len);
-    if (!buf) return false;
-    bool ok = file_persist_load_buffer(buf, len, fs, roots, max_roots, n_roots, serial_fn);
-    free(buf);
+    *img = (FileImage){ -1, 0 };
+    for (int s = 0; s < 2; s++) {
+        file_persist_slot_path(path, s, file[s], MAX_PATH + 8);
+        have[s] = read_seq(file[s], &seq[s]);
+    }
+    int first = have[1] && (!have[0] || seq[1] > seq[0]);
+    for (int k = 0; k < 2; k++) {
+        int s = k ? !first : first;
+        Image im;
+        if (!have[s] || !image_open(file[s], &im)) continue;
+        if (file_persist_load_buffer(im.p, im.len, fs, roots, max_roots, n_roots, &img->seq, serial_fn)) {
+            fs->base_mem = im.p;
+            fs->base_mapped = im.mapped;
+            img->slot = s;
+            return true;
+        }
+        image_close(&im);
+    }
+    return false;
+}
+
+bool file_persist_rewrite(const wchar_t *path, const FileStore *fs, FileRootMeta *roots, int *n_roots,
+                          FileImage *img, FileStore *out)
+{
+    int slot = img->slot == 0 ? 1 : 0;
+    wchar_t file[MAX_PATH + 8];
+    Writer w = { INVALID_HANDLE_VALUE, NULL, 0, HASH_START, true };
+    Image im = { 0 };
+    Header h;
+    FileRootMeta *nroots = NULL;
+    uint32_t *remap = (uint32_t *)malloc((size_t)(fs->count ? fs->count : 1) * sizeof(uint32_t));
+    bool ok = false;
+
+    fs_init(out);
+    if (!remap || *n_roots < 0 || *n_roots > FILE_PERSIST_MAX_ROOTS || wcslen(path) >= MAX_PATH) goto done;
+    file_persist_slot_path(path, slot, file, MAX_PATH + 8);
+    w.buf = (uint8_t *)malloc(WRITE_BUF);
+    nroots = (FileRootMeta *)malloc(FILE_PERSIST_MAX_ROOTS * sizeof(FileRootMeta));
+    if (!w.buf || !nroots) goto done;
+    w.f = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (w.f == INVALID_HANDLE_VALUE) goto done;
+    bool written = write_image(&w, fs, roots, *n_roots, img->seq + 1, remap);
+    CloseHandle(w.f);
+
+    /* Just written, so not read back to verify: that would bring all of it into memory. */
+    if (written && image_open(file, &im) && parse(im.p, im.len, &h, out, nroots, FILE_PERSIST_MAX_ROOTS)) {
+        out->base_mem = im.p;
+        out->base_mapped = im.mapped;
+        out->generation = fs->generation + 1;
+        memcpy(roots, nroots, h.roots * sizeof(FileRootMeta));
+        *n_roots = (int)h.roots;
+        *img = (FileImage){ slot, img->seq + 1 };
+        ok = true;
+    } else {
+        free(out->base_dead);
+        image_close(&im);
+        fs_init(out);
+        DeleteFileW(file);
+    }
+
+done:
+    free(nroots);
+    free(w.buf);
+    free(remap);
     return ok;
+}
+
+void file_persist_drop_others(const wchar_t *path, const FileImage *img)
+{
+    wchar_t file[MAX_PATH + 8];
+    if (img->slot < 0) return;
+    file_persist_slot_path(path, !img->slot, file, MAX_PATH + 8);
+    DeleteFileW(file);
+    DeleteFileW(path);
 }

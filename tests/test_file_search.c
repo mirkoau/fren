@@ -257,8 +257,8 @@ static int test_refine_equivalence(void)
         /* Extend a substring of a real name so most trials have matches. */
         for (;;) {
             uint32_t rec = 101 + rnd() % (fs.count - 101);
-            const wchar_t *nm = fs_name(&fs, rec);
-            int len = fs.recs[rec].name_len;
+            wchar_t nm[64];
+            int len = fs_name(&fs, rec, nm, 64);
             if (len < 5) continue;
             int start = (int)(rnd() % (uint32_t)(len - 4));
             int extra = 1 + (int)(rnd() % 3);

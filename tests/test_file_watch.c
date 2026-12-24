@@ -9,7 +9,7 @@
     if (!(cond)) { printf("  FAIL: %s (line %d)\n", msg, __LINE__); fails++; } \
 } while(0)
 
-static uint32_t child(const FileStore *fs, uint32_t parent, const wchar_t *n)
+static uint32_t child(FileStore *fs, uint32_t parent, const wchar_t *n)
 {
     return fs_find_child(fs, parent, n, (int)wcslen(n));
 }

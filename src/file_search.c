@@ -21,6 +21,7 @@ typedef struct Query {
     Term    t[MAX_TERMS];
     int     n;
     bool    has_path;
+    uint32_t mask;       /* what a name must contain to match all name terms */
 } Query;
 
 static bool query_parse(Query *q, const wchar_t *text)
@@ -53,6 +54,7 @@ static bool query_parse(Query *q, const wchar_t *text)
         t->len = i - start;
         t->path = path;
         if (path) q->has_path = true;
+        else q->mask |= fs_char_mask(t->s, t->len);
         if (i < len) q->buf[i++] = L'\0';
     }
     return q->n > 0;
@@ -94,19 +96,52 @@ static bool is_system_folder(const wchar_t *f, int n)
     return false;
 }
 
-/* Returns the final score, or NO_MATCH. */
-static int eval_rec(const FileStore *fs, uint32_t rec, const Query *q, wchar_t *pathbuf)
-{
-    const FileRec *r = &fs->recs[rec];
-    if (r->flags & FILE_REC_DELETED) return NO_MATCH;
+/* Folded path of the record just looked at. Neighbours mostly share a folder, so its path
+ * stays in the buffer. */
+typedef struct PathCache {
+    wchar_t  buf[PATH_BUF];
+    uint32_t parent;       /* FS_NONE = nothing cached */
+    int      parent_len;   /* with its separator; -1 = too long */
+} PathCache;
 
-    const wchar_t *f = fs->folded + r->name_off;
+static int folded_path(const FileStore *fs, uint32_t rec, const wchar_t *f, int n, PathCache *pc)
+{
+    uint32_t parent = fs_rec(fs, rec)->parent;
+    int at = 0;
+    if (parent != FS_NONE) {
+        if (pc->parent != parent) {
+            int len = fs_full_path(fs, parent, pc->buf, PATH_BUF - 1);
+            if (len > 0) {
+                fold_chars(pc->buf, pc->buf, len);
+                if (pc->buf[len - 1] != L'\\') pc->buf[len++] = L'\\';
+            }
+            pc->parent = parent;
+            pc->parent_len = len;
+        }
+        at = pc->parent_len;
+    } else {
+        pc->parent = FS_NONE;
+    }
+    if (at < 0 || at + n + 1 > PATH_BUF) return -1;
+    memcpy(pc->buf + at, f, (size_t)n * sizeof(wchar_t));
+    pc->buf[at + n] = L'\0';
+    return at + n;
+}
+
+/* Returns the final score, or NO_MATCH. */
+static int eval_rec(const FileStore *fs, uint32_t rec, const Query *q, PathCache *pc)
+{
+    const FileRec *r = fs_rec(fs, rec);
+    if ((q->mask & ~r->mask) || fs_deleted(fs, rec)) return NO_MATCH;
+
+    wchar_t f[FS_NAME_BYTES];
+    int flen = fs_decode_folded(fs_name_bytes(fs, rec), r->name_len, f);
     int min_score = 0x7FFFFFFF;
     int min_name = 0x7FFFFFFF;
 
     for (int i = 0; i < q->n; i++) {
         if (q->t[i].path) continue;
-        int s = name_term_score(f, r->name_len, r->flags, q->t[i].s, q->t[i].len);
+        int s = name_term_score(f, flen, r->flags, q->t[i].s, q->t[i].len);
         if (s == 0) return NO_MATCH;
         if (s < min_name) min_name = s;
     }
@@ -114,21 +149,20 @@ static int eval_rec(const FileStore *fs, uint32_t rec, const Query *q, wchar_t *
 
     if (q->has_path) {
         /* Built lazily: only records whose name already satisfied every name term. */
-        int plen = fs_full_path(fs, rec, pathbuf, PATH_BUF);
+        int plen = folded_path(fs, rec, f, flen, pc);
         if (plen < 0) return NO_MATCH;
-        fold_chars(pathbuf, pathbuf, plen);
         for (int i = 0; i < q->n; i++) {
             if (!q->t[i].path) continue;
-            const wchar_t *hit = wcsstr(pathbuf, q->t[i].s);
+            const wchar_t *hit = wcsstr(pc->buf, q->t[i].s);
             if (!hit) return NO_MATCH;
-            int s = (hit - pathbuf) + q->t[i].len == plen ? FILE_SCORE_PATH_ENDS : FILE_SCORE_PATH;
+            int s = (hit - pc->buf) + q->t[i].len == plen ? FILE_SCORE_PATH_ENDS : FILE_SCORE_PATH;
             if (s < min_score) min_score = s;
         }
     }
 
     int depth = 0;
     uint32_t root = rec, top = rec;   /* top: the ancestor (or rec) directly under the root */
-    for (uint32_t p = r->parent; p != FS_NONE; p = fs->recs[p].parent) {
+    for (uint32_t p = r->parent; p != FS_NONE; p = fs_rec(fs, p)->parent) {
         depth++;
         top = root;
         root = p;
@@ -139,8 +173,8 @@ static int eval_rec(const FileStore *fs, uint32_t rec, const Query *q, wchar_t *
     if ((r->flags & FILE_REC_DIR) && min_name == FILE_SCORE_EXACT) score += FILE_SCORE_DIR_BONUS;
     if (r->flags & (FILE_REC_HIDDEN | FILE_REC_SYSTEM)) score -= FILE_SCORE_HIDDEN_PENALTY;
     /* Only under a drive root: a folder the user chose to index is never demoted. */
-    if (top != rec && fs->recs[root].name_len == 3 && fs_name(fs, root)[1] == L':' &&
-        is_system_folder(fs_folded_name(fs, top), fs->recs[top].name_len))
+    if (top != rec && fs_rec(fs, root)->name_len == 3 && fs_name_bytes(fs, root)[1] == ':' &&
+        is_system_folder(f, fs_decode_folded(fs_name_bytes(fs, top), fs_rec(fs, top)->name_len, f)))
         score = score * FILE_SCORE_SYSTEM_PCT / 100;
     return score;
 }
@@ -227,10 +261,11 @@ int file_search_run(const FileStore *fs, const wchar_t *query, FileHit *out, int
     if (!q) return 0;
     if (!query_parse(q, query)) { free(q); return 0; }
 
-    wchar_t *pathbuf = NULL;
+    PathCache *pc = NULL;
     if (q->has_path) {
-        pathbuf = (wchar_t *)malloc(PATH_BUF * sizeof(wchar_t));
-        if (!pathbuf) { free(q); return 0; }
+        pc = (PathCache *)malloc(sizeof(PathCache));
+        if (!pc) { free(q); return 0; }
+        pc->parent = FS_NONE;
     }
 
     int keep = k;
@@ -256,7 +291,7 @@ int file_search_run(const FileStore *fs, const wchar_t *query, FileHit *out, int
         }
         uint32_t rec = cand ? cand->ids[i] : begin + i;
         if (rec >= fs->count) continue;
-        int s = eval_rec(fs, rec, q, pathbuf);
+        int s = eval_rec(fs, rec, q, pc);
         if (s == NO_MATCH) continue;
         if (opts->matches_out) match_push(opts->matches_out, rec);
         hits_insert(hits, &n, keep, rec, s);
@@ -268,7 +303,7 @@ int file_search_run(const FileStore *fs, const wchar_t *query, FileHit *out, int
     result = n;
 
 done:
-    free(pathbuf);
+    free(pc);
     free(q);
     return result;
 }

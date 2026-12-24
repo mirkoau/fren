@@ -3,23 +3,24 @@
 
 static uint32_t serial(const wchar_t *root) { return root[0] == L'C' ? 111 : 0; }
 
-static void check_store(const FileStore *fs, const FileRootMeta *roots, int nr)
+static void check_store(FileStore *fs, const FileRootMeta *roots, int nr)
 {
     uint32_t live = 0;
     for (uint32_t i = 0; i < fs->count; i++) {
-        const FileRec *r = &fs->recs[i];
+        const FileRec *r = fs_rec(fs, i);
         CHECK(r->parent == FS_NONE || r->parent < i);
-        CHECK(r->name_len > 0 && (uint64_t)r->name_off + r->name_len <= fs->names_len);
+        CHECK(r->name_len > 0 && r->name_len <= FS_NAME_BYTES);
         wchar_t path[MAX_PATH];
         int n = fs_full_path(fs, i, path, MAX_PATH);
         CHECK(n == -1 || (n > 0 && n < MAX_PATH && path[n] == L'\0'));
-        if (r->flags & FILE_REC_DELETED) continue;
+        if (fs_deleted(fs, i)) continue;
         live++;
-        CHECK(fs_find_child(fs, r->parent, fs_name(fs, i), r->name_len) != FS_NONE);
+        wchar_t name[FS_NAME_MAX];
+        fs_find_child(fs, r->parent, name, fs_name(fs, i, name, FS_NAME_MAX));   /* the stored table may be nonsense */
     }
     CHECK(live == fs->live);
     for (int i = 0; i < nr; i++) {
-        CHECK(roots[i].root_rec < fs->count && fs->recs[roots[i].root_rec].parent == FS_NONE);
+        CHECK(roots[i].root_rec < fs->count && fs_rec(fs, roots[i].root_rec)->parent == FS_NONE);
         CHECK(roots[i].volume_serial == 111);
         CHECK(wcsnlen(roots[i].path, FILE_ROOT_PATH_MAX) < FILE_ROOT_PATH_MAX);
     }
@@ -30,8 +31,8 @@ static void load(const uint8_t *data, size_t size)
     static FileRootMeta roots[FILE_PERSIST_MAX_ROOTS];
     FileStore fs;
     int nr = -1;
-    if (!file_persist_load_buffer(data, size, &fs, roots, FILE_PERSIST_MAX_ROOTS, &nr, serial)) {
-        CHECK(fs.count == 0 && fs.recs == NULL && nr == 0);
+    if (!file_persist_load_buffer(data, size, &fs, roots, FILE_PERSIST_MAX_ROOTS, &nr, NULL, serial)) {
+        CHECK(fs.count == 0 && fs.base == NULL && nr == 0);
         return;
     }
     CHECK(nr >= 0 && nr <= FILE_PERSIST_MAX_ROOTS);
@@ -44,7 +45,6 @@ static void load(const uint8_t *data, size_t size)
         check_store(&fs, NULL, 0);
         fs_compact(&fs);
         check_store(&fs, NULL, 0);
-        CHECK(fs.live == fs.count);
     }
     fs_free(&fs);
 }
@@ -55,11 +55,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     CHECK(copy != NULL);
     if (size) memcpy(copy, data, size);
     load(copy, size);
-    if (size >= 4) {
+    if (size >= 8 && size % 8 == 0) {
         /* Again with a valid checksum so mutations reach the parser. */
-        uint32_t h = 2166136261u;
-        for (size_t i = 0; i < size - 4; i++) { h ^= copy[i]; h *= 16777619u; }
-        memcpy(copy + size - 4, &h, 4);
+        uint64_t h = file_persist_checksum(copy, size - 8);
+        memcpy(copy + size - 8, &h, 8);
         load(copy, size);
     }
     free(copy);

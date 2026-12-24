@@ -66,6 +66,8 @@ static int test_crawl_tree(void)
     mkdirs(base, L"Windows\\WinSxS");
     mkdirs(base, L"ex");
     mkdirs(base, L"ex\\skipme");
+    mkdirs(base, L"b\\node_modules");
+    mkfile(base, L"b\\node_modules\\pkg.js", 0);
     mkfile(base, L"top.txt", 0);
     mkfile(base, L"a\\x.txt", 0);
     mkfile(base, L"a\\deep\\y.txt", 0);
@@ -108,7 +110,7 @@ static int test_crawl_tree(void)
     wchar_t **got = (wchar_t **)calloc(fs.count, sizeof(wchar_t *));
     int ngot = 0;
     for (uint32_t i = 0; i < fs.count; i++) {
-        if (fs.recs[i].flags & FILE_REC_DELETED) continue;
+        if (fs_deleted(&fs, i)) continue;
         wchar_t p[1024];
         if (fs_full_path(&fs, i, p, 1024) < 0) continue;
         _wcslwr(p);
@@ -142,10 +144,17 @@ static int test_crawl_tree(void)
     }
 
     for (uint32_t i = 0; i < fs.count; i++) {
-        if (wcscmp(fs_name(&fs, i), L".hidden.txt") == 0 && fs.recs[i].name_len == 11)
+        wchar_t name[64];
+        fs_name(&fs, i, name, 64);
+        if (wcscmp(name, L".hidden.txt") == 0)
             ASSERT(fs.recs[i].flags & FILE_REC_HIDDEN, "hidden flag set");
     }
     ASSERT(seen >= (LONG)(fs.count - 1), "progress counter covers the records");
+
+    ASSERT(file_crawl_skip_path(L"C:\\a\\Node_Modules\\x.js") && file_crawl_skip_path(L"C:\\a\\node_modules"),
+           "paths in node_modules are recognised");
+    ASSERT(!file_crawl_skip_path(L"C:\\a\\node_modules2\\x") && !file_crawl_skip_path(L"C:\\my_node_modules"),
+           "similar names are not");
 
     FileCrawlOpts cancelled_opts = { 0 };
     volatile LONG cancel = 1;

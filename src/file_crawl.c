@@ -30,9 +30,19 @@ bool file_crawl_skip_name(const wchar_t *name, const wchar_t *parent_name)
 {
     if (_wcsicmp(name, L"$Recycle.Bin") == 0) return true;
     if (_wcsicmp(name, L"System Volume Information") == 0) return true;
+    if (_wcsicmp(name, L"node_modules") == 0) return true;   /* packages, not the user's files */
     if (parent_name && _wcsicmp(parent_name, L"Windows") == 0 &&
         (_wcsicmp(name, L"WinSxS") == 0 || _wcsicmp(name, L"Installer") == 0))
         return true;
+    return false;
+}
+
+bool file_crawl_skip_path(const wchar_t *path)
+{
+    for (const wchar_t *p = wcschr(path, L'\\'); p; p = wcschr(p, L'\\')) {
+        p++;
+        if (_wcsnicmp(p, L"node_modules", 12) == 0 && (p[12] == L'\\' || p[12] == L'\0')) return true;
+    }
     return false;
 }
 
@@ -124,14 +134,8 @@ static bool crawl_dir(FileStore *fs, uint32_t rec, const wchar_t *path, const Fi
     if (h == INVALID_HANDLE_VALUE) return false;
 
     size_t plen = wcslen(path);
-    const wchar_t *parent_name = fs_name(fs, rec);
     wchar_t pname[MAX_PATH];
-    {
-        int n = fs->recs[rec].name_len;
-        if (n >= MAX_PATH) n = MAX_PATH - 1;
-        memcpy(pname, parent_name, (size_t)n * sizeof(wchar_t));
-        pname[n] = L'\0';
-    }
+    fs_name(fs, rec, pname, MAX_PATH);
 
     do {
         const wchar_t *nm = fd.cFileName;
@@ -329,6 +333,7 @@ bool file_crawl_root(FileStore *store, const wchar_t *root, const FileCrawlOpts 
     for (int i = 0; i < top.n; i++) {
         Job *j = &top.jobs[i];
         if (ok && j->ok) fs_append_store(store, &j->store, root_rec);
+        fs_free(&j->store);   /* now, or everything is in memory twice */
     }
     fs_trim(store);
 
