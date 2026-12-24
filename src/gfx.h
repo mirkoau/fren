@@ -26,7 +26,9 @@ extern "C" {
 
 typedef struct GfxSurface GfxSurface;
 
-typedef enum { GFX_SEGOE, GFX_MONO, GFX_GEORGIA, GFX_PALATINO, GFX_TIMES } GfxFamily;
+/* GFX_UI: the launcher and settings, natural letter spacing. The others have whole px
+ * advances and no kerning, so the document preview can add up single characters. */
+typedef enum { GFX_UI, GFX_SEGOE, GFX_MONO, GFX_GEORGIA, GFX_PALATINO, GFX_TIMES } GfxFamily;
 
 typedef struct {
     float px;       /* em size */

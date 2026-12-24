@@ -468,10 +468,14 @@ static bool font_installed(const wchar_t *name)
     return found != FALSE;
 }
 
-static const wchar_t *family_name(GfxFamily f)
+static const wchar_t *family_name(GfxFont f)
 {
     static const wchar_t *mono;
-    switch (f) {
+    static int variable = -1;
+    switch (f.family) {
+    case GFX_UI:   /* Windows 11's UI font: one cut for text, one for large sizes */
+        if (variable < 0) variable = font_installed(L"Segoe UI Variable Text");
+        return !variable ? L"Segoe UI" : f.px >= 24.0f ? L"Segoe UI Variable Display" : L"Segoe UI Variable Text";
     case GFX_MONO:
         if (!mono) mono = font_installed(L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas";
         return mono;
@@ -487,7 +491,8 @@ static DWRITE_FONT_STYLE font_style(GfxFont f)
     return f.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
 }
 
-/* Rounded the way GDI rounds TEXTMETRIC, so lines sit where they always did. */
+/* Rounded the way GDI rounds TEXTMETRIC, so lines sit where they always did. GFX_UI uses
+ * Segoe UI's, which every row was laid out with. */
 static void read_metrics(GfxFont f, int *ascent, int *descent)
 {
     IDWriteFontCollection *fonts = nullptr;
@@ -498,7 +503,7 @@ static void read_metrics(GfxFont f, int *ascent, int *descent)
     BOOL found = FALSE;
     DWRITE_FONT_METRICS m = {};
     if (SUCCEEDED(g_dwrite->GetSystemFontCollection(&fonts)) &&
-        SUCCEEDED(fonts->FindFamilyName(family_name(f.family), &i, &found)) && found &&
+        SUCCEEDED(fonts->FindFamilyName(f.family == GFX_UI ? L"Segoe UI" : family_name(f), &i, &found)) && found &&
         SUCCEEDED(fonts->GetFontFamily(i, &family)) &&
         SUCCEEDED(family->GetFirstMatchingFont((DWRITE_FONT_WEIGHT)f.weight,
                   DWRITE_FONT_STRETCH_NORMAL, font_style(f), &font)) &&
@@ -533,7 +538,7 @@ static int font_slot(GfxFont f)
     auto *slot = &g_fonts[g_font_count];
     slot->f = f;
     slot->ellipsis = nullptr;
-    if (FAILED(g_dwrite->CreateTextFormat(family_name(f.family), nullptr, (DWRITE_FONT_WEIGHT)f.weight,
+    if (FAILED(g_dwrite->CreateTextFormat(family_name(f), nullptr, (DWRITE_FONT_WEIGHT)f.weight,
                    font_style(f), DWRITE_FONT_STRETCH_NORMAL, f.px, L"",
                    &slot->fmt)))
         return -1;
@@ -545,11 +550,14 @@ static int font_slot(GfxFont f)
     return g_font_count++;
 }
 
-/* GDI-compatible layout: whole px advances and no kerning, so widths equal GDI's. */
 static IDWriteTextLayout *make_layout(int slot, const wchar_t *text, int len, float w)
 {
     IDWriteTextLayout *l = nullptr;
     if (slot < 0 || len < 0) return nullptr;
+    if (g_fonts[slot].f.family == GFX_UI) {
+        g_dwrite->CreateTextLayout(text, (UINT32)len, g_fonts[slot].fmt, w, 1e5f, &l);
+        return l;
+    }
     g_dwrite->CreateGdiCompatibleTextLayout(text, (UINT32)len, g_fonts[slot].fmt, w, 1e5f, 1.0f,
                                             nullptr, FALSE, &l);
     if (l && g_no_kerning) l->SetTypography(g_no_kerning, DWRITE_TEXT_RANGE{ 0, (UINT32)len });
