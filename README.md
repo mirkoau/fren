@@ -12,54 +12,30 @@ fren finds apps, games, Windows settings, files, folders and the text inside you
 |---|---|
 | Start menu | Shortcuts for you and for all users |
 | Installed apps | Apps registered with Windows, including Microsoft Store apps |
-| Program Files | Apps that never made it to the Start menu (ranked lower until you use them) |
-| Steam | Your installed games, with their own icons |
+| Program Files | Apps that never made it to the Start menu |
+| Steam | Your installed games |
 | Windows tools | Settings pages, Control Panel, Task Manager and similar |
 | Files and folders | Names on all fixed drives, or only the folders you choose |
 | Document text | Word, Excel, PowerPoint, PDF, EPUB, HTML, Markdown, CSV, plain text and source code |
 
-Document search is off until you turn it on in Settings. Then start a search with `?`, as in `?invoice 2024`, and browse the matches in a live preview. The text index is stored unencrypted in your Windows profile.
+You can also search inside documents: start with `?`, as in `?invoice 2024`, and browse the matches in a live preview. The text index is stored unencrypted in your Windows profile.
 
-fren also does sums. Type `12*3.5` or `15% of 80` and press Enter to copy the answer.
-
-![A calculation](assets/calc.png)
+fren is also a calculator: type a sum and press Enter to copy the answer.
 
 ## How results are graded
 
-Every app gets a score for how well its name matches what you typed. The best kind of match counts:
+The closer a name is to what you typed, the higher it ranks. From best to weakest:
 
-| Match | Example | Base score |
-|---|---|---:|
-| Exact name | `firefox` → Firefox | 2000 |
-| Start of the name | `fire` → Firefox | 1500 |
-| Initials, in order | `vsc` → Visual Studio Code | 1200 |
-| Starts of some words | `vc` → Visual Studio Code | 800 |
-| Anywhere in the name | `shop` → Photoshop | 400 |
-| Company or description | `mozilla` → Firefox | 250–350 |
-| Letters in order, with gaps | `ffx` → Firefox | about 100 |
-| Typo | `fierfox` → Firefox | 60–80 |
+1. **The exact name**: `firefox` finds Firefox
+2. **The start of the name**: `fire` finds Firefox
+3. **Initials**: `vsc` finds Visual Studio Code
+4. **Part of the name**: `shop` finds Photoshop
+5. **The company or description**: `mozilla` finds Firefox
+6. **Skipped letters and typos**: `ffx` or `fierfox` still finds Firefox
 
-Small bonuses separate matches of the same kind: shorter names, more of the name typed, and matches at the start of a word all help. Case and accents don't matter.
+fren also learns from you. Apps you open often and recently move up, and what you picked for a search before comes first the next time. You can pin a result to the top with **Ctrl+P**, or give an app a short name of your own, like `ff` for Firefox.
 
-The score is then adjusted:
-
-- **Your habits.** Apps you open often and recently get up to 2×. Each launch counts half as much after 14 days. Weak matches you haven't opened in 90 days drop to 0.6×; strong matches never do.
-- **Aliases.** A short name you set, such as `ff` for Firefox, adds 500.
-- **Location.** Items buried deep in folders lose a few points.
-- **Trust.** An unused app found only by scanning Program Files keeps 30% of its score, and shows up only for strong matches.
-- **Memory.** What you recently opened for the same search goes to the top. **Ctrl+P** pins a result there for good.
-
-Files use a simpler scale:
-
-| File name match | Base score |
-|---|---:|
-| Exact name with extension | 1000 |
-| Exact name without extension | 950 |
-| Start of the name | 700 |
-| Start of a word | 500 |
-| Anywhere in the name | 300 |
-
-Folders get a small bonus. Hidden, deeply nested and system files rank lower. When files tie, the most recently changed comes first. Strong app matches rank ahead of files, and exact file names rank ahead of weak app matches.
+Files are ranked by name in much the same way: exact names first, then names that start with what you typed, then names that contain it. Files in system folders or deep inside other folders rank lower, and when two match equally well, the newer one comes first.
 
 ## Themes
 
@@ -77,11 +53,11 @@ Three colors and two corner styles, in any combination. The search bar, results,
 
 ![Cream theme](assets/cream_default.png)
 
-**Sharp corners**, here with Charcoal
+**Round or sharp corners**, here with Charcoal
 
-![Charcoal theme with sharp corners](assets/charcoal_sharp.png)
-
-Animations follow the Windows "Animation effects" setting.
+| Round | Sharp |
+|---|---|
+| ![Charcoal theme with round corners](assets/charcoal_default.png) | ![Charcoal theme with sharp corners](assets/charcoal_sharp.png) |
 
 ## Light on CPU and RAM
 
@@ -93,9 +69,8 @@ Animations follow the Windows "Animation effects" setting.
 
 **RAM**
 - The file list costs about 120 bytes per file: a 16-byte record, plus its name and a lookup table.
-- Icons load only when shown, and only the 512 most recent are kept.
+- Icons load only when shown.
 - Document text stays in a database on disk, not in memory.
-- With document search off, none of its threads or processes run.
 
 Measured on one PC, with about 750,000 files and folders indexed and document search on:
 
