@@ -524,10 +524,16 @@ static void topk_insert(SearchResult *top, int *n, int k, const SearchResult *r,
 /*  Path map: case-insensitive path -> entry index                    */
 /* ------------------------------------------------------------------ */
 
-void pathmap_build(const IndexEntry *entries, int count, int *slots, int *size_out)
+int pathmap_size(int count)
 {
     int size = 16;
     while (size < count * 2) size <<= 1;
+    return size;
+}
+
+void pathmap_build(const IndexEntry *entries, int count, int *slots, int *size_out)
+{
+    int size = pathmap_size(count);
     memset(slots, 0, sizeof(int) * (size_t)size);
     for (int i = 0; i < count; i++) {
         unsigned p = path_hash_i(entries[i].path) & (unsigned)(size - 1);

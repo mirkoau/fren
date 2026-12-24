@@ -116,6 +116,7 @@ int search_query(const wchar_t *query,
  * 0 = empty). `slots` must have room for the pow2 size written to *size_out
  * (>= 2 * count, min 16). Built by index_finalize; search_query uses it to
  * resolve pins without a linear scan (NULL slots = linear fallback). */
+int  pathmap_size(int count);   /* slots pathmap_build needs */
 void pathmap_build(const IndexEntry *entries, int count, int *slots, int *size_out);
 
 /* Depth penalty applied inside search_query before the usage multiplier.

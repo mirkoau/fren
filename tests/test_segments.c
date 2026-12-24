@@ -70,6 +70,7 @@ static int test_priority_dedup(void)
     ASSERT(ix != NULL, "merge succeeds");
     if (ix) {
         ASSERT(ix->count == 5, "5 distinct entries survive");
+        ASSERT(ix->cap <= 16, "index is sized to its contents");
         ASSERT(find_path(ix, L"C:\\Menu\\Overwolf.lnk") != NULL, "Start Menu wins the name");
         ASSERT(find_path(ix, L"C:\\ow\\uninstall.exe") == NULL, "registry duplicate dropped");
         ASSERT(find_path(ix, L"shell:AppsFolder\\ow!App") == NULL, "UWP duplicate dropped");
@@ -79,7 +80,7 @@ static int test_priority_dedup(void)
         ASSERT(ix->entries[0].path[0] == L'C' && wcscmp(ix->entries[0].path, L"C:\\Menu\\Overwolf.lnk") == 0,
                "entries are in source priority order");
         ASSERT(ix->keys[0].name_len == 8, "search keys built");
-        free(ix);
+        index_free(ix);
     }
     for (int i = 0; i < SRC_COUNT; i++) segment_free(&segs[i]);
     return fails;
@@ -117,7 +118,7 @@ static int test_store_and_uninstaller_filters(void)
         ASSERT(find_path(ix, L"C:\\Menu\\Foo.lnk") != NULL, "real app kept");
         ASSERT(find_path(ix, L"C:\\Program Files\\Foo\\unins000.exe") == NULL, "unins000.exe hidden");
         ASSERT(find_path(ix, L"D:\\docs\\uninstall notes.txt") != NULL, "files are not filtered");
-        free(ix);
+        index_free(ix);
     }
     for (int i = 0; i < SRC_COUNT; i++) segment_free(&segs[i]);
     return fails;

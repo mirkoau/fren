@@ -173,6 +173,13 @@ static int test_many_records(void)
     ASSERT(miss == 0, "100k lookups find everything");
     fs_trim(&fs);
     ASSERT(fs_find_child(&fs, root, L"file_5.dat", 10) != FS_NONE, "store intact after trim");
+    add(&fs, root, L"one_more.dat", 0);
+    ASSERT(fs.cap < fs.count + fs.count / 8, "one add after a trim doesn't double the records");
+    ASSERT(fs.names_cap < fs.names_len + fs.names_len / 8, "nor the name pools");
+    fs_mark_deleted(&fs, fs_find_child(&fs, root, L"file_5.dat", 10));
+    fs_compact(&fs);
+    ASSERT(fs.cap == fs.count && fs.names_cap == fs.names_len, "compaction leaves no slack");
+    ASSERT(fs_find_child(&fs, root, L"file_99999.dat", 14) != FS_NONE, "store intact after compaction");
     size_t bytes = (size_t)fs.cap * sizeof(FileRec) + (size_t)fs.names_cap * 4 + (size_t)fs.map_cap * 4;
     printf("    (%.1f bytes/file for ~13-char names)\n", (double)bytes / 100000.0);
     fs_free(&fs);

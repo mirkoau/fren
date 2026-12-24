@@ -180,7 +180,7 @@ bool index_cache_load_buffer(Index *idx, const unsigned char *data, size_t len)
     if (version != INDEX_CACHE_VERSION || count > MAX_INDEX_ENTRIES) return false;
     if (fnv1a64(data + HEADER_SIZE, len - HEADER_SIZE) != hash) return false;
 
-    if (!parse_records(idx, data + HEADER_SIZE, data + len, count)) {
+    if (!index_reserve(idx, (int)count) || !parse_records(idx, data + HEADER_SIZE, data + len, count)) {
         idx->count = 0;
         return false;
     }
@@ -222,11 +222,15 @@ bool index_cache_load_json_from(Index *idx, const wchar_t *json_path)
     }
 
     cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, "entries");
-    if (!cJSON_IsArray(arr)) { cJSON_Delete(root); return false; }
+    int n = cJSON_GetArraySize(arr);
+    if (!cJSON_IsArray(arr) || !index_reserve(idx, n < MAX_INDEX_ENTRIES ? n : MAX_INDEX_ENTRIES)) {
+        cJSON_Delete(root);
+        return false;
+    }
 
     cJSON *item;
     cJSON_ArrayForEach(item, arr) {
-        if (idx->count >= MAX_INDEX_ENTRIES) break;
+        if (idx->count >= idx->cap) break;
 
         IndexEntry *e = &idx->entries[idx->count];
         memset(e, 0, sizeof(*e));

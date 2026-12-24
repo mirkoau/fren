@@ -9,16 +9,22 @@
 _Static_assert(MAX_INDEX_ENTRIES <= SEARCH_MAX_CANDIDATES,
                "search_query must be able to rank every index entry");
 
+/* Zero-initialised = empty. Each array is as long as this index needs, not the maximum. */
 typedef struct {
-    IndexEntry entries[MAX_INDEX_ENTRIES];
-    SearchKey  keys[MAX_INDEX_ENTRIES];   /* parallel to entries; built by index_finalize */
-    int path_slots[2 * MAX_INDEX_ENTRIES];/* pathmap_build table, size path_size */
+    IndexEntry *entries;
+    SearchKey  *keys;        /* parallel to entries; built by index_finalize */
+    int *path_slots;         /* pathmap_build table, size path_size */
     int path_size;
-    int count;
+    int count, cap;          /* entries used / allocated */
 } Index;
 
+/* Room for `cap` entries in total; new ones are zeroed. False on OOM, index unchanged. */
+bool index_reserve(Index *ix, int cap);
+void index_free(Index *ix);   /* the arrays and the heap Index itself; NULL is fine */
+
 /* Derived data (search keys, path map) for entries [0, count). Call after a build and
- * after loading a snapshot, once the entries are complete (PE metadata filled). */
+ * after loading a snapshot, once the entries are complete (PE metadata filled).
+ * Leaves the index empty if memory runs out. */
 void index_finalize(Index *ix);
 
 typedef struct {

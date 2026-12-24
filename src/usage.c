@@ -114,7 +114,8 @@ double usage_compute_boost(const ULONGLONG *timestamps, int count, ULONGLONG now
 
 void usage_init(UsageData *ud)
 {
-    memset(ud, 0, sizeof(*ud));
+    ud->count = 0;   /* entries are cleared as they are added; zeroing them all here
+                       * would only bring megabytes of unused rows into memory */
     InitializeSRWLock(&ud->lock);
 }
 

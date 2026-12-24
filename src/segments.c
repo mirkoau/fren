@@ -63,11 +63,14 @@ static bool filters_uninstallers(int src)
 
 Index *merge_segments(const Segment segs[SRC_COUNT])
 {
-    /* Index is tens of MB: heap only. */
+    int total = 0;
+    for (int src = 0; src < SRC_COUNT; src++) total += segs[src].count;
+    if (total > MAX_INDEX_ENTRIES) total = MAX_INDEX_ENTRIES;
+
     Index *ix = (Index *)calloc(1, sizeof(Index));
     DedupSet *dedup = dedup_create();
-    if (!ix || !dedup) {
-        free(ix);
+    if (!ix || !dedup || !index_reserve(ix, total)) {
+        index_free(ix);
         if (dedup) dedup_destroy(dedup);
         return NULL;
     }

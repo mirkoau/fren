@@ -233,7 +233,7 @@ static void commit_index(Indexer *idx, Index *new_index)
     UINT notify_msg  = idx->notify_msg;
     ReleaseSRWLockExclusive(&idx->lock);
 
-    free(old);
+    index_free(old);
 
     if (notify_hwnd) PostMessageW(notify_hwnd, notify_msg, 0, 0);
 }
@@ -256,7 +256,7 @@ static void refresh_sources(Indexer *idx, const FrenConfig *cfg,
     /* Quit arrived mid-build: indexer_stop may already have given up waiting
        and be tearing down, so don't swap into shared state. */
     if (!idx->running) {
-        free(new_index);
+        index_free(new_index);
         return;
     }
 
@@ -413,7 +413,7 @@ void indexer_stop(Indexer *idx)
         if (wait != WAIT_OBJECT_0) return;
     }
     CloseHandle(idx->wake_event);
-    free(idx->index);
+    index_free(idx->index);
     idx->index = NULL;
 }
 

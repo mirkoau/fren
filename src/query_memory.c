@@ -51,7 +51,8 @@ static bool qm_starts_with_i(const wchar_t *haystack, const wchar_t *prefix)
 
 void query_memory_init(QueryMemory *qm)
 {
-    memset(qm, 0, sizeof(*qm));
+    qm->count = 0;   /* entries are cleared as they are added; zeroing them all here
+                       * would only bring megabytes of unused rows into memory */
     InitializeSRWLock(&qm->lock);
 }
 

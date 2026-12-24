@@ -33,6 +33,7 @@ static void set_entry(IndexEntry *e, const wchar_t *name, const wchar_t *path,
 
 static void fill_sample(Index *save)
 {
+    if (!index_reserve(save, 3)) return;
     set_entry(&save->entries[0], L"Firefox", L"C:\\Apps\\firefox.exe",
               L"Mozilla Corporation", L"Firefox", INDEX_TYPE_APP,
               ENTRY_SOURCE_TRUSTED);
@@ -72,7 +73,7 @@ static int test_round_trip(void)
     Index *save = (Index *)calloc(1, sizeof(Index));
     Index *load = (Index *)calloc(1, sizeof(Index));
     ASSERT(save && load, "alloc Index");
-    if (!save || !load) { free(save); free(load); return fails; }
+    if (!save || !load) { index_free(save); index_free(load); return fails; }
 
     fill_sample(save);
     wchar_t path[MAX_PATH];
@@ -103,8 +104,8 @@ static int test_round_trip(void)
     ASSERT(load->keys[0].name_len == 7, "search keys built on load");
 
     _wremove(path);
-    free(save);
-    free(load);
+    index_free(save);
+    index_free(load);
     return fails;
 }
 
@@ -121,7 +122,7 @@ static int test_missing_file(void)
     ASSERT(!index_cache_load_from(load, L"Z:\\no\\such\\index.bin"), "missing file -> false");
     ASSERT(load->count == 0, "missing file -> count reset to 0");
 
-    free(load);
+    index_free(load);
     return fails;
 }
 
@@ -133,7 +134,7 @@ static int test_corrupt_files(void)
     Index *save = (Index *)calloc(1, sizeof(Index));
     Index *load = (Index *)calloc(1, sizeof(Index));
     ASSERT(save && load, "alloc");
-    if (!save || !load) { free(save); free(load); return fails; }
+    if (!save || !load) { index_free(save); index_free(load); return fails; }
 
     fill_sample(save);
     wchar_t path[MAX_PATH];
@@ -143,7 +144,7 @@ static int test_corrupt_files(void)
     size_t n = 0;
     unsigned char *good = read_bytes(path, &n);
     ASSERT(good && n > 40, "read back the snapshot");
-    if (!good) { free(save); free(load); return fails; }
+    if (!good) { index_free(save); index_free(load); return fails; }
 
     /* Truncated file. */
     write_bytes(path, good, n - 7);
@@ -195,8 +196,8 @@ static int test_corrupt_files(void)
     _wremove(path);
     free(bad);
     free(good);
-    free(save);
-    free(load);
+    index_free(save);
+    index_free(load);
     return fails;
 }
 
@@ -230,7 +231,7 @@ static int test_unchanged_save_skips_write(void)
     ASSERT(index_cache_save_to(save, path), "missing file -> rewritten");
 
     _wremove(path);
-    free(save);
+    index_free(save);
     return fails;
 }
 
@@ -266,7 +267,7 @@ static int test_legacy_json_migration(void)
     ASSERT(load->count == 0, "unknown version -> count 0");
 
     _wremove(path);
-    free(load);
+    index_free(load);
     return fails;
 }
 

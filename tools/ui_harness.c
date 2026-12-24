@@ -36,6 +36,7 @@ static wchar_t     g_out[MAX_PATH];
 static void add_entry(const wchar_t *name, const wchar_t *path, int launches)
 {
     Index *ix = g_ix.index;
+    if (!index_reserve(ix, ix->count + 1)) return;
     IndexEntry *e = &ix->entries[ix->count++];
     wcscpy_s(e->name, 260, name);
     ExpandEnvironmentStringsW(path, e->path, MAX_PATH);

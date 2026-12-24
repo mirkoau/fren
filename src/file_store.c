@@ -103,11 +103,18 @@ void fs_free(FileStore *fs)
     fs->generation = gen;
 }
 
-static bool grow_recs(FileStore *fs)
+/* Doubles while small, then adds 1/16: a store of a whole drive that gains one file must
+ * not reserve room for a second drive. */
+static uint32_t grown_cap(uint32_t cap, uint32_t need, uint32_t first)
 {
-    if (fs->count < fs->cap) return true;
-    uint32_t ncap = fs->cap ? fs->cap * 2 : 1024;
-    if (ncap <= fs->cap) return false;
+    uint64_t n = !cap ? first : cap < 65536 ? (uint64_t)cap * 2 : (uint64_t)cap + cap / 16;
+    if (n < need) n = need;
+    return n > UINT32_MAX ? UINT32_MAX : (uint32_t)n;
+}
+
+static bool set_recs_cap(FileStore *fs, uint32_t ncap)
+{
+    if (ncap <= fs->cap) return true;
     FileRec *r = (FileRec *)realloc(fs->recs, (size_t)ncap * sizeof(FileRec));
     if (!r) return false;
     fs->recs = r;
@@ -115,21 +122,29 @@ static bool grow_recs(FileStore *fs)
     return true;
 }
 
-static bool grow_names(FileStore *fs, uint32_t need)
+static bool grow_recs(FileStore *fs)
 {
-    if (need <= fs->names_cap) return true;
-    uint64_t ncap = fs->names_cap ? fs->names_cap : 8192;
-    while (ncap < need) ncap *= 2;
-    if (ncap > UINT32_MAX) ncap = UINT32_MAX;
-    if (ncap < need) return false;
+    if (fs->count < fs->cap) return true;
+    return set_recs_cap(fs, grown_cap(fs->cap, fs->count + 1, 1024));
+}
+
+static bool set_names_cap(FileStore *fs, uint32_t ncap)
+{
+    if (ncap <= fs->names_cap) return true;
     wchar_t *n = (wchar_t *)realloc(fs->names, (size_t)ncap * sizeof(wchar_t));
     if (!n) return false;
     fs->names = n;
     wchar_t *f = (wchar_t *)realloc(fs->folded, (size_t)ncap * sizeof(wchar_t));
     if (!f) return false;
     fs->folded = f;
-    fs->names_cap = (uint32_t)ncap;
+    fs->names_cap = ncap;
     return true;
+}
+
+static bool grow_names(FileStore *fs, uint32_t need)
+{
+    if (need <= fs->names_cap) return true;
+    return set_names_cap(fs, grown_cap(fs->names_cap, need, 8192));
 }
 
 uint32_t fs_add(FileStore *fs, uint32_t parent, const wchar_t *name, int len, uint16_t flags)
@@ -290,6 +305,13 @@ void fs_compact(FileStore *fs)
     uint32_t *remap = (uint32_t *)malloc((size_t)(fs->count ? fs->count : 1) * sizeof(uint32_t));
     if (!remap) return;
 
+    /* Exact size up front: no growth copies, no slack. A failure shows up in fs_add. */
+    uint32_t chars = 0;
+    for (uint32_t i = 0; i < fs->count; i++)
+        if (!(fs->recs[i].flags & FILE_REC_DELETED)) chars += fs->recs[i].name_len;
+    set_recs_cap(&nf, fs->live);
+    set_names_cap(&nf, chars);
+
     for (uint32_t i = 0; i < fs->count; i++) {
         const FileRec *r = &fs->recs[i];
         remap[i] = FS_NONE;
@@ -322,15 +344,8 @@ uint32_t fs_append_store(FileStore *dst, const FileStore *src, uint32_t new_root
     if ((uint64_t)name_base + src->names_len > UINT32_MAX) return FS_NONE;
 
     /* Reserve everything up front so a failure leaves dst untouched. */
-    uint64_t rcap = dst->cap ? dst->cap : 1024;
-    while (rcap < (uint64_t)base + src->count) rcap *= 2;
-    if (rcap > dst->cap) {
-        FileRec *r = (FileRec *)realloc(dst->recs, (size_t)rcap * sizeof(FileRec));
-        if (!r) return FS_NONE;
-        dst->recs = r;
-        dst->cap = (uint32_t)rcap;
-    }
-    if (!grow_names(dst, name_base + src->names_len)) return FS_NONE;
+    if (!set_recs_cap(dst, base + src->count)) return FS_NONE;
+    if (!set_names_cap(dst, name_base + src->names_len)) return FS_NONE;
     if (!map_rebuild(dst, dst->map_used + src->live + 1)) return FS_NONE;
 
     memcpy(dst->names + name_base, src->names, (size_t)src->names_len * sizeof(wchar_t));
