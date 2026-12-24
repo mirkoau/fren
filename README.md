@@ -77,8 +77,6 @@ This was measured on one PC with about 750,000 files and folders, with document 
 | Drawing the launcher | about 1 ms |
 | Key press to document results | 24 ms or less for 95% of key presses, with 10,000 test documents |
 
-So fren uses about 165 MB, and that includes searching the text inside your documents. That's less than half of the [350 to 450 MB Raycast reports](https://www.raycast.com/blog/a-technical-deep-dive-into-the-new-raycast) for its version 2. For PowerToys Command Palette, [one user reported](https://github.com/microsoft/PowerToys/issues/47094) 200 to over 300 MB. These numbers come from different computers, so treat them as a rough guide.
-
 There is also an optional service that makes file search faster. It keeps its own list and used about 145 MB more on the same PC.
 
 If you want fren to use less memory, give it fewer folders to search or turn file search off.
