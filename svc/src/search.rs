@@ -109,7 +109,7 @@ fn is_system_folder(f: &[u16]) -> bool {
 }
 
 fn eval(s: &Store, rec: u32, r: &store::Rec, q: &Query, alnum: &Alnum, path: &mut Vec<u16>) -> Option<i32> {
-    if r.flags & store::DELETED != 0 {
+    if r.flags & (store::DELETED | store::SKIPPED) != 0 {
         return None;
     }
     let is_dir = r.flags & store::DIR != 0;
@@ -137,7 +137,11 @@ fn eval(s: &Store, rec: u32, r: &store::Rec, q: &Query, alnum: &Alnum, path: &mu
     while p != NONE {
         penalty = DEPTH_CAP.min(penalty + DEPTH_PENALTY);
         (top, root) = (root, p);
-        p = s.recs()[p as usize].parent;
+        let above = &s.recs()[p as usize];
+        if above.flags & store::SKIPPED != 0 {
+            return None;
+        }
+        p = above.parent;
     }
     score -= penalty;
     if is_dir && exact {
@@ -246,6 +250,20 @@ mod tests {
         }
         assert!(g.is_empty());
         assert!(empty > 100 && empty < 700 && capped > 50, "{empty} {capped}");
+    }
+
+    #[test]
+    fn node_modules_is_left_out() {
+        let alnum = alnum_table();
+        let mut s = Store::default();
+        let root = s.add(NONE, &wide("C:\\"), store::DIR).unwrap();
+        let dir = s.add(root, &wide("Node_Modules"), store::DIR).unwrap();
+        let pkg = s.add(dir, &wide("pkg"), store::DIR).unwrap();
+        s.add(pkg, &wide("index.js"), 0).unwrap();
+        assert!(run(&s, &wide("index"), &alnum).is_empty());
+        assert!(run(&s, &wide("node_mod"), &alnum).is_empty());
+        assert_eq!(s.rename(dir, root, &wide("kept")), Ok(true));
+        assert_eq!(run(&s, &wide("index"), &alnum).len(), 1, "a renamed folder counts again");
     }
 
     #[test]

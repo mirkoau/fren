@@ -9,6 +9,8 @@ pub const DIR: u16 = 0x1;
 pub const DELETED: u16 = 0x2;
 pub const HIDDEN: u16 = 0x4;
 pub const SYSTEM: u16 = 0x8;
+/// A folder whose contents fren never lists (file_crawl_skip_name). Set here, from the name.
+pub const SKIPPED: u16 = 0x10;
 
 /// "No record": the parent of the root.
 pub const NONE: u32 = u32::MAX;
@@ -103,10 +105,15 @@ impl Store {
         self.recs.try_reserve(1)?;
         let (name_off, name_len) = self.push_name(name)?;
         let id = self.count();
-        self.recs.push(Rec { parent, name_off, children: 0, name_len, flags: flags & !DELETED });
+        self.recs.push(Rec { parent, name_off, children: 0, name_len, flags: Self::with_skipped(flags & !DELETED, name) });
         self.live += 1;
         self.child_count(parent, true);
         Ok(id)
+    }
+
+    fn with_skipped(flags: u16, name: &[u16]) -> u16 {
+        let skipped = flags & DIR != 0 && name.iter().map(|&c| fold_char(c)).eq("node_modules".encode_utf16());
+        flags & !SKIPPED | if skipped { SKIPPED } else { 0 }
     }
 
     fn child_count(&mut self, parent: u32, up: bool) {
@@ -151,7 +158,7 @@ impl Store {
         self.dead_names += usize::from(old.name_len);
         self.child_count(old.parent, false);
         self.child_count(parent, true);
-        self.recs[rec as usize] = Rec { parent, name_off, name_len, ..old };
+        self.recs[rec as usize] = Rec { parent, name_off, name_len, flags: Self::with_skipped(old.flags, name), ..old };
         Ok(true)
     }
 
