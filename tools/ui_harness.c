@@ -5,6 +5,7 @@
  *
  *   ui_harness shots <outdir> [dpi ...]   PNG of every state x theme x shape
  *   ui_harness bench [dpi]                time per paint and private memory
+ *   ui_harness open                       time from window_show to fully visible (on screen)
  *   ui_harness widths                     GDI vs gfx text extents and metrics
  *   ui_harness textbench <folder>         index the folder, then time typing and browsing
  *   ui_harness live <outdir>              the real windows on screen for a few seconds, over
@@ -794,6 +795,29 @@ static void CALLBACK settings_tick(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
     step++;
 }
 
+static void open_bench(void)
+{
+    LARGE_INTEGER f, a, b;
+    QueryPerformanceFrequency(&f);
+    g_cfg.show_popular = true;
+    for (int i = 0; i < 8; i++) {
+        BYTE alpha = 0;
+        QueryPerformanceCounter(&a);
+        window_show(&g_win);
+        for (;;) {
+            GetLayeredWindowAttributes(g_win.hwnd, NULL, &alpha, NULL);
+            if (alpha == 255) break;
+            pump(1);
+        }
+        QueryPerformanceCounter(&b);
+        printf("open %d: %.1f ms\n", i, (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)f.QuadPart);
+        pump(150);
+        window_hide(&g_win);
+        pump(300);
+        if (window_is_visible(&g_win)) printf("still visible after hide\n");
+    }
+}
+
 static void live(void)
 {
     WNDCLASSW wc = { .lpfnWndProc = backdrop_proc, .hInstance = GetModuleHandleW(NULL),
@@ -813,7 +837,7 @@ static void live(void)
         window_set_theme(&g_win, c, c == COLOR_THEME_CHARCOAL ? SHAPE_THEME_SHARP : SHAPE_THEME_DEFAULT);
         window_show(&g_win);
         pump(45);
-        _snwprintf(n, 64, L"live_%hs_1_fade_in", theme_color_key(c));  grab(n);
+        _snwprintf(n, 64, L"live_%hs_1_open", theme_color_key(c));  grab(n);
         pump(500);
         _snwprintf(n, 64, L"live_%hs_2_chips", theme_color_key(c));    grab(n);
         type_text(L"visual");
@@ -1018,6 +1042,8 @@ int wmain(int argc, wchar_t **argv)
         widths();
     } else if (!wcscmp(argv[1], L"textbench") && argc > 2) {
         text_bench(argv[2]);
+    } else if (!wcscmp(argv[1], L"open")) {
+        open_bench();
     } else if (!wcscmp(argv[1], L"live") && argc > 2) {
         live();
     } else if (!wcscmp(argv[1], L"clicks")) {

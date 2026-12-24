@@ -1513,11 +1513,14 @@ static void chips_show(LauncherWindow *win)
         total += c->width + (i ? PX(CHIP_GAP) : 0);
     }
 
-    /* Centered under the launcher; start at the launcher's current fade alpha
-     * when a fade is in flight (0 on first show) so the row fades in with it. */
+    /* Centered under the launcher, at its alpha while it fades out. */
     int x = lr.left + ((lr.right - lr.left) - total) / 2;
-    /* With no window fade running, a row that was hidden fades in on its own. */
-    if (!was_shown && !win->fade_timer) {
+    /* Appears at once with the launcher; a row that comes back later fades in. */
+    if (win->opening && win->chip_timer) {
+        KillTimer(win->hwnd, CHIP_FADE_TIMER_ID);
+        win->chip_timer = 0;
+    }
+    if (!was_shown && !win->fade_timer && !win->opening) {
         win->chip_tween = (MotionTween){ 0.0f, 255.0f, GetTickCount(),
                                          motion_duration(MOTION_FADE_IN_MS) };
         win->chip_timer = SetTimer(win->hwnd, CHIP_FADE_TIMER_ID, MOTION_TICK, NULL);
@@ -2045,10 +2048,7 @@ bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer)
 
 void window_show(LauncherWindow *win)
 {
-    /* Open blip only when actually coming from hidden (window_show is entered
-     * from the hotkey only when not visible, but gate defensively). */
-    if (!IsWindowVisible(win->hwnd))
-        sound_play(SOUND_OPEN);
+    bool was_hidden = !IsWindowVisible(win->hwnd);
 
     /* reset state */
     win->query[0]         = L'\0';
@@ -2089,29 +2089,31 @@ void window_show(LauncherWindow *win)
     launcher_place(win, mon, PX(WINDOW_HEIGHT_BASE));
     apply_window_shape(win);
 
-    /* Fade-in: start transparent if currently hidden, else continue from
-     * the current alpha (reverses an in-progress fade-out). */
+    /* Opens in one step, no fade: painted while still transparent, so the first frame
+     * anyone sees is complete. Only closing fades. */
     if (win->fade_timer) {
         KillTimer(win->hwnd, FADE_TIMER_ID);
         win->fade_timer = 0;
     }
-    if (!IsWindowVisible(win->hwnd)) {
-        win->fade_alpha = 0;
-        SetLayeredWindowAttributes(win->hwnd, 0, 0, LWA_ALPHA);
-    }
+    if (was_hidden) SetLayeredWindowAttributes(win->hwnd, 0, 0, LWA_ALPHA);
     win->fading_out = false;
 
     SetWindowPos(win->hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    InvalidateRect(win->hwnd, NULL, TRUE);
+    UpdateWindow(win->hwnd);
+    win->fade_alpha = 255;
+    win->fade_tween = (MotionTween){ 255.0f, 255.0f, GetTickCount(), 0 };
+    SetLayeredWindowAttributes(win->hwnd, 0, 255, LWA_ALPHA);
+    preview_window_set_alpha(255);
     SetForegroundWindow(win->hwnd);
     SetFocus(win->hwnd);
 
-    win->fade_tween = (MotionTween){ (float)win->fade_alpha, 255.0f, GetTickCount(),
-                                     motion_duration(MOTION_FADE_IN_MS) };
-    win->fade_timer = SetTimer(win->hwnd, FADE_TIMER_ID, FADE_INTERVAL, NULL);
     win->cursor_timer = SetTimer(win->hwnd, 1, 500, NULL);
-    InvalidateRect(win->hwnd, NULL, TRUE);
+    win->opening = true;
     chips_update_visibility(win);
+    win->opening = false;
+    if (was_hidden) sound_play(SOUND_OPEN);   /* last: starting audio can take a moment */
 }
 
 void window_hide(LauncherWindow *win)

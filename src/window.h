@@ -159,6 +159,7 @@ struct LauncherWindow {
     UINT_PTR   cursor_timer;
 
     int        fade_alpha;
+    bool       opening;             /* inside window_show */
     UINT_PTR   fade_timer;
     MotionTween fade_tween;
     bool       fading_out;
