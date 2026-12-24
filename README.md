@@ -82,6 +82,8 @@ Measured on one PC, with about 750,000 files and folders indexed and document se
 | Drawing the launcher | about 1 ms |
 | Key press to document results, 10,000 test documents | 24 ms at the 95th percentile |
 
+These figures are for fren itself. The optional file search service keeps its own list of files and used about 145 MB more on the same PC.
+
 Indexing fewer folders, or turning file search off, lowers memory use.
 
 ## Keys
