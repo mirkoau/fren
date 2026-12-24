@@ -43,7 +43,7 @@ Files work in much the same way. Those in system folders, or buried deep inside 
 
 There are three colors and two kinds of corners, and you can mix them however you like.
 
-**Glass** is see-through and picks up the colors behind it.
+**Glass** is see-through and matches the Windows 11 base theme.
 
 ![Glass theme](assets/glass_default.png)
 
