@@ -65,7 +65,7 @@ Corners can be round or sharp. Here are both in Charcoal:
 
 fren spends most of its time asleep. Windows wakes it up when an app or a file changes, and then it only looks at what changed. It also saves its list to disk, so you can search right after a restart.
 
-The list of your files lives on disk too. Windows loads the parts a search needs and can take that memory back whenever something else wants it. Icons are loaded when you first see them, and the text of your documents stays on disk.
+The list of your files lives on disk too. Windows loads the parts a search needs and can take that memory back whenever something else wants it.
 
 | Memory when idle | |
 |---|---|
