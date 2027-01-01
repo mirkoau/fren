@@ -8,6 +8,13 @@ Hi, this is fren. Press Alt+Space, type a few letters of what you want and hit E
 
 It's a native Windows program written in C, and the whole app is about 2.6 MB. Everything it knows about your files stays on your PC.
 
+## Install
+
+1. Download `fren-setup.exe` from [Releases](https://github.com/mirkoau/fren/releases/latest).
+2. Run it, pick a folder, and choose whether fren opens when Windows starts.
+
+You don't need admin rights. If Windows says it doesn't recognise the app, click **More info**, then **Run anyway**. To remove fren, go to **Settings → Apps → Installed apps**.
+
 ## What fren looks up
 
 | Source | What you get |
