@@ -126,10 +126,6 @@ cmake --build build --config Release --target fren_tests
 
 If you have Rust 1.90 or later, the build also makes `fren_svc.exe`, the optional file name service.
 
-## Thanks to
-
-[SQLite](https://sqlite.org), [cJSON](https://github.com/DaveGamble/cJSON) and [miniz](https://github.com/richgel999/miniz).
-
 ## License
 
 fren is free to copy, change, share and sell, in whole or in part, with or without credit. It's released under [MIT No Attribution](LICENSE) (MIT-0), which is the MIT license without the requirement to keep the copyright notice.
