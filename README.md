@@ -67,7 +67,7 @@ fren spends most of its time asleep. Windows wakes it up when an app or a file c
 
 The list of your files lives on disk too. Windows loads the parts a search needs and can take that memory back whenever something else wants it. Icons are loaded when you first see them, and the text of your documents stays on disk.
 
-This is how fren compares with other launchers on the same PC, all sitting idle:
+When it's idle, fren uses 15 MB of RAM with 760,000 files on its list. The other launchers tested on the same PC had far fewer files on their lists and still used more: Flow Launcher up to 4 times as much, Command Palette up to 9 times and Raycast up to 26 times.
 
 | | RAM in use | Memory reserved |
 |---|---|---|
