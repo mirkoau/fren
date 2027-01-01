@@ -1,4 +1,4 @@
-<p align="center"><img src="res/fren.png" width="96" alt=""></p>
+<p align="center"><img src="assets/cover.png" width="800" alt=""></p>
 <h1 align="center">fren</h1>
 <p align="center">A small, fast launcher for Windows. Press <b>Alt+Space</b>, type, press <b>Enter</b>.</p>
 
