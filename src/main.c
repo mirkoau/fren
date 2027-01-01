@@ -26,6 +26,7 @@
 #include "sound.h"
 #include "file_util.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 static const wchar_t *MUTEX_NAME = L"FrenSingleInstance";
@@ -43,6 +44,12 @@ static FrenConfig g_config = {0};
 static AliasData g_aliases = {0};
 static BlockList g_blocklist = {0};
 
+static bool startup_registry_present(void)
+{
+    return RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE, RRF_RT_REG_SZ,
+                        NULL, NULL, NULL) == ERROR_SUCCESS;
+}
+
 static void set_startup_registry(bool enable)
 {
     HKEY hKey;
@@ -51,11 +58,14 @@ static void set_startup_registry(bool enable)
         return;
 
     if (enable) {
-        wchar_t exe_path[MAX_PATH];
-        GetModuleFileNameW(NULL, exe_path, MAX_PATH);
-        RegSetValueExW(hKey, RUN_VALUE, 0, REG_SZ,
-                       (BYTE *)exe_path,
-                       (DWORD)((wcslen(exe_path) + 1) * sizeof(wchar_t)));
+        /* Quoted, so a path with spaces can't be misread as a shorter exe + args. */
+        wchar_t exe_path[MAX_PATH], cmd[MAX_PATH + 2];
+        DWORD n = GetModuleFileNameW(NULL, exe_path, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            swprintf(cmd, ARRAYSIZE(cmd), L"\"%s\"", exe_path);
+            RegSetValueExW(hKey, RUN_VALUE, 0, REG_SZ, (BYTE *)cmd,
+                           (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
+        }
     } else {
         RegDeleteValueW(hKey, RUN_VALUE);
     }
@@ -301,14 +311,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
      * the user with no tray and no way to exit). */
     tray_create(hMsg, hInstance);
 
-    /* At launch only (re)assert the Run-key entry when startup is enabled,
-     * which also refreshes the exe path if fren moved. Never DELETE here:
-     * open_on_startup only ever flips to false through the Settings dialog,
-     * which removes the entry itself (see IDM_SETTINGS above). Deleting based
-     * on the loaded value means a missing/corrupt config — or a config left
-     * with open_on_startup=false by some other writer — silently disables
-     * auto-start (cf. the show_tray_icon footgun above, and the test-clobber
-     * bug fixed in f8bc17c). Failing safe keeps the launcher always-on. */
+    /* The Run-key entry, not config.json, decides whether fren starts with
+     * Windows: the installer sets or clears it, Settings toggles it, and a
+     * missing/corrupt config can't switch it off. Never DELETE here (cf. the
+     * test-clobber bug fixed in f8bc17c); only rewrite a present entry so it
+     * follows fren if the exe moved. */
+    g_config.open_on_startup = startup_registry_present();
     if (g_config.open_on_startup)
         set_startup_registry(true);
 

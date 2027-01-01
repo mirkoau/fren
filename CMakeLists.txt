@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(fren C CXX)
+project(fren VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 
@@ -335,4 +335,17 @@ add_test(NAME unit_tests COMMAND fren_tests)
 if(FREN_BUILD_SVC AND CARGO_EXECUTABLE)
     add_test(NAME svc_rust_tests COMMAND ${FREN_CARGO} test ${FREN_CARGO_ARGS}
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/svc)
+endif()
+
+# Installer (installer/fren.iss, Inno Setup 6): cmake --build build --config Release --target installer
+# → build/installer/fren-setup.exe. Only defined when ISCC is found.
+find_program(ISCC_EXECUTABLE ISCC HINTS
+    "$ENV{LOCALAPPDATA}/Programs/Inno Setup 6" "$ENV{ProgramFiles}/Inno Setup 6" "C:/Program Files (x86)/Inno Setup 6")
+if(ISCC_EXECUTABLE)
+    add_custom_target(installer
+        COMMAND ${ISCC_EXECUTABLE} /Qp /DAppVersion=${PROJECT_VERSION} /DBinDir=$<TARGET_FILE_DIR:fren>
+                /O${CMAKE_BINARY_DIR}/installer ${CMAKE_SOURCE_DIR}/installer/fren.iss
+        COMMENT "Building fren-setup.exe"
+        VERBATIM)
+    add_dependencies(installer fren)
 endif()
