@@ -80,7 +80,7 @@ The list of your files lives on disk too. Windows loads the parts a search needs
 | Results while typing | under 24 ms |
 | CPU when idle | under 0.1% |
 
-Measured on one PC in December 2026. The optional file name service adds about 140 MB.
+The optional file name service adds about 140 MB.
 
 ## Keys
 
