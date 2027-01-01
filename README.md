@@ -10,10 +10,15 @@ It's a native Windows program written in C, and the whole app is about 2.6 MB. E
 
 ## Install
 
-1. Download `fren-setup.exe` from [Releases](https://github.com/mirkoau/fren/releases/latest).
+1. Download **[fren-setup.exe](https://github.com/mirkoau/fren/releases/latest/download/fren-setup.exe)**.
 2. Run it, pick a folder, and choose whether fren opens when Windows starts.
+3. Press **Alt+Space**.
 
-You don't need admin rights. If Windows says it doesn't recognise the app, click **More info**, then **Run anyway**. To remove fren, go to **Settings → Apps → Installed apps**.
+| | |
+|---|---|
+| Admin rights | Not needed |
+| "Windows protected your PC" | Click **More info**, then **Run anyway** |
+| Uninstall | **Settings → Apps → Installed apps → fren** |
 
 ## What fren looks up
 
@@ -105,24 +110,6 @@ The optional file name service, which makes file search even faster, adds about 
 | Esc | Close |
 
 To change how fren looks or works, search for "fren settings".
-
-## Build it yourself
-
-You need Windows, Visual Studio with the C++ desktop tools, and CMake 3.20 or later.
-
-```sh
-cmake -B build
-cmake --build build --config Release --target fren
-```
-
-You'll find fren in `build/Release/fren.exe`. To run the tests:
-
-```sh
-cmake --build build --config Release --target fren_tests
-./build/Release/fren_tests.exe
-```
-
-If you have Rust 1.90 or later, the build also makes `fren_svc.exe`, the optional file name service.
 
 ## License
 
