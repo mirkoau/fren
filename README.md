@@ -67,30 +67,20 @@ fren spends most of its time asleep. Windows wakes it up when an app or a file c
 
 The list of your files lives on disk too. Windows loads the parts a search needs and can take that memory back whenever something else wants it. Icons are loaded when you first see them, and the text of your documents stays on disk.
 
-Memory each launcher used while sitting idle on the same PC:
-
-| Launcher | Memory used | Compared with fren |
-|---|---|---|
-| **fren** | **15 MB** | |
-| Flow Launcher 2.1.4 | 18 to 61 MB | up to 4× more |
-| Command Palette 0.14 (PowerToys) | 49 to 135 MB | up to 9× more |
-| Raycast 2.18.1 | 280 to 390 MB | up to 26× more |
-
-This is the memory only that app uses. It drops when Windows moves an idle app out of the way, so some apps have a range. For fren, up to about 25 MB of the file list can be in RAM on top of this after a search.
-
-Windows also reserves memory for each app, which the app may never fill: 30 MB for fren, 83 MB for Flow Launcher, 159 MB for Command Palette and 430 to 564 MB for Raycast.
-
-fren had about 760,000 files and folders on its list. Flow Launcher and Command Palette use the Windows Search index, which had about 10,500 files. Raycast had about 21,000 entries and was not fully set up. The numbers were taken at different times on one day in December 2026, so yours will differ.
-
-fren was searching file names and inside documents. With the optional file name service turned on as well, it uses about 153 MB and reserves about 300 MB. The service only looks up file names, using the list Windows keeps of every change on a drive. It holds its own copy of the file names in memory, which is where the extra goes. You don't need it to search inside documents: fren does that itself.
-
-Some other numbers from the same PC:
-
-| | |
+| Memory when idle | |
 |---|---|
-| CPU when idle | under 0.1% (12-thread processor, over 50 seconds) |
-| Opening the launcher | about 16 ms |
-| Key press to document results | 24 ms or less for 95% of key presses, with 10,000 test documents |
+| **fren** | **15 MB** |
+| Flow Launcher | 18–61 MB |
+| Command Palette | 49–135 MB |
+| Raycast | 280–390 MB |
+
+| fren | |
+|---|---|
+| Opens in | 16 ms |
+| Results while typing | under 24 ms |
+| CPU when idle | under 0.1% |
+
+Measured on one PC in December 2026. The optional file name service adds about 140 MB.
 
 ## Keys
 
