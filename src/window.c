@@ -149,15 +149,22 @@ static void open_dropdown_now(LauncherWindow *win);
 #define ICON_X              15    /* header icon slot */
 #define ICON_Y              11
 
-#define HEIGHT_TIMER_ID     5
+#define FRAME_TIMER_ID      3   /* drives every launcher animation, one paint per tick */
 #define CHIP_FADE_TIMER_ID  6
-#define SELECT_TIMER_ID     7
 #define MOTION_TICK         8   /* ms; all motion is time-based */
+
+/* Keeps frames coming until frame_tick finds nothing left moving. Each animation only sets
+ * its tween; however many run at once, a tick advances them all and paints once. */
+static void start_frames(LauncherWindow *win)
+{
+    if (!win->frame_timer)
+        win->frame_timer = SetCoalescableTimer(win->hwnd, FRAME_TIMER_ID, MOTION_TICK,
+                                               NULL, TIMERV_NO_COALESCING);
+}
 
 static void stop_height_anim(LauncherWindow *win)
 {
-    if (win->height_timer) KillTimer(win->hwnd, HEIGHT_TIMER_ID);
-    win->height_timer = 0;
+    win->height_anim = false;
 }
 
 static void apply_height(LauncherWindow *win, int height)
@@ -178,7 +185,7 @@ static int window_height(const LauncherWindow *win)
 static void set_window_height(LauncherWindow *win, int height, DWORD ms)
 {
     int current = window_height(win);
-    if (win->height_timer && (int)win->height_tween.to == height) return;
+    if (win->height_anim && (int)win->height_tween.to == height) return;
 
     DWORD dur = motion_duration(ms);
     if (current == height || !dur || !IsWindowVisible(win->hwnd)) {
@@ -187,13 +194,8 @@ static void set_window_height(LauncherWindow *win, int height, DWORD ms)
         return;
     }
     win->height_tween = (MotionTween){ (float)current, (float)height, GetTickCount(), dur };
-    win->height_timer = SetCoalescableTimer(win->hwnd, HEIGHT_TIMER_ID, MOTION_TICK,
-                                            NULL, TIMERV_NO_COALESCING);
-}
-
-static void start_list_motion(LauncherWindow *win)
-{
-    SetCoalescableTimer(win->hwnd, SELECT_TIMER_ID, MOTION_TICK, NULL, TIMERV_NO_COALESCING);
+    win->height_anim = true;
+    start_frames(win);
 }
 
 static bool list_motion_done(const LauncherWindow *win, DWORD now)
@@ -222,7 +224,7 @@ static void scroll_to(LauncherWindow *win, int px)
 {
     if (px == scroll_target(win)) return;
     motion_to(&win->scroll_tween, (float)px, GetTickCount(), motion_duration(MOTION_SELECT_MS));
-    start_list_motion(win);
+    start_frames(win);
     InvalidateRect(win->hwnd, NULL, FALSE);
 }
 
@@ -235,7 +237,7 @@ static void glide_highlight(LauncherWindow *win, Highlight from)
     if (!dur || (from.y == to.y && from.h == to.h && from.file == to.file)) return;
     win->select_from = (Highlight){ from.y - to.y, from.h - to.h, from.file - to.file };
     win->select_tween = (MotionTween){ 1.0f, 0.0f, now, dur };
-    start_list_motion(win);
+    start_frames(win);
 }
 
 /* The scroll thumb shows while there is something to scroll. It fades in once per opening,
@@ -250,7 +252,7 @@ static void settle_thumb(LauncherWindow *win)
     if (show) win->thumb_section = win->list.scrolls;
     if (win->bar_tween.to == (show ? 1.0f : 0.0f)) return;
     motion_to(&win->bar_tween, show ? 1.0f : 0.0f, GetTickCount(), motion_duration(show ? MOTION_FADE_IN_MS : MOTION_FADE_OUT_MS));
-    start_list_motion(win);
+    start_frames(win);
 }
 
 /* Lays the list out for the rows and the open section there are now. What was on screen moves
@@ -280,7 +282,7 @@ static void lay_out_list(LauncherWindow *win, DWORD ms)
         memcpy(win->view_from, box, sizeof(box));
         memcpy(win->head_from, head, sizeof(head));
         win->view_tween = (MotionTween){ 0.0f, 1.0f, now, ms };
-        start_list_motion(win);
+        start_frames(win);
     }
     settle_thumb(win);
 }
@@ -307,7 +309,7 @@ static void set_hot_head(LauncherWindow *win, ListSection head)
             motion_to(&win->head_hover[s], to, GetTickCount(), motion_duration(to > 0.0f ? MOTION_HOVER_IN_MS : MOTION_HOVER_OUT_MS));
     }
     win->head_hot = head;
-    start_list_motion(win);
+    start_frames(win);
 }
 
 static ListSection head_under_mouse(const LauncherWindow *win)
@@ -494,14 +496,8 @@ static void open_row(LauncherWindow *win, int at)
 
 #define CONTENT_TIMER_ID    8     /* follows indexing while there are no matches yet */
 #define CONTENT_POLL_MS     500
-#define BROWSE_TIMER_ID     9
 #define CONTENT_MIN_ALNUM   2
 #define CONTENT_MIXED_ALNUM 3     /* without the '?' */
-
-static void start_content_motion(LauncherWindow *win)
-{
-    SetCoalescableTimer(win->hwnd, BROWSE_TIMER_ID, MOTION_TICK, NULL, TIMERV_NO_COALESCING);
-}
 
 static bool content_motion_done(const LauncherWindow *win, DWORD now)
 {
@@ -519,14 +515,14 @@ static void set_content_line(LauncherWindow *win, ContentLine line)
     win->line_tween = (MotionTween){ 0.0f, 1.0f, GetTickCount(),
         visible && win->line_prev != CONTENT_LINE_BLANK ? motion_duration(MOTION_TEXT_SWAP_MS) : 0 };
     win->progress_tween = (MotionTween){0};
-    start_content_motion(win);
+    start_frames(win);
 }
 
 static void show_content_tag(LauncherWindow *win, bool show)
 {
     motion_to(&win->tag_tween, show ? 1.0f : 0.0f, GetTickCount(),
               motion_duration(show ? MOTION_FADE_IN_MS : MOTION_FADE_OUT_MS));
-    start_content_motion(win);
+    start_frames(win);
 }
 
 static void content_clear(LauncherWindow *win)
@@ -596,7 +592,7 @@ static void content_show_empty(LauncherWindow *win)
     win->content_total = st.total;
     if (busy && st.total > 0) {
         motion_to(&win->progress_tween, (float)st.done / (float)st.total, GetTickCount(), motion_duration(MOTION_PROGRESS_MS));
-        start_content_motion(win);
+        start_frames(win);
     }
     if (busy) SetTimer(win->hwnd, CONTENT_TIMER_ID, CONTENT_POLL_MS, NULL);
 }
@@ -644,7 +640,7 @@ static void browse_matches(LauncherWindow *win, int steps)
     d->current = content_browse(d->current, d->match_count, steps);
     d->browsed = true;
     win->browse_tween = (MotionTween){ 0.0f, 1.0f, GetTickCount(), motion_duration(MOTION_BROWSE_MS) };
-    start_content_motion(win);
+    start_frames(win);
     sound_play(SOUND_TICK);
     InvalidateRect(win->hwnd, NULL, FALSE);
     sync_preview(win);
@@ -1040,9 +1036,6 @@ static void block_selected(LauncherWindow *win)
  * Icon swap animation helpers
  * --------------------------------------------------------------------- */
 
-#define ICON_ANIM_TIMER_ID  3
-#define ICON_ANIM_INTERVAL  8     /* ms — target ~120 fps, halves vsync beat */
-
 #define FADE_TIMER_ID       4
 #define FADE_INTERVAL       8     /* ms per frame */
 
@@ -1128,8 +1121,6 @@ static void start_icon_anim(LauncherWindow *win, int target)
     }
     win->icon_anim_target = target;
     if (!motion_duration(MOTION_ICON_SWAP_MS)) {
-        if (win->icon_anim_timer) KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
-        win->icon_anim_timer = 0;
         win->icon_anim_start_tick = 0;
         win->icon_shown = target;
         InvalidateRect(win->hwnd, NULL, FALSE);
@@ -1139,9 +1130,7 @@ static void start_icon_anim(LauncherWindow *win, int target)
     win->icon_in_from  = in_from;
     DWORD tick = GetTickCount();
     win->icon_anim_start_tick = tick ? tick : 1; /* 0 reserved for "not animating" */
-    win->icon_anim_timer  = SetCoalescableTimer(win->hwnd, ICON_ANIM_TIMER_ID,
-                                                ICON_ANIM_INTERVAL, NULL,
-                                                TIMERV_NO_COALESCING);
+    start_frames(win);
     InvalidateRect(win->hwnd, NULL, FALSE);
 }
 
@@ -1563,7 +1552,7 @@ static void chips_update_visibility(LauncherWindow *win)
 {
     bool want = IsWindowVisible(win->hwnd) && !win->fading_out
                 && win->config && win->config->show_popular
-                && !win->dropdown_visible && !win->height_timer;
+                && !win->dropdown_visible && !win->height_anim;
     if (want) chips_show(win);
     else      chips_hide(win);
 }
@@ -1618,13 +1607,43 @@ static void on_index_swapped(LauncherWindow *win)
         sync_preview(win);
     }
 
-    if (win->icon_anim_timer) {
-        KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
-        win->icon_anim_timer = 0;
-    }
     win->icon_anim_start_tick = 0;
     win->icon_shown = win->icon_anim_target = win->preview_entry_idx;
     InvalidateRect(win->hwnd, NULL, TRUE);
+}
+
+/* One frame of every launcher animation: the header icon swap, the window height, the
+ * list's and the text search's tweens. All are time-based, so sharing a tick changes no
+ * duration or curve; the window is painted once however many of them move. The frame on
+ * which the last one ends is still painted, then the timer stops. */
+static void frame_tick(LauncherWindow *win)
+{
+    DWORD now = GetTickCount();
+
+    if (win->icon_anim_start_tick && now - win->icon_anim_start_tick >= MOTION_ICON_SWAP_MS) {
+        win->icon_anim_start_tick = 0;
+        win->icon_shown = win->icon_anim_target;
+    }
+    if (win->height_anim) {
+        bool done = motion_done(&win->height_tween, now);
+        apply_height(win, (int)(motion_value(&win->height_tween, now) + 0.5f));
+        if (done) {
+            stop_height_anim(win);
+            chips_update_visibility(win);   /* chips wait for the panel to close */
+        }
+    }
+
+    /* Read back from the state: whatever the steps above set going keeps the timer. */
+    bool moving = win->icon_anim_start_tick || win->height_anim ||
+                  !list_motion_done(win, now) || !content_motion_done(win, now);
+    if (!moving) {
+        KillTimer(win->hwnd, FRAME_TIMER_ID);
+        win->frame_timer = 0;
+    }
+    /* Paint synchronously so frame timing is driven by this tick rather than by whenever
+     * the queue drains WM_PAINT. */
+    InvalidateRect(win->hwnd, NULL, FALSE);
+    UpdateWindow(win->hwnd);
 }
 
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
@@ -1911,44 +1930,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         if (wParam == 1) {
             win->cursor_visible = !win->cursor_visible;
             InvalidateRect(hwnd, NULL, TRUE);
-        } else if (wParam == ICON_ANIM_TIMER_ID) {
-            if (GetTickCount() - win->icon_anim_start_tick >= MOTION_ICON_SWAP_MS) {
-                /* Animation complete */
-                KillTimer(hwnd, ICON_ANIM_TIMER_ID);
-                win->icon_anim_timer = 0;
-                win->icon_anim_start_tick = 0;
-                win->icon_shown = win->icon_anim_target;
-            }
-            /* Invalidate + paint synchronously so frame timing is driven by
-             * this timer tick rather than whenever the queue drains WM_PAINT. */
-            InvalidateRect(hwnd, NULL, FALSE);
-            UpdateWindow(hwnd);
+        } else if (wParam == FRAME_TIMER_ID) {
+            frame_tick(win);
         } else if (wParam == DROPDOWN_TIMER_ID) {
             KillTimer(hwnd, DROPDOWN_TIMER_ID);
             win->dropdown_timer = 0;
             if (win->result_count > 0 && !win->dropdown_visible)
                 set_dropdown_visible(win, true);
-        } else if (wParam == HEIGHT_TIMER_ID) {
-            DWORD now = GetTickCount();
-            bool done = motion_done(&win->height_tween, now);
-            apply_height(win, (int)(motion_value(&win->height_tween, now) + 0.5f));
-            if (done) {
-                stop_height_anim(win);
-                chips_update_visibility(win);   /* chips wait for the panel to close */
-            }
-            InvalidateRect(hwnd, NULL, FALSE);
-            UpdateWindow(hwnd);
-        } else if (wParam == SELECT_TIMER_ID) {
-            DWORD now = GetTickCount();
-            if (list_motion_done(win, now))
-                KillTimer(hwnd, SELECT_TIMER_ID);
-            InvalidateRect(hwnd, NULL, FALSE);
-            UpdateWindow(hwnd);
-        } else if (wParam == BROWSE_TIMER_ID) {
-            if (content_motion_done(win, GetTickCount()))
-                KillTimer(hwnd, BROWSE_TIMER_ID);
-            InvalidateRect(hwnd, NULL, FALSE);
-            UpdateWindow(hwnd);
         } else if (wParam == CONTENT_TIMER_ID) {
             const wchar_t *rest;
             if (win->content_mode && content_query_prefixed(win->query, &rest))
@@ -2076,7 +2064,6 @@ void window_show(LauncherWindow *win)
     content_clear(win);
     win->content_mode     = false;
     win->line_tween = win->progress_tween = win->tag_tween = (MotionTween){0};
-    KillTimer(win->hwnd, BROWSE_TIMER_ID);
     win->cursor_visible   = true;
     win->preview[0]       = L'\0';
     win->preview_len      = 0;
@@ -2091,10 +2078,6 @@ void window_show(LauncherWindow *win)
     if (win->dropdown_timer) {
         KillTimer(win->hwnd, DROPDOWN_TIMER_ID);
         win->dropdown_timer = 0;
-    }
-    if (win->icon_anim_timer) {
-        KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
-        win->icon_anim_timer = 0;
     }
 
     stop_height_anim(win);
@@ -2149,11 +2132,7 @@ void window_hide(LauncherWindow *win)
         KillTimer(win->hwnd, DROPDOWN_TIMER_ID);
         win->dropdown_timer = 0;
     }
-    if (win->icon_anim_timer) {
-        KillTimer(win->hwnd, ICON_ANIM_TIMER_ID);
-        win->icon_anim_timer = 0;
-        win->icon_anim_start_tick = 0;
-    }
+    win->icon_anim_start_tick = 0;
 
     stop_height_anim(win);
     KillTimer(win->hwnd, CONTENT_TIMER_ID);

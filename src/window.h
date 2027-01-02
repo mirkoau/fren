@@ -127,12 +127,12 @@ struct LauncherWindow {
     int        icon_shown;         /* entry idx currently displayed (-1 = fren logo) */
     int        icon_anim_target;   /* entry idx animating toward (-1 = fren logo) */
     DWORD      icon_anim_start_tick; /* GetTickCount() at animation start, 0 = not animating */
-    UINT_PTR   icon_anim_timer;
     float      icon_out_from;      /* weight of icon_shown when the swap began */
     float      icon_in_from;       /* weight of icon_anim_target when it began */
 
     MotionTween height_tween;      /* dropdown grow/shrink, px */
-    UINT_PTR    height_timer;
+    bool        height_anim;       /* height_tween is being applied */
+    UINT_PTR    frame_timer;       /* the one animation tick (window.c frame_tick) */
 
     /* The list (list_layout.h, drawn by list_view.c). */
     ListLayout  list;              /* where it is, or is going */
