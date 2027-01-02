@@ -1944,8 +1944,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
     case WM_TIMER:
         if (!win) break;
         if (wParam == 1) {
+            /* Every paint redraws the whole swap chain, so a caret-sized invalid rect would
+             * save nothing; while frames run, the next one shows the caret anyway. */
             win->cursor_visible = !win->cursor_visible;
-            InvalidateRect(hwnd, NULL, TRUE);
+            if (!win->frame_timer) InvalidateRect(hwnd, NULL, FALSE);
         } else if (wParam == FRAME_TIMER_ID) {
             frame_tick(win);
         } else if (wParam == DROPDOWN_TIMER_ID) {
