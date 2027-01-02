@@ -193,7 +193,6 @@ struct LauncherWindow {
 bool window_create(LauncherWindow *win, HINSTANCE hInstance, Indexer *indexer);
 void window_show(LauncherWindow *win);
 void window_hide(LauncherWindow *win);
-void window_toggle(LauncherWindow *win);
 bool window_is_visible(LauncherWindow *win);
 void window_destroy(LauncherWindow *win);
 void window_set_theme(LauncherWindow *win, ColorThemeId color, ShapeThemeId shape);

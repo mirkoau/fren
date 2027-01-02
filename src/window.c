@@ -2182,14 +2182,6 @@ void window_set_theme(LauncherWindow *win, ColorThemeId color, ShapeThemeId shap
     InvalidateRect(win->hwnd, NULL, TRUE);
 }
 
-void window_toggle(LauncherWindow *win)
-{
-    if (window_is_visible(win))
-        window_hide(win);
-    else
-        window_show(win);
-}
-
 bool window_is_visible(LauncherWindow *win)
 {
     return IsWindowVisible(win->hwnd) ? true : false;
