@@ -136,8 +136,12 @@ static LRESULT CALLBACK msg_wnd_proc(HWND hwnd, UINT msg,
             wchar_t old_croots[MAX_CONTENT_ROOTS][MAX_PATH];
             memcpy(old_croots, g_config.content_roots, sizeof(old_croots));
 
+            /* 1 ms timer resolution for the dialog's animation ticks, only while it is open
+             * (the launcher holds its own while it is on screen). */
+            timeBeginPeriod(1);
             SettingsActions asked = settings_show(hwnd, g_launcher.hInstance, &g_config,
                                                   &g_aliases, &g_blocklist);
+            timeEndPeriod(1);
 
             if (g_config.open_on_startup != old_startup)
                 set_startup_registry(g_config.open_on_startup);
@@ -227,9 +231,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     }
 
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-
-    /* 1 ms system timer resolution so WM_TIMER fires smoothly for animations. */
-    timeBeginPeriod(1);
 
     config_load(&g_config);
 
@@ -338,7 +339,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     file_indexer_stop();
     indexer_stop(&g_indexer);
     gfx_shutdown();
-    timeEndPeriod(1);
     CoUninitialize();
     CloseHandle(hMutex);
 

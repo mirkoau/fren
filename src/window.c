@@ -25,6 +25,7 @@
 #include "window_draw.h"
 
 #include <objbase.h>
+#include <mmsystem.h>
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -1039,6 +1040,21 @@ static void block_selected(LauncherWindow *win)
 #define FADE_TIMER_ID       4
 #define FADE_INTERVAL       8     /* ms per frame */
 
+/* GPU memory is given back only once the launcher has stayed hidden this long: reopening
+ * right after a launch shouldn't have to rebuild it. */
+#define TRIM_TIMER_ID       5
+#define TRIM_DELAY_MS   30000
+
+/* 1 ms timer resolution only while the launcher is on screen, where the 8 ms animation
+ * ticks need it; raised for the whole process it would cost power while fren idles. */
+static void set_fine_timer(LauncherWindow *win, bool on)
+{
+    if (win->fine_timer == on) return;
+    win->fine_timer = on;
+    if (on) timeBeginPeriod(1);
+    else    timeEndPeriod(1);
+}
+
 /* Layout — used by paint_window() */
 #define TEXT_RIGHT_MARGIN   10
 #define CURSOR_HEIGHT       28
@@ -1967,9 +1983,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
                     clear_list(win);
                     chips_hide(win);   /* row fades with the window, then drops */
                     win->fading_out = false;
-                    gfx_trim();
+                    set_fine_timer(win, false);
+                    SetTimer(hwnd, TRIM_TIMER_ID, TRIM_DELAY_MS, NULL);
                 }
             }
+        } else if (wParam == TRIM_TIMER_ID) {
+            KillTimer(hwnd, TRIM_TIMER_ID);
+            if (!IsWindowVisible(hwnd)) gfx_trim();
         }
         return 0;
 
@@ -2096,6 +2116,8 @@ void window_show(LauncherWindow *win)
         KillTimer(win->hwnd, FADE_TIMER_ID);
         win->fade_timer = 0;
     }
+    KillTimer(win->hwnd, TRIM_TIMER_ID);
+    set_fine_timer(win, true);
     if (was_hidden) SetLayeredWindowAttributes(win->hwnd, 0, 0, LWA_ALPHA);
     win->fading_out = false;
 
@@ -2174,6 +2196,7 @@ bool window_is_visible(LauncherWindow *win)
 void window_destroy(LauncherWindow *win)
 {
     window_hide(win);
+    set_fine_timer(win, false);
     chips_destroy(win);
     preview_window_destroy();
     icon_cache_free(&win->icon_cache);

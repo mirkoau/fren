@@ -162,6 +162,7 @@ struct LauncherWindow {
     UINT_PTR   fade_timer;
     MotionTween fade_tween;
     bool       fading_out;
+    bool       fine_timer;          /* holds timeBeginPeriod(1) while on screen */
 
     Indexer     *indexer;
     UsageData   *usage;
