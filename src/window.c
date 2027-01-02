@@ -406,29 +406,17 @@ static void scroll_list(LauncherWindow *win, int rows, int mouse_y)
 
 static void start_icon_anim(LauncherWindow *win, int target);
 
+/* The ghost completes the query only when it is a case-insensitive prefix of the name: the
+ * tail after qlen chars is drawn right after what was typed, so anything else (a typo, a
+ * word-boundary match) would splice a wrong word together ("vs" -> "vssual Studio Code"). */
 static void compute_preview(LauncherWindow *win, const wchar_t *name)
 {
     int nlen = (int)wcslen(name);
     int qlen = win->query_len;
 
     if (qlen < 2 || qlen >= nlen) return;
-
-    /* Check case-insensitive prefix match */
-    bool is_prefix = true;
-    for (int i = 0; i < qlen; i++) {
-        if (towlower(win->query[i]) != towlower(name[i])) {
-            is_prefix = false;
-            break;
-        }
-    }
-
-    if (!is_prefix) {
-        /* Check typo prefix: edit distance of query vs name[0..qlen+2] */
-        int check_len = qlen + 2;
-        if (check_len > nlen) check_len = nlen;
-        int dist = edit_distance(win->query, qlen, name, check_len, 2);
-        if (dist > 2) return;
-    }
+    for (int i = 0; i < qlen; i++)
+        if (towlower(win->query[i]) != towlower(name[i])) return;
 
     /* Store the ghost text (everything after query_len) */
     const wchar_t *tail = name + qlen;
