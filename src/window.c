@@ -885,6 +885,69 @@ static void open_settings(void)
     if (hMsg) PostMessageW(hMsg, WM_COMMAND, IDM_SETTINGS, 0);
 }
 
+typedef struct {
+    wchar_t path[MAX_PATH];
+    bool    reveal;   /* select it in Explorer instead of opening it */
+} LaunchJob;
+
+static void launch_run(const LaunchJob *job)
+{
+    if (job->reveal) {
+        PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(job->path);
+        if (pidl) {
+            SHOpenFolderAndSelectItems(pidl, 0, NULL, 0);
+            ILFree(pidl);
+        }
+        return;
+    }
+    /* NOASYNC: this thread ends right after, so any DDE/async activation has to finish first.
+     * No FLAG_NO_UI: a missing target still gets the shell's own error dialog. */
+    SHELLEXECUTEINFOW sei = { .cbSize = sizeof(sei), .fMask = SEE_MASK_NOASYNC,
+                              .lpVerb = L"open", .lpFile = job->path, .nShow = SW_SHOWNORMAL };
+    ShellExecuteExW(&sei);
+}
+
+static DWORD WINAPI launch_proc(LPVOID arg)
+{
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    launch_run((LaunchJob *)arg);
+    if (SUCCEEDED(co)) CoUninitialize();
+    free(arg);
+    return 0;
+}
+
+/* Opens `path` on a thread of its own: the shell can take hundreds of ms (or show an error
+ * dialog), and the UI thread must keep animating the fade-out meanwhile. */
+static void launch_async(const wchar_t *path, bool reveal)
+{
+    /* The launcher may be hidden (so no longer foreground) before a slow launch gets its
+     * window up; pass the foreground right on while fren still holds it. */
+    AllowSetForegroundWindow(ASFW_ANY);
+    LaunchJob *job = (LaunchJob *)malloc(sizeof(*job));
+    if (!job) return;
+    wcsncpy_s(job->path, MAX_PATH, path, _TRUNCATE);
+    job->reveal = reveal;
+    HANDLE t = CreateThread(NULL, 0, launch_proc, job, 0, NULL);
+    if (t) {
+        CloseHandle(t);
+        return;
+    }
+    launch_run(job);   /* no thread: launch inline rather than not at all */
+    free(job);
+}
+
+/* Records the launch, starts hiding, then opens it. Usage and query memory are recorded
+ * first, while win->query and the rows are still the ones the user acted on. */
+static void launch_and_hide(LauncherWindow *win, const wchar_t *path, const wchar_t *query, bool reveal)
+{
+    if (win->usage)
+        usage_record_launch(win->usage, path);
+    if (query && win->query_memory)
+        query_memory_record(win->query_memory, query, path);
+    window_hide(win);
+    launch_async(path, reveal);
+}
+
 static void execute_selected(LauncherWindow *win)
 {
     if (win->result_count == 0) return;
@@ -922,35 +985,19 @@ static void execute_selected(LauncherWindow *win)
     }
 
     if (entry_idx < 0 && entry_idx != FILE_SENTINEL && entry_idx != CONTENT_SENTINEL) return;
-    /* Local copy: ShellExecuteW can pump messages, and an index-swap refresh
-     * would rewrite result_targets mid-launch. */
-    wchar_t path_copy[MAX_PATH];
-    wcsncpy_s(path_copy, MAX_PATH, win->result_targets[win->selected].path, _TRUNCATE);
-    int type = win->result_targets[win->selected].type;
+    /* Local copies: hiding and the rows' later rebuilds must not change what is launched
+     * or recorded. */
+    wchar_t path[MAX_PATH], query[MAX_QUERY_LEN];
+    wcsncpy_s(path, MAX_PATH, win->result_targets[win->selected].path, _TRUNCATE);
+    wcsncpy_s(query, MAX_QUERY_LEN, win->query, _TRUNCATE);
+    /* Enter opens a file/folder; Ctrl+Enter reveals it in Explorer. */
+    bool reveal = win->result_targets[win->selected].type == INDEX_TYPE_FILE &&
+                  (GetKeyState(VK_CONTROL) & 0x8000);
 
-    if (type == INDEX_TYPE_FILE) {
-        /* Enter opens the file/folder; Ctrl+Enter reveals it in Explorer. */
-        if (GetKeyState(VK_CONTROL) & 0x8000) {
-            PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(path_copy);
-            if (pidl) {
-                SHOpenFolderAndSelectItems(pidl, 0, NULL, 0);
-                ILFree(pidl);
-            }
-        } else {
-            ShellExecuteW(NULL, L"open", path_copy, NULL, NULL, SW_SHOWNORMAL);
-        }
-    } else {
-        ShellExecuteW(NULL, L"open", path_copy, NULL, NULL, SW_SHOWNORMAL);
-    }
-
-    if (win->usage)
-        usage_record_launch(win->usage, path_copy);
-
-    /* Record (query, path) for absolute-pin memory. Skip built-in "fren Settings"
-     * — that branch already returned above when entry_idx == -1. Text matches stay out:
-     * their query describes the text, not the file. */
-    if (win->query_memory && win->query[0] != L'\0' && entry_idx != CONTENT_SENTINEL)
-        query_memory_record(win->query_memory, win->query, path_copy);
+    /* Record (query, path) for absolute-pin memory. Text matches stay out: their query
+     * describes the text, not the file. */
+    bool remember = query[0] != L'\0' && entry_idx != CONTENT_SENTINEL;
+    launch_and_hide(win, path, remember ? query : NULL, reveal);
 }
 
 /* Ctrl+P / Ctrl+Shift+P: pin the highlighted result to the top for the current
@@ -1237,16 +1284,8 @@ void window_apply_visual(const LauncherWindow *win, HWND h)
                           &pref, sizeof(pref));
 }
 
-/* Open an app path and record the launch (frequent list self-reinforces).
- * Chips are always INDEX_TYPE_APP, so this opens the target directly; no
- * query-memory recording (there is no query). */
-static void launch_path(LauncherWindow *win, const wchar_t *path)
-{
-    ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL);
-    if (win->usage)
-        usage_record_launch(win->usage, path);
-}
-
+/* Chips are always INDEX_TYPE_APP, so this opens the target directly; the launch is
+ * recorded (the frequent list self-reinforces) but not in query memory (there is no query). */
 static void chip_launch(FrenChip *chip)
 {
     LauncherWindow *win = chip->win;
@@ -1254,8 +1293,7 @@ static void chip_launch(FrenChip *chip)
     sound_play(SOUND_LAUNCH);
     wchar_t path[MAX_PATH];
     wcsncpy_s(path, MAX_PATH, chip->path, _TRUNCATE);
-    launch_path(win, path);
-    window_hide(win);
+    launch_and_hide(win, path, NULL, false);
 }
 
 static void draw_chip(const FrenChip *chip, GfxSurface *g)
@@ -1748,9 +1786,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
             (GetKeyState(VK_SHIFT) & 0x8000) && win->chip_count > 0) {
             int slot = (int)wParam - '1';
             if (slot < win->chip_count) {
-                /* Drop the symbol this Shift+digit chord synthesizes. Set BEFORE
-                 * launching: ShellExecuteW can pump the queued WM_CHAR before
-                 * window_hide runs, so fading_out alone can't be relied on. */
+                /* Drop the symbol this Shift+digit chord synthesizes. */
                 win->swallow_char = true;
                 chip_launch(&win->chips[slot]);
                 return 0;

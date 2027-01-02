@@ -186,7 +186,7 @@ struct LauncherWindow {
 
     /* One-shot: drop the very next WM_CHAR. Set when a Shift+digit chord fires a
      * chip launch, so the symbol that chord synthesizes (! " # $) never reaches
-     * the query — even if ShellExecuteW pumps the WM_CHAR mid-launch. */
+     * the query. */
     bool      swallow_char;
 };
 
