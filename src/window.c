@@ -1296,7 +1296,23 @@ static void chip_launch(FrenChip *chip)
     launch_and_hide(win, path, NULL, false);
 }
 
-static void draw_chip(const FrenChip *chip, GfxSurface *g)
+static const wchar_t *chip_icon_key(const FrenChip *chip)
+{
+    return chip->icon_src[0] ? chip->icon_src : chip->path;
+}
+
+/* Like list rows: from the launcher's cache, else loaded off-thread and repainted on
+ * WM_FREN_ICON_READY. */
+static HICON chip_icon(FrenChip *chip)
+{
+    LauncherWindow *win = chip->win;
+    HICON icon = NULL;
+    if (icon_cache_lookup(&win->icon_cache, chip_icon_key(chip), &icon)) return icon;
+    icon_loader_request(chip_icon_key(chip), PX(ICON_SIZE));
+    return NULL;
+}
+
+static void draw_chip(FrenChip *chip, GfxSurface *g)
 {
     const LauncherWindow *win = chip->win;
     int w = chip->width, h = PX(CHIP_HEIGHT);
@@ -1313,7 +1329,7 @@ static void draw_chip(const FrenChip *chip, GfxSurface *g)
                    argb_lerp(win->color->chip_bg, win->color->chip_bg_hot, hot));
 
     int icon = PX(CHIP_ICON_SIZE);
-    gfx_icon(g, chip->icon, PX(CHIP_PAD_X), (h - icon) / 2, icon, 1.0f);
+    gfx_icon(g, chip_icon(chip), PX(CHIP_PAD_X), (h - icon) / 2, icon, 1.0f);
 
     int name_x = PX(CHIP_PAD_X) + icon + PX(CHIP_ICON_NAME_GAP);
     RECT name_r = { name_x, 0, name_x + chip->name_area, h };
@@ -1402,14 +1418,6 @@ static LRESULT CALLBACK chip_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-static void chip_drop_icon(FrenChip *c)
-{
-    if (!c->icon) return;
-    gfx_icon_forget(c->icon);
-    DestroyIcon(c->icon);
-    c->icon = NULL;
-}
-
 static void chips_create(LauncherWindow *win)
 {
     if (win->chips_created) return;
@@ -1417,7 +1425,6 @@ static void chips_create(LauncherWindow *win)
         FrenChip *c = &win->chips[i];
         c->win  = win;
         c->slot = i;
-        c->icon = NULL;
         c->hot  = false;
         c->hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED |
@@ -1445,7 +1452,6 @@ static void chips_hide(LauncherWindow *win)
         if (c->anim_timer) { KillTimer(c->hwnd, CHIP_HOVER_TIMER_ID); c->anim_timer = 0; }
         c->hover = (MotionTween){0};
         c->press = (MotionTween){0};
-        chip_drop_icon(c);
     }
     win->chip_count = 0;
 }
@@ -1454,7 +1460,6 @@ static void chips_destroy(LauncherWindow *win)
 {
     if (!win->chips_created) return;
     for (int i = 0; i < CHIP_MAX; i++) {
-        chip_drop_icon(&win->chips[i]);
         gfx_surface_destroy(win->chips[i].surface);
         win->chips[i].surface = NULL;
         if (win->chips[i].hwnd) {
@@ -1466,13 +1471,11 @@ static void chips_destroy(LauncherWindow *win)
     win->chip_count = 0;
 }
 
-/* Build name/path/icon snapshot for the top <=4 frequent apps under a brief
- * indexer read lock; CopyIcon so the chip owns the handle independent of the
- * indexer's swap-and-destroy. Sets win->chip_count. */
+/* Build the name/path snapshot for the top <=4 frequent apps under a brief
+ * indexer read lock. Icons come from the icon cache at paint (chip_icon).
+ * Sets win->chip_count. */
 static void chips_build_snapshot(LauncherWindow *win)
 {
-    for (int i = 0; i < CHIP_MAX; i++) chip_drop_icon(&win->chips[i]);
-
     int idxs[FREQUENT_MAX];
     const Index *idx = indexer_lock_read(win->indexer);
     int n = frequent_select(idx->entries, idx->count, win->usage,
@@ -1481,24 +1484,12 @@ static void chips_build_snapshot(LauncherWindow *win)
         const IndexEntry *e = &idx->entries[idxs[i]];
         wcsncpy_s(win->chips[i].name, 260, e->name, _TRUNCATE);
         wcsncpy_s(win->chips[i].path, MAX_PATH, e->path, _TRUNCATE);
-        /* The chip owns its own CopyIcon. Index-owned icons must be copied
-           under the lock (a swap destroys them). */
         wcsncpy_s(win->chips[i].icon_src, MAX_PATH, e->icon_src, _TRUNCATE);
-        win->chips[i].icon = NULL;
         win->chips[i].hot  = false;
         win->chips[i].hover = (MotionTween){0};
         win->chips[i].press = (MotionTween){0};
     }
     indexer_unlock_read(win->indexer);
-
-    /* Snapshot entries loaded from disk have no icon; rehydrate outside the
-       lock (shell icon extraction can block) so boot-time chips aren't blank. */
-    for (int i = 0; i < n; i++) {
-        if (win->chips[i].icon) continue;
-        const wchar_t *key = win->chips[i].icon_src[0] ? win->chips[i].icon_src : win->chips[i].path;
-        HICON src = icon_cache_get(&win->icon_cache, key, PX(ICON_SIZE));
-        win->chips[i].icon = src ? CopyIcon(src) : NULL;
-    }
     win->chip_count = n;
 }
 
@@ -1665,6 +1656,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg,
         if (win && r->px == PX(ICON_SIZE)) {   /* else: requested before a DPI change */
             icon_cache_put(&win->icon_cache, r->path, r->icon);   /* takes the icon */
             if (IsWindowVisible(hwnd)) InvalidateRect(hwnd, NULL, FALSE);
+            for (int i = 0; i < win->chip_count; i++)
+                if (!_wcsicmp(chip_icon_key(&win->chips[i]), r->path))
+                    InvalidateRect(win->chips[i].hwnd, NULL, FALSE);
         } else if (r->icon) {
             DestroyIcon(r->icon);
         }

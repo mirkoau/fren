@@ -55,8 +55,8 @@ typedef struct {
 typedef enum { CONTENT_LINE_BLANK, CONTENT_LINE_OFF, CONTENT_LINE_SHORT, CONTENT_LINE_INDEXING, CONTENT_LINE_NONE } ContentLine;
 
 /* One frequent-results chip = one owned WS_POPUP child window. The snapshot
- * (name/path/icon) is copied under the indexer read lock at show time; `icon`
- * is an owned CopyIcon, DestroyIcon'd on hide/rebuild. */
+ * (name/path) is copied under the indexer read lock at show time; the icon is
+ * looked up in the launcher's icon cache at paint. */
 typedef struct {
     HWND     hwnd;
     GfxSurface *surface;
@@ -65,8 +65,7 @@ typedef struct {
     wchar_t  name[260];
     wchar_t  path[MAX_PATH];
     wchar_t  icon_src[MAX_PATH];   /* IndexEntry.icon_src (empty = use path) */
-    HICON    icon;
-    bool     hot;            /* hover state: pointer currently inside */
+    bool     hot;           /* hover state: pointer currently inside */
     MotionTween hover;       /* 0 (rest) .. 1 (hot) */
     MotionTween press;       /* 0 (up) .. 1 (held down) */
     UINT_PTR anim_timer;     /* per-chip hover/press timer (0 = none) */
